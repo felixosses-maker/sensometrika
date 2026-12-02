@@ -325,6 +325,12 @@
       text-transform: uppercase;
       text-align: center;
       text-decoration: none;
+      transition: opacity 0.2s;
+    }
+
+    .btn-green:disabled {
+      opacity: 0.6;
+      cursor: wait;
     }
 
     .btn-secondary {
@@ -528,7 +534,7 @@
       <div id="feedbackBox" class="feedback-box" role="status" aria-live="polite"></div>
 
       <div class="btn-row">
-        <button type="button" class="btn-green" onclick="registrarSolicitudReunion()">
+        <button type="button" id="btnEnviarCotizacion" class="btn-green" onclick="registrarSolicitudReunion()">
           ✓ Preparar Cotización / Reunión
         </button>
         <button type="button" class="btn-action" onclick="copiarDetalleSolicitud()">
@@ -742,7 +748,7 @@
       box.style.display = 'block';
     }
 
-    function registrarSolicitudReunion() {
+    async function registrarSolicitudReunion() {
       const empresa = document.getElementById('inEmpresa').value.trim();
       const contacto = document.getElementById('inContacto').value.trim();
       const correo = document.getElementById('inCorreo').value.trim();
@@ -752,31 +758,94 @@
         return;
       }
 
-      const viales = Array.from(document.querySelectorAll('.chk-vial:checked')).map(c => c.value);
-      const faena = Array.from(document.querySelectorAll('.chk-faena:checked')).map(c => c.value);
+      const vialesChecked = Array.from(document.querySelectorAll('.chk-vial:checked'));
+      const faenaChecked = Array.from(document.querySelectorAll('.chk-faena:checked'));
+      const modulosTitulos = [
+        ...vialesChecked.map(c => c.dataset.title),
+        ...faenaChecked.map(c => c.dataset.title)
+      ];
+
+      const ticketId = `SMK-COT-${Date.now().toString().slice(-6)}`;
+      const objetivo = document.getElementById('selObjetivo').value;
+      const modalidad = document.getElementById('selModalidad').value;
+      const dotacion = document.getElementById('inDotacion').value.trim();
+      const horario = document.getElementById('inHorario').value.trim();
+      const notas = document.getElementById('inNotas').value.trim();
+      const telefono = document.getElementById('inTelefono').value.trim();
 
       const solicitud = {
         fecha: new Date().toISOString(),
+        ticketId,
         empresa,
         contacto,
         correo,
-        telefono: document.getElementById('inTelefono').value.trim(),
-        objetivo: document.getElementById('selObjetivo').value,
-        modalidad: document.getElementById('selModalidad').value,
-        dotacion: document.getElementById('inDotacion').value.trim(),
-        horario: document.getElementById('inHorario').value.trim(),
-        notas: document.getElementById('inNotas').value.trim(),
-        modulosVial: viales,
-        modulosFaena: faena
+        telefono,
+        objetivo,
+        modalidad,
+        dotacion,
+        horario,
+        notas,
+        modulosVial: vialesChecked.map(c => c.value),
+        modulosFaena: faenaChecked.map(c => c.value)
       };
 
       localStorage.setItem('sensometrika_solicitud_reunion', JSON.stringify(solicitud));
 
-      const asunto = encodeURIComponent(`Cotización / Reunión Sensometrika — ${empresa}`);
-      const cuerpo = encodeURIComponent(construirTextoResumen());
-      window.location.href = `mailto:contacto@sensometrika.com?subject=${asunto}&body=${cuerpo}`;
+      const btn = document.getElementById('btnEnviarCotizacion');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Enviando Solicitud...';
+      }
 
-      mostrarFeedback(`Solicitud preparada para ${empresa} (${viales.length + faena.length} módulos con ticket). Si no se abrió tu gestor de correo, usa "Copiar Resumen con Tickets".`);
+      mostrarFeedback(`Enviando ticket ${ticketId} para ${empresa} (${modulosTitulos.length} módulos con ticket)...`);
+
+      const detallesEnvio = {
+        ticketId,
+        empresa,
+        telefono: telefono || 'No indicado',
+        dotacion: dotacion || 'Por definir',
+        notas: notas || 'Sin notas adicionales',
+        modulos: modulosTitulos,
+        reunion: `${objetivo} · ${modalidad}`,
+        horario: horario || 'Por coordinar',
+        referenciaMensual: `${modalidad} · Dotación: ${dotacion || 'Por definir'} · Tel: ${telefono || 'N/A'}`
+      };
+
+      try {
+        const resp = await fetch('/api/enviar-correo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tipo: 'cotizacion_b2b',
+            emailDestino: correo,
+            empresa,
+            encargado: contacto,
+            planNombre: modalidad,
+            detalles: detallesEnvio
+          })
+        });
+
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.success === false) {
+          mostrarFeedback(
+            `Ticket ${ticketId} guardado localmente, pero falló el envío por correo (${data.error || resp.status}). Use "Copiar Resumen con Tickets".`,
+            true
+          );
+          return;
+        }
+
+        mostrarFeedback(`✓ Correo enviado (ID: ${data.id || 'OK'}) y ticket ${ticketId} registrado para ${empresa}.`);
+      } catch (_err) {
+        mostrarFeedback(
+          `Ticket ${ticketId} guardado localmente, pero hubo un error de conexión al enviar el correo. Use "Copiar Resumen con Tickets".`,
+          true
+        );
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '✓ Preparar Cotización / Reunión';
+        }
+      }
     }
 
     function copiarDetalleSolicitud() {
