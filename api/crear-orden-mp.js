@@ -1,5 +1,4 @@
 module.exports = async (req, res) => {
-  // Cabeceras CORS para peticiones desde producción y pruebas locales
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
@@ -34,34 +33,53 @@ module.exports = async (req, res) => {
       rutEmpresa,
       giro,
       direccion,
+      comuna,
       cargo,
-      datosTributarios
+      datosTributarios,
+      metadata: extraMetadata
     } = req.body || {};
 
-    if (!monto || !email) {
-      return res.status(400).json({ error: 'Faltan parámetros obligatorios: monto y email.' });
+    const montoNumerico = Math.round(Number(monto));
+    if (!Number.isFinite(montoNumerico) || montoNumerico <= 0 || !email) {
+      return res.status(400).json({ error: 'Faltan parámetros obligatorios válidos: monto y email.' });
     }
 
-    // Identificador único de orden para trazabilidad comercial y SII
     const ordenId = `SMK-${Date.now()}`;
 
-    // Dominio base oficial en producción (fallback dinámico en local)
     const host = req.headers.host || 'www.sensometrika.com';
     const esLocal = host.includes('localhost') || host.includes('127.0.0.1');
     const baseUrl = esLocal ? `http://${host}` : 'https://www.sensometrika.com';
 
-    const segmento = (rol === 'empresa' || (planId && planId.toLowerCase().includes('b2b'))) ? 'b2b' : 'b2c';
-    const rawDoc = tipoDocumento || tipoDte || (segmento === 'b2b' ? 'FACTURA' : 'BOLETA');
+    const segmento = (
+      rol === 'empresa' ||
+      rol === 'b2b' ||
+      extraMetadata?.env === 'psicosensometrico' ||
+      extraMetadata?.env === 'riesgo_operacional' ||
+      extraMetadata?.env === 'b2b' ||
+      (planId && String(planId).toLowerCase().includes('b2b'))
+    ) ? 'b2b' : 'b2c';
+
+    const rawDoc = tipoDocumento || tipoDte || datosTributarios?.tipoDocumento || datosTributarios?.tipoDte || (segmento === 'b2b' ? 'FACTURA' : 'BOLETA');
     const docTrib = String(rawDoc).toUpperCase();
 
-    // Consolidación de datos tributarios SII (compatibles con checkout.html y checkout_b2c.html)
-    const tribRut = datosTributarios?.rut || rutEmpresa || rut || '';
+    const tribRut = datosTributarios?.rut || datosTributarios?.rutEmpresa || rutEmpresa || rut || '';
     const tribRazon = datosTributarios?.razonSocial || razonSocial || nombre || '';
     const tribGiro = datosTributarios?.giro || giro || (docTrib === 'FACTURA' ? '' : 'Consumidor Final');
     const tribDireccion = datosTributarios?.direccion || direccion || '';
-    const tribComuna = datosTributarios?.comuna || '';
+    const tribComuna = datosTributarios?.comuna || comuna || '';
 
-    // Construcción de la Preferencia oficial Checkout Pro de Mercado Pago (Producción)
+    const qsExtra = new URLSearchParams();
+    if (extraMetadata?.session) qsExtra.set('session', String(extraMetadata.session));
+    if (extraMetadata?.cupos) qsExtra.set('cupos', String(extraMetadata.cupos));
+    const extraSuffix = qsExtra.toString() ? `&${qsExtra.toString()}` : '';
+
+    const rutLimpio = rut ? String(rut).replace(/[^0-9kK]/g, '') : '';
+    const payer = {
+      email: String(email).trim(),
+      ...(nombre ? { name: String(nombre).trim() } : {}),
+      ...(rutLimpio ? { identification: { type: 'RUT', number: rutLimpio } } : {})
+    };
+
     const preferencia = {
       items: [
         {
@@ -70,21 +88,19 @@ module.exports = async (req, res) => {
           description: `Modalidad ${segmento.toUpperCase()} • Documento SII: ${docTrib}`,
           quantity: 1,
           currency_id: 'CLP',
-          unit_price: Math.round(Number(monto))
+          unit_price: montoNumerico
         }
       ],
-      payer: {
-        name: nombre || '',
-        email: email,
-        identification: rut ? {
-          type: 'RUT',
-          number: String(rut).replace(/[^0-9kK]/g, '')
-        } : undefined
-      },
+      payer,
       external_reference: ordenId,
       metadata: {
         orden_id: ordenId,
-        segmento: segmento,
+        segmento,
+        env: extraMetadata?.env || segmento,
+        perfil_cargo: extraMetadata?.perfilCargo || '',
+        cargo_evaluado: extraMetadata?.cargo || cargo || '',
+        cupos: extraMetadata?.cupos || '',
+        session_id: extraMetadata?.session || '',
         plan_id: planId || '',
         nombre_plan: nombrePlan || '',
         tipo_documento: docTrib,
@@ -94,14 +110,14 @@ module.exports = async (req, res) => {
         receptor_direccion: tribDireccion,
         receptor_comuna: tribComuna,
         cargo_responsable: cargo || '',
-        receptor_correo: email
+        receptor_correo: String(email).trim()
       },
       back_urls: {
-        success: `${baseUrl}/pago-resultado.html?status=approved&orden=${ordenId}&seg=${segmento}&doc=${docTrib}`,
-        failure: `${baseUrl}/pago-resultado.html?status=failure&orden=${ordenId}&seg=${segmento}`,
-        pending: `${baseUrl}/pago-resultado.html?status=pending&orden=${ordenId}&seg=${segmento}`
+        success: `${baseUrl}/pago_resultado.html?status=approved&orden=${ordenId}&seg=${segQuery(segmento)}&doc=${docTrib}${extraSuffix}`,
+        failure: `${baseUrl}/pago_resultado.html?status=failure&orden=${ordenId}&seg=${segQuery(segmento)}`,
+        pending: `${baseUrl}/pago_resultado.html?status=pending&orden=${ordenId}&seg=${segQuery(segmento)}`
       },
-      auto_return: 'approved',
+      ...(esLocal ? {} : { auto_return: 'approved' }),
       statement_descriptor: 'SENSOMETRIKA'
     };
 
@@ -124,16 +140,18 @@ module.exports = async (req, res) => {
       });
     }
 
-    // Retorna la URL de pago en producción (init_point)
     return res.status(200).json({
       url: data.init_point,
       init_point: data.init_point,
       preferenceId: data.id,
-      ordenId: ordenId
+      ordenId
     });
-
   } catch (error) {
     console.error('Excepción interna en /api/crear-orden-mp:', error);
     return res.status(500).json({ error: 'Error interno al conectar con Mercado Pago.' });
   }
 };
+
+function segQuery(seg) {
+  return seg === 'b2b' ? 'b2b' : 'b2c';
+}

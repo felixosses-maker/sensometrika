@@ -5,7 +5,6 @@
 const crypto = require('crypto');
 
 module.exports = async (req, res) => {
-  // Configuración de cabeceras CORS
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
@@ -30,27 +29,27 @@ module.exports = async (req, res) => {
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-  let rawUrl = process.env.FRONTEND_URL || 'https://www.sensometrika.com';
-  let cleanDomain = 'https://www.sensometrika.com';
-  const matchUrl = rawUrl.match(/https?:\/\/[^\s\]\)\'\"\/]+/);
-  if (matchUrl) {
-    cleanDomain = matchUrl[0];
-  }
+  const rawUrl = String(process.env.FRONTEND_URL || 'https://www.sensometrika.com').trim();
+  const matchUrl = rawUrl.match(/https?:\/\/[^\s\]\)\'\"]+/);
+  const cleanDomain = (matchUrl ? matchUrl[0] : 'https://www.sensometrika.com').replace(/\/+$/, '');
 
   try {
-    let {
+    const {
       tipo,
       email,
       emailDestino,
+      to,
       nombre,
       nombreApr,
       nombreTrabajador,
+      encargado,
       rut,
       rutTrabajador,
       rutEmpresa,
       empresa,
       planNombre,
       cupos,
+      codigo,
       codigoEmpresa,
       tipoDocumento,
       montoTotal,
@@ -58,29 +57,41 @@ module.exports = async (req, res) => {
       vigencia,
       enlace,
       linkAcceso,
+      subject: customSubject,
       detalles,
       duracion_minutos
     } = req.body || {};
 
-    // Correo del destinatario principal
-    const correoFinal = emailDestino || email || 'notificaciones@sensometrika.com';
+    const rawDestinatario = emailDestino || email || (Array.isArray(to) ? to[0] : to) || '';
+    const correoFinal = String(rawDestinatario).trim();
+
+    if (!correoFinal) {
+      return res.status(400).json({ error: 'Falta parámetro obligatorio: email o emailDestino.' });
+    }
 
     const enlaceEntrante = enlace || linkAcceso;
     const destinatarioNombre =
+      encargado ||
       nombreApr ||
       nombreTrabajador ||
       nombre ||
-      (tipo === 'b2b' || tipo === 'b2b_apr_acceso' ? 'Supervisión Técnica' : 'Postulante');
+      (tipo === 'b2b' || tipo === 'b2b_apr_acceso' || tipo === 'consola_empresa' ? 'Supervisión Técnica' : 'Postulante');
     const rutFinal = rutTrabajador || rut || (detalles && detalles.rutTrabajador) || 'N/A';
 
-    const tipoToken = (tipo === 'demo' || tipo === 'b2b' || tipo === 'b2b_apr_acceso') ? tipo : 'b2c';
+    const esFlujoB2B =
+      tipo === 'b2b' ||
+      tipo === 'b2b_apr_acceso' ||
+      tipo === 'consola_empresa' ||
+      tipo === 'b2b_trabajador_link' ||
+      tipo === 'b2b_dictamen_apr';
 
-    // Duración de vigencias por defecto (minutos)
-    let minutosVigencia = 2880; // 48 horas B2C
+    const tipoToken = tipo === 'demo' ? 'demo' : (esFlujoB2B ? 'b2b' : 'b2c');
+
+    let minutosVigencia = 2880;
     if (tipoToken === 'demo') {
       minutosVigencia = 6;
-    } else if (tipoToken === 'b2b' || tipoToken === 'b2b_apr_acceso') {
-      minutosVigencia = 4320; // 72 horas B2B
+    } else if (tipoToken === 'b2b') {
+      minutosVigencia = 4320;
     }
 
     if (duracion_minutos && Number(duracion_minutos) > 0) {
@@ -89,9 +100,8 @@ module.exports = async (req, res) => {
 
     let enlaceFinal = '';
 
-    // Sanitización o generación de enlace con token
-    if (typeof enlaceEntrante === 'string' && enlaceEntrante.length > 5) {
-      const matchCustom = enlaceEntrante.match(/https?:\/\/[^\s\]\)\'\"]+/);
+    if (typeof enlaceEntrante === 'string' && enlaceEntrante.trim().length > 5) {
+      const matchCustom = enlaceEntrante.trim().match(/https?:\/\/[^\s\]\)\'\"]+/);
       enlaceFinal = matchCustom ? matchCustom[0] : enlaceEntrante.trim();
     } else {
       const generatedToken = crypto.randomUUID();
@@ -99,13 +109,13 @@ module.exports = async (req, res) => {
 
       if (SUPABASE_URL && SUPABASE_KEY) {
         try {
-          await fetch(`${SUPABASE_URL}/rest/v1/access_tokens`, {
+          const tokenResp = await fetch(`${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/access_tokens`, {
             method: 'POST',
             headers: {
-              'apikey': SUPABASE_KEY,
-              'Authorization': `Bearer ${SUPABASE_KEY}`,
+              apikey: SUPABASE_KEY,
+              Authorization: `Bearer ${SUPABASE_KEY}`,
               'Content-Type': 'application/json',
-              'Prefer': 'return=representation'
+              Prefer: 'return=representation'
             },
             body: JSON.stringify({
               token: generatedToken,
@@ -115,36 +125,114 @@ module.exports = async (req, res) => {
               expires_at: expiresAt
             })
           });
+          if (!tokenResp.ok) {
+            const errTxt = await tokenResp.text();
+            console.error('Supabase rechazó inserción de token:', tokenResp.status, errTxt);
+          }
         } catch (tokenErr) {
           console.error('Error insertando token en Supabase:', tokenErr);
         }
       }
 
-      // Enrutamiento dinámico según el tipo de token/segmento
-      if (tipoToken === 'b2b_apr_acceso') {
-        enlaceFinal = `${cleanDomain}/dashboard_apr.html?token=${generatedToken}`;
+      if (tipo === 'consola_empresa') {
+        enlaceFinal = `${cleanDomain}/psico_sensometrico/consola_empresa.html?token=${generatedToken}`;
       } else if (tipoToken === 'b2b') {
-        enlaceFinal = `${cleanDomain}/demo_b2b_full.html?token=${generatedToken}`;
+        enlaceFinal = `${cleanDomain}/dashboard_apr.html?token=${generatedToken}`;
       } else {
-        enlaceFinal = `${cleanDomain}/b2c/menu_b2c.html?token=${generatedToken}&rut=${rutFinal}`;
+        enlaceFinal = `${cleanDomain}/b2c/menu_b2c.html?token=${generatedToken}&rut=${encodeURIComponent(rutFinal)}`;
       }
     }
 
     let asunto = '';
     let htmlContent = '';
 
-    const esInforme = tipo === 'informe' || (planNombre && planNombre.toLowerCase().includes('informe'));
+    if (tipo === 'cotizacion_b2b') {
+      const ticketId = (detalles && detalles.ticketId) || codigoEmpresa || codigo || `SMK-COT-${Date.now()}`;
+      const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa por definir';
+      const modulosLista = Array.isArray(detalles && detalles.modulos) && detalles.modulos.length
+        ? detalles.modulos.join(', ')
+        : (planNombre || 'Solución a medida');
+      const modalidadReunion = (detalles && detalles.reunion) || 'Sin reunión';
+      const horarioReunion = (detalles && detalles.horario) || 'No aplica';
+      const refMensual = (detalles && detalles.referenciaMensual) || montoTotal || monto || 'A cotizar';
 
-    if (tipo === 'b2b_apr_acceso') {
-      // ALTA CORPORATIVA Y LINK DE REINGRESO PARA ENCARGADO APR
+      asunto = customSubject || `Cotización B2B ${ticketId}: ${razonSocial} — Sensometrika`;
+      htmlContent = `
+        <!DOCTYPE html>
+        <html>
+        <head><meta charset="utf-8"></head>
+        <body style="background-color: #0b0f19; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #ffffff; padding: 24px 14px; margin:0;">
+          <div style="max-width: 580px; margin: 0 auto; background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; padding: 24px;">
+            <h1 style="margin: 0 0 6px 0; font-size: 18px; color: #ffffff;">Solicitud / Ticket B2B: <span style="color: #38bdf8;">${ticketId}</span></h1>
+            <p style="margin: 0 0 16px 0; font-size: 12px; color: #94a3b8;">Resumen registrado en Sensometrika · Soluciones Corporativas a Medida.</p>
+            <div style="background: #070d18; border: 1px solid #1e293b; border-radius: 12px; padding: 14px; font-size: 13px; line-height: 1.6;">
+              <div><strong>Empresa:</strong> ${razonSocial}</div>
+              <div><strong>Contacto:</strong> ${destinatarioNombre} (${correoFinal})</div>
+              <div><strong>Módulos / Alcance:</strong> ${modulosLista}</div>
+              <div><strong>Estimación referencial:</strong> ${refMensual}</div>
+              <div><strong>Reunión:</strong> ${modalidadReunion} (${horarioReunion})</div>
+            </div>
+          </div>
+        </body>
+        </html>
+      `;
+    } else if (tipo === 'consola_empresa') {
+      const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
+      const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
+      const cuposTexto = cupos || (detalles && detalles.cupos) || '10';
+      const codigoFinal = codigo || codigoEmpresa || 'SENSE-B2B-ACTIVO';
+
+      asunto = customSubject || `Enlace Consola Empresa Habilitado · ${razonSocial} (${cuposTexto} cupos)`;
+      htmlContent = `
+        <!DOCTYPE html>
+        <html>
+        <head><meta charset="utf-8"></head>
+        <body style="background-color: #0b0f19; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #ffffff; padding: 30px 15px; margin:0;">
+          <div style="max-width: 580px; margin: 0 auto; background: #0f172a; border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.6);">
+            <div style="padding: 24px; text-align: center; border-bottom: 1px solid #1e293b; background: #070d18;">
+              <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #10b981; font-size: 14px;">B2B</span></h1>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #94a3b8; letter-spacing: 1.5px; text-transform: uppercase;">Consola de Empresa • Evaluación Psicosensométrica</p>
+            </div>
+            <div style="padding: 28px 24px;">
+              <span style="display: inline-block; padding: 4px 12px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 20px; color: #34d399; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 14px;">
+                Consola Habilitada
+              </span>
+              <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Estimado(a) ${destinatarioNombre}:</h2>
+              <p style="font-size: 13px; line-height: 1.6; color: #94a3b8; margin: 0 0 18px 0;">
+                Se ha habilitado la <strong style="color: #ffffff;">Consola de Empresa</strong> para <strong style="color: #ffffff;">${razonSocial}</strong> (RUT: ${rutEmpFinal}) con <strong style="color: #34d399;">${cuposTexto} cupo(s)</strong> disponibles para emitir enlaces únicos a trabajadores.
+              </p>
+
+              <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 14px; margin-bottom: 20px; font-size: 12px; color: #cbd5e1;">
+                <div><strong>Código de Orden / Empresa:</strong> <span style="color: #34d399; font-weight: 800;">${codigoFinal}</span></div>
+                <div style="margin-top: 4px;"><strong>Cupos Contratados:</strong> ${cuposTexto} evaluaciones</div>
+              </div>
+
+              <div style="background: #131b2e; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
+                <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #10b981; color: #000000; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px;">
+                  Abrir Consola de Empresa →
+                </a>
+                <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
+                  Enlace directo:<br>
+                  <a href="${enlaceFinal}" target="_blank" style="color: #34d399; text-decoration: underline;">${enlaceFinal}</a>
+                </p>
+              </div>
+            </div>
+            <div style="padding: 16px; text-align: center; border-top: 1px solid #1e293b; background: #070d18; font-size: 10px; color: #64748b;">
+              Sensometrika SpA • Chile • contacto@sensometrika.com
+            </div>
+          </div>
+        </body>
+        </html>
+      `;
+    } else if (tipo === 'b2b' || tipo === 'b2b_apr_acceso') {
       const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
       const planTexto = planNombre || 'Bolsa Corporativa B2B';
-      const codigoFinal = codigoEmpresa || 'SENSE-B2B-ACTIVO';
+      const codigoFinal = codigoEmpresa || codigo || 'SENSE-B2B-ACTIVO';
       const docSiiTexto = tipoDocumento === 'BOLETA' ? 'Boleta Electrónica' : 'Factura Electrónica (DTE 33)';
       const totalTexto = montoTotal || monto || 'Confirmado';
 
-      asunto = `Consola APR Activada: ${razonSocial} (${codigoFinal}) — Sensometrika`;
+      asunto = customSubject || `Consola APR Activada: ${razonSocial} (${codigoFinal}) — Sensometrika`;
       htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -199,11 +287,10 @@ module.exports = async (req, res) => {
         </html>
       `;
     } else {
-      // B2C / PAGO PARTICULAR O ACCESO GENERAL
-      const nombrePlan = planNombre || (detalles && detalles.nombrePlan) || 'Pase Psicomotriz B2C';
+      const nombrePlanTexto = planNombre || (detalles && detalles.nombrePlan) || 'Pase Psicomotriz B2C';
       const vigenciaTexto = vigencia || (detalles && detalles.vigencia) || '48 horas';
 
-      asunto = `Acceso Habilitado: ${nombrePlan} — Sensometrika`;
+      asunto = customSubject || `Acceso Habilitado: ${nombrePlanTexto} — Sensometrika`;
       htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -221,7 +308,7 @@ module.exports = async (req, res) => {
 
               <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">¡Hola, ${destinatarioNombre}!</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #94a3b8; margin: 0 0 16px 0;">
-                Tu acceso para <strong style="color: #ffffff;">${nombrePlan}</strong> ha sido activado exitosamente (vigencia: ${vigenciaTexto}). Ya puedes ingresar al simulador para realizar tus evaluaciones o retomar tu sesión en cualquier momento.
+                Tu acceso para <strong style="color: #ffffff;">${nombrePlanTexto}</strong> ha sido activado exitosamente (vigencia: ${vigenciaTexto}). Ya puedes ingresar al simulador para realizar tus evaluaciones o retomar tu sesión en cualquier momento.
               </p>
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 10px; padding: 14px; margin-bottom: 20px; text-align: left;">
@@ -261,7 +348,7 @@ module.exports = async (req, res) => {
     const resendResponse = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${RESEND_API_KEY}`,
+        Authorization: `Bearer ${RESEND_API_KEY}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify(emailPayload)
@@ -284,7 +371,6 @@ module.exports = async (req, res) => {
       destinatario: correoFinal,
       enlaceGenerado: enlaceFinal
     });
-
   } catch (error) {
     console.error('Excepción al despachar correo:', error);
     return res.status(500).json({ success: false, error: error.message || 'Error interno del servidor.' });

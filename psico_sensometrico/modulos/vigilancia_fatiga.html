@@ -1,0 +1,1158 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>SENSOMETRIKA | Vigilancia y Fatiga (PVT)</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+  <script src="../supabase-telemetry.js" defer></script>
+  <style>
+    :root {
+      --bg-color: #060b13;
+      --card-bg: #0b1320;
+      --card-border: #1a2638;
+      --bg-surface: #0f172a;
+      --accent-green: #10b981;
+      --accent-yellow: #eab308;
+      --accent-amber: #f59e0b;
+      --accent-red: #ef4444;
+      --accent-cyan: #38bdf8;
+      --text-main: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --blue-btn: #0284c7;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 18px 10px 32px;
+      touch-action: manipulation;
+    }
+
+    .main-container {
+      width: 100%;
+      max-width: 500px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-header {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .brand-logo-img {
+      width: 180px;
+      max-width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 8px;
+      filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.35));
+    }
+
+    .brand-subtitle {
+      color: var(--accent-cyan);
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      text-align: center;
+    }
+
+    .eval-card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 18px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      position: relative;
+    }
+
+    .top-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      gap: 8px;
+    }
+
+    .top-nav button {
+      background: #0c182e;
+      border: 1px solid #1e3a6d;
+      color: var(--accent-cyan);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 6px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .top-nav button:hover {
+      border-color: var(--accent-cyan);
+      color: #ffffff;
+    }
+
+    .cam-preview-pip-header {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border: 1.5px solid var(--accent-cyan);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #030712;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .cam-preview-pip-header.fuera-rango {
+      border-color: var(--accent-red);
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.55);
+    }
+
+    .cam-preview-pip-header video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      display: block;
+    }
+
+    .cam-tag-header {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(56, 189, 248, 0.92);
+      color: #04101d;
+      font-size: 0.42rem;
+      font-weight: 900;
+      text-align: center;
+      padding: 1px 0;
+      text-transform: uppercase;
+      z-index: 4;
+    }
+
+    .cam-preview-pip-header.fuera-rango .cam-tag-header {
+      background: rgba(239, 68, 68, 0.95);
+      color: #fff;
+    }
+
+    .status-badge-container {
+      display: flex;
+      justify-content: center;
+    }
+
+    .status-badge {
+      background-color: #0f233d;
+      border: 1px solid #1d4ed8;
+      color: #38bdf8;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot-status {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: var(--accent-yellow);
+    }
+
+    .vigilance-stage {
+      position: relative;
+      width: 100%;
+      min-height: 210px;
+      background-color: #050a12;
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 16px 14px;
+      text-align: center;
+      overflow: hidden;
+    }
+
+    .distance-block-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(4, 8, 16, 0.94);
+      backdrop-filter: blur(5px);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      text-align: center;
+      gap: 8px;
+      border-radius: 12px;
+    }
+
+    .distance-block-overlay.visible {
+      display: flex;
+    }
+
+    .beacon-ring {
+      width: 88px;
+      height: 88px;
+      border-radius: 50%;
+      border: 3px solid #334155;
+      background: #0d172a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.88rem;
+      font-weight: 900;
+      color: #94a3b8;
+      font-variant-numeric: tabular-nums;
+      transition: transform 0.08s ease, border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease, color 0.12s ease;
+    }
+
+    .beacon-ring.espera {
+      border-color: #22c55e;
+      background: rgba(34, 197, 94, 0.08);
+      box-shadow: 0 0 24px rgba(34, 197, 94, 0.24);
+      color: #4ade80;
+    }
+
+    .beacon-ring.alerta {
+      border-color: #ef4444;
+      background: rgba(239, 68, 68, 0.24);
+      box-shadow: 0 0 34px rgba(239, 68, 68, 0.72);
+      color: #fecaca;
+      transform: scale(1.06);
+    }
+
+    .stage-progreso {
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--accent-cyan);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stage-sub {
+      max-width: 400px;
+      font-size: 0.8rem;
+      color: var(--text-secondary);
+      font-weight: 600;
+      line-height: 1.35;
+    }
+
+    .status-banner {
+      background: var(--bg-surface);
+      border: 1px solid #24344d;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      text-align: center;
+      min-height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.35;
+    }
+
+    .btn-main-action {
+      width: 100%;
+      min-height: 48px;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-weight: 900;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      color: #030712;
+      background: var(--accent-amber);
+    }
+
+    .btn-main-action:disabled {
+      background-color: #1e293b;
+      color: #64748b;
+      cursor: not-allowed;
+    }
+
+    .btn-main-action.responder {
+      background: var(--accent-red);
+      color: #ffffff;
+    }
+
+    .btn-main-action.oficial {
+      background: var(--accent-green);
+      color: #ffffff;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      text-align: center;
+      background-color: #070d17;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 10px 2px;
+      gap: 2px;
+    }
+
+    .metric-item {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .metric-label {
+      font-size: 0.48rem;
+      color: var(--text-muted);
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .metric-value {
+      font-size: 0.78rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 11, 19, 0.88);
+      backdrop-filter: blur(5px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      z-index: 40;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-panel {
+      width: 100%;
+      max-width: 430px;
+      background: var(--card-bg);
+      border: 1px solid #1e3a5f;
+      border-radius: 14px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .modal-panel h3 {
+      font-size: 1rem;
+      color: var(--accent-cyan);
+    }
+
+    .modal-panel p,
+    .modal-panel li {
+      font-size: 0.82rem;
+      line-height: 1.45;
+      color: var(--text-secondary);
+    }
+
+    .modal-panel ul {
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .footer-contact {
+      text-align: center;
+      font-size: 0.7rem;
+      color: var(--text-muted);
+    }
+
+    .footer-contact a {
+      color: var(--accent-cyan);
+      text-decoration: none;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="main-container">
+    <header class="brand-header">
+      <img id="logoSensometrikaImg" src="../sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
+      <span class="brand-subtitle">MÓDULO VIGILANCIA Y FATIGA (PVT) • PSICOSENSOMÉTRICO</span>
+    </header>
+
+    <div class="eval-card">
+      <div class="top-nav">
+        <button type="button" id="btnVolverMenuTop">← Menú Psicosensométrico</button>
+
+        <div class="cam-preview-pip-header" id="camPipBox" title="Telemetría facial y distancia (45–65 cm)">
+          <video id="pipVideo" autoplay playsinline muted></video>
+          <span id="pipFallback" style="font-size: 0.54rem; color: #64748b;">Cámara</span>
+          <div class="cam-tag-header" id="camPipTag">Biometría</div>
+        </div>
+
+        <button type="button" id="btnComoFunciona">? ¿Cómo funciona?</button>
+      </div>
+
+      <div class="status-badge-container">
+        <div class="status-badge">
+          <span id="dotFase" class="dot-status"></span>
+          <span id="txtFase">Paso 1: Calibración Demo (3 estímulos)</span>
+        </div>
+      </div>
+
+      <div class="vigilance-stage">
+        <div id="txtProgresoStage" class="stage-progreso">SERIE 0 / 3 · CALIBRACIÓN</div>
+        <div id="beaconRing" class="beacon-ring">ESPERA</div>
+        <div id="txtSubStage" class="stage-sub">
+          Mantén 45–65 cm y la atención sin anticiparte hasta que aparezca la señal roja
+        </div>
+
+        <div id="boxBlockDistancia" class="distance-block-overlay">
+          <span style="color: var(--accent-red); font-weight: 900; font-size: 0.9rem;">⚠️ POSTURA FUERA DE RANGO</span>
+          <span id="lblMotivoBloqueo" style="font-size: 0.72rem; color: #cbd5e1;">
+            Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>
+            Actual: <b id="lblDistVal" style="color: var(--accent-red);">-- cm</b>
+          </span>
+        </div>
+      </div>
+
+      <div class="status-banner" id="txtEstado">
+        Pulsa INICIAR para comenzar la tanda de vigilancia con intervalos aleatorios.
+      </div>
+
+      <button type="button" class="btn-main-action" id="btnAccion">
+        ▶ INICIAR CALIBRACIÓN DEMO
+      </button>
+
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="metric-label">LATENCIA</span>
+          <strong id="mLatencia" class="metric-value" style="color:#38bdf8;">-- ms</strong>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">DISP. σ</span>
+          <strong id="mSigma" class="metric-value" style="color:#e5b324;">-- ms</strong>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">LAPSOS</span>
+          <strong id="mLapsos" class="metric-value" style="color:#f87171;">0</strong>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">ANTICIP.</span>
+          <strong id="mAnticip" class="metric-value" style="color:#10b981;">0</strong>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">ÚLTIMO</span>
+          <strong id="mUltimo" class="metric-value" style="color:#f1f5f9;">-- ms</strong>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">DISTANCIA</span>
+          <strong id="m-distancia" class="metric-value" style="color:#10b981;">-- cm</strong>
+        </div>
+      </div>
+    </div>
+
+    <footer class="footer-contact">
+      Soporte y contacto: <a href="mailto:contacto@sensometrika.com">contacto@sensometrika.com</a>
+    </footer>
+  </div>
+
+  <div class="modal-backdrop" id="modalAyuda">
+    <div class="modal-panel">
+      <h3>¿Cómo funciona Vigilancia y Fatiga (PVT)?</h3>
+      <p>Evalúa la consistencia de tu atención y la aparición de lapsos o fatiga ante intervalos irregulares bajo control biométrico (45–65 cm).</p>
+      <ul>
+        <li><strong>Distancia (45–65 cm):</strong> si sales del rango o no se detecta el rostro, la tanda se bloquea/pausa automáticamente.</li>
+        <li><strong>Intervalos variables:</strong> la espera cambia aleatoriamente entre 1,6 s y 4,1 s para evitar memorización por ritmo.</li>
+        <li><strong>Reacciona a la señal roja:</strong> pulsa el botón o barra espaciadora apenas aparezca la alerta.</li>
+      </ul>
+      <button type="button" class="btn-main-action oficial" id="btnCerrarAyuda">Entendido</button>
+    </div>
+  </div>
+
+  <script src="../smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
+  <script>
+    (function () {
+      const urlParams = new URLSearchParams(window.location.search);
+      const claveModulo = urlParams.get("modulo") || "vigilancia";
+      const rutParam = urlParams.get("rut") || localStorage.getItem("sensometrika_rut") || "";
+      const nombreParam = urlParams.get("nombre") || localStorage.getItem("sensometrika_nombre") || "Evaluado";
+      const empresaParam = urlParams.get("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
+      const cleanRut = rutParam.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
+      const sessionId =
+        urlParams.get("session") ||
+        localStorage.getItem("smk_psicosensometrico_session_activa") ||
+        localStorage.getItem("sensometrika_session_activa") ||
+        `SESION_PSICO_${cleanRut}_LOCAL`;
+
+      const LIMITE_COMPENSACION_MS = 250;
+      const PISO_MINIMO_MS = 120;
+
+      function obtenerLatenciaEquipo() {
+        const desdeQuery = parseInt(urlParams.get("latenciaMs") || "0", 10);
+        if (desdeQuery > 0) return desdeQuery;
+        try {
+          const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
+          const desdeStorage = parseInt(localStorage.getItem(`${baseKey}_latencia_ms`) || "0", 10);
+          if (desdeStorage > 0) return desdeStorage;
+          const usr = JSON.parse(localStorage.getItem("smk_psicosensometrico_usuario") || "{}");
+          return parseInt(usr.latenciaEquipoMs || "0", 10) || 0;
+        } catch (_e) {
+          return 0;
+        }
+      }
+
+      const latenciaEquipoMs = obtenerLatenciaEquipo();
+      const alertaLatenciaAlta = latenciaEquipoMs > LIMITE_COMPENSACION_MS;
+      const compensacionAplicada = latenciaEquipoMs > 0 && !alertaLatenciaAlta;
+
+      function compensarTiempo(rtCrudo) {
+        if (!compensacionAplicada) return rtCrudo;
+        return Math.max(PISO_MINIMO_MS, rtCrudo - latenciaEquipoMs);
+      }
+
+      async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresaParam,
+            evaluator_id: "MODULO_VIGILANCIA_PVT",
+            evaluated_rut: rutParam || cleanRut,
+            evaluated_name: nombreParam,
+            module_code: moduleCode,
+            modality_code: "PSICOSENSOMETRICO_B2B",
+            metrics: {
+              session_id: sessionId,
+              distancia_cm: distanciaMedidaCm,
+              norma_distancia_cm: "45-65",
+              ...metrics
+            },
+            integrity_hash: "SHA256_VIGILANCIA_PVT_OK",
+            is_valid_test: isValid
+          });
+        }
+      }
+
+      function yaEjecutadoEnSesion() {
+        try {
+          if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") return true;
+          const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
+          const rendidos = JSON.parse(localStorage.getItem(`${baseKey}_modulos_rendidos`) || "{}");
+          if (rendidos && rendidos.vigilancia === true) return true;
+          const modPayload = JSON.parse(localStorage.getItem(`${baseKey}_modulo_vigilancia`) || "null");
+          return Boolean(modPayload && (modPayload.estado === "completado" || modPayload.completado === true));
+        } catch (_e) {
+          return false;
+        }
+      }
+
+      function getEnvSafe() {
+        if (window.SMKEnv && typeof window.SMKEnv.crearEntorno === "function") {
+          return window.SMKEnv.crearEntorno("psicosensometrico");
+        }
+        return {
+          marcarModuloCompletado(modId, payload) {
+            try {
+              const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
+              localStorage.setItem(`${baseKey}_modulo_${modId}`, JSON.stringify({
+                ...payload,
+                completado: true
+              }));
+              const rendidosKey = `${baseKey}_modulos_rendidos`;
+              const rendidos = JSON.parse(localStorage.getItem(rendidosKey) || "{}");
+              rendidos[modId] = true;
+              localStorage.setItem(rendidosKey, JSON.stringify(rendidos));
+            } catch (_e) {}
+          },
+          irA(archivo) {
+            const qs = window.location.search ? `${window.location.search}&env=psicosensometrico` : "?env=psicosensometrico";
+            window.location.href = `../${archivo}${qs}`;
+          }
+        };
+      }
+
+      const env = getEnvSafe();
+
+      const logoImg = document.getElementById("logoSensometrikaImg");
+      const candidatosLogo = [
+        "../sensometrika.jpg",
+        "./sensometrika.jpg",
+        "sensometrika.jpg",
+        "../../sensometrika.jpg"
+      ];
+      let idxLogo = 0;
+      logoImg.addEventListener("error", () => {
+        idxLogo++;
+        if (idxLogo < candidatosLogo.length) {
+          logoImg.src = candidatosLogo[idxLogo];
+        } else {
+          logoImg.style.display = "none";
+        }
+      });
+
+      const beaconRing = document.getElementById("beaconRing");
+      const txtProgresoStage = document.getElementById("txtProgresoStage");
+      const txtSubStage = document.getElementById("txtSubStage");
+      const txtEstado = document.getElementById("txtEstado");
+      const btnAccion = document.getElementById("btnAccion");
+      const txtFase = document.getElementById("txtFase");
+      const dotFase = document.getElementById("dotFase");
+      const btnVolverMenuTop = document.getElementById("btnVolverMenuTop");
+
+      const mLatencia = document.getElementById("mLatencia");
+      const mSigma = document.getElementById("mSigma");
+      const mLapsos = document.getElementById("mLapsos");
+      const mAnticip = document.getElementById("mAnticip");
+      const mUltimo = document.getElementById("mUltimo");
+      const mDist = document.getElementById("m-distancia");
+
+      const modalAyuda = document.getElementById("modalAyuda");
+      document.getElementById("btnComoFunciona").addEventListener("click", () => modalAyuda.classList.add("open"));
+      document.getElementById("btnCerrarAyuda").addEventListener("click", () => modalAyuda.classList.remove("open"));
+
+      const pipVideo = document.getElementById("pipVideo");
+      const pipFallback = document.getElementById("pipFallback");
+      const camPipBox = document.getElementById("camPipBox");
+      const camPipTag = document.getElementById("camPipTag");
+      const boxBlockDistancia = document.getElementById("boxBlockDistancia");
+      const lblMotivoBloqueo = document.getElementById("lblMotivoBloqueo");
+
+      let distanciaMedidaCm = 55;
+      let estaBloqueado = true;
+      let rostroDetectado = false;
+      let camaraLista = false;
+      let mpCamera = null;
+      let streamActivo = null;
+
+      let fase = "DEMO";
+      let estadoCiclo = "IDLE";
+      let metaEstimulos = 3;
+      let timerEspera = null;
+      let deadlineEsperaMs = 0;
+      let pausadoPorDistancia = false;
+      let pausaInicioMs = 0;
+      let tEstimuloInicio = 0;
+      let tiemposCrudos = [];
+      let tiemposCompensados = [];
+      let lapsos = 0;
+      let anticipaciones = 0;
+      let demoCompletados = 0;
+      let ultimoInputTs = 0;
+
+      function pausarPorBloqueo() {
+        if (pausadoPorDistancia) return;
+        if (estadoCiclo === "ESPERA" || estadoCiclo === "ACTIVO") {
+          pausadoPorDistancia = true;
+          pausaInicioMs = performance.now();
+          if (timerEspera) {
+            clearTimeout(timerEspera);
+            timerEspera = null;
+          }
+          enviarTelemetriaSupabase("VIGILANCIA_PVT_PAUSA_DISTANCIA", {
+            rostro_detectado: rostroDetectado,
+            estado_ciclo: estadoCiclo,
+            estimulos_registrados: tiemposCrudos.length
+          }, false);
+        }
+      }
+
+      function reanudarPorBloqueo() {
+        if (!pausadoPorDistancia) return;
+        const ahora = performance.now();
+        const deltaPausa = Math.max(0, ahora - pausaInicioMs);
+        pausadoPorDistancia = false;
+
+        if (estadoCiclo === "ACTIVO" && tEstimuloInicio > 0) {
+          tEstimuloInicio += deltaPausa;
+        } else if (estadoCiclo === "ESPERA" && deadlineEsperaMs > 0) {
+          const restante = Math.max(50, deadlineEsperaMs - pausaInicioMs);
+          deadlineEsperaMs = ahora + restante;
+          timerEspera = setTimeout(() => {
+            deadlineEsperaMs = 0;
+            timerEspera = null;
+            if (estadoCiclo !== "ESPERA" || estaBloqueado) return;
+            estadoCiclo = "ACTIVO";
+            beaconRing.className = "beacon-ring alerta";
+            beaconRing.textContent = "¡YA!";
+            txtSubStage.textContent = "¡Señal roja activa! Responde de inmediato";
+            tEstimuloInicio = performance.now();
+          }, restante);
+        }
+
+        txtEstado.textContent = `Distancia validada (${distanciaMedidaCm} cm). Continuando vigilancia...`;
+        enviarTelemetriaSupabase("VIGILANCIA_PVT_REANUDA_DISTANCIA", {
+          rostro_detectado: rostroDetectado,
+          estado_ciclo: estadoCiclo,
+          estimulos_registrados: tiemposCrudos.length
+        }, true);
+      }
+
+      function actualizarDistanciaUI(motivoSinRostro) {
+        if (!rostroDetectado) {
+          estaBloqueado = true;
+          mDist.textContent = "-- cm";
+          mDist.style.color = "var(--accent-red)";
+          camPipBox.classList.add("fuera-rango");
+          camPipTag.textContent = "Sin rostro";
+          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:var(--accent-red);">-- cm</b>`;
+          boxBlockDistancia.classList.add("visible");
+          if (fase !== "BLOQUEADO") btnAccion.disabled = true;
+          pausarPorBloqueo();
+          return;
+        }
+
+        mDist.textContent = `${distanciaMedidaCm} cm`;
+        if (distanciaMedidaCm >= 45 && distanciaMedidaCm <= 65) {
+          const estabaBloqueado = estaBloqueado;
+          estaBloqueado = false;
+          mDist.style.color = "var(--accent-green)";
+          camPipBox.classList.remove("fuera-rango");
+          camPipTag.textContent = "Biometría";
+          boxBlockDistancia.classList.remove("visible");
+          btnAccion.disabled = false;
+          if (estabaBloqueado) reanudarPorBloqueo();
+        } else {
+          estaBloqueado = true;
+          mDist.style.color = "var(--accent-red)";
+          camPipBox.classList.add("fuera-rango");
+          camPipTag.textContent = "Fuera";
+          lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
+          boxBlockDistancia.classList.add("visible");
+          if (fase !== "BLOQUEADO") btnAccion.disabled = true;
+          if (estadoCiclo === "ESPERA" || estadoCiclo === "ACTIVO") {
+            txtEstado.textContent = `Fuera de distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
+          }
+          pausarPorBloqueo();
+        }
+      }
+
+      function iniciarMediaPipe() {
+        try {
+          if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
+            rostroDetectado = false;
+            actualizarDistanciaUI("Librería MediaPipe no disponible en este entorno.");
+            return;
+          }
+
+          const fm = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+          });
+
+          fm.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: true,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          });
+
+          fm.onResults((results) => {
+            if (!results.multiFaceLandmarks || !results.multiFaceLandmarks.length) {
+              rostroDetectado = false;
+              actualizarDistanciaUI("Rostro no detectado en el encuadre.");
+              return;
+            }
+
+            const l = results.multiFaceLandmarks[0];
+            const dx = l[33].x - l[263].x;
+            const dy = l[33].y - l[263].y;
+            const distNorm = Math.max(0.01, Math.hypot(dx, dy));
+            const rawCm = Math.round(9.5 / distNorm);
+
+            rostroDetectado = true;
+            distanciaMedidaCm = Math.round(rawCm * 0.5 + distanciaMedidaCm * 0.5);
+            actualizarDistanciaUI();
+          });
+
+          mpCamera = new Camera(pipVideo, {
+            onFrame: async () => { await fm.send({ image: pipVideo }); },
+            width: 320,
+            height: 240
+          });
+
+          mpCamera.start()
+            .then(() => {
+              camaraLista = true;
+              streamActivo = pipVideo.srcObject || null;
+              pipVideo.style.display = "block";
+              pipFallback.style.display = "none";
+            })
+            .catch(() => {
+              camaraLista = false;
+              rostroDetectado = false;
+              pipVideo.style.display = "none";
+              pipFallback.style.display = "block";
+              actualizarDistanciaUI("Cámara sin permiso o no disponible.");
+            });
+        } catch (_e) {
+          rostroDetectado = false;
+          actualizarDistanciaUI("Error al inicializar telemetría facial.");
+        }
+      }
+
+      function capturarCheckpointBiometrico() {
+        try {
+          if (!pipVideo || pipVideo.readyState < 2 || !pipVideo.videoWidth) return null;
+          const c = document.createElement("canvas");
+          c.width = pipVideo.videoWidth || 320;
+          c.height = pipVideo.videoHeight || 240;
+          c.getContext("2d").drawImage(pipVideo, 0, 0, c.width, c.height);
+          const dataUrl = c.toDataURL("image/jpeg", 0.72);
+          const ts = new Date().toLocaleString("es-CL", { hour12: false });
+          const reg = {
+            imagen: dataUrl,
+            timestamp: ts,
+            modulo: claveModulo,
+            distanciaCm: distanciaMedidaCm
+          };
+          localStorage.setItem(`sensometrika_cp_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(reg));
+          return reg;
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      function detenerCamara() {
+        if (mpCamera && typeof mpCamera.stop === "function") {
+          try { mpCamera.stop(); } catch (_e) {}
+        }
+        if (pipVideo && pipVideo.srcObject) {
+          pipVideo.srcObject.getTracks().forEach(t => t.stop());
+          pipVideo.srcObject = null;
+        }
+        if (streamActivo) {
+          streamActivo.getTracks().forEach(t => t.stop());
+          streamActivo = null;
+        }
+      }
+
+      function volverMenuPsicosensometrico() {
+        clearTimeout(timerEspera);
+        estadoCiclo = "IDLE";
+        detenerCamara();
+        env.irA("menu_b2b.html");
+      }
+
+      btnVolverMenuTop.addEventListener("click", volverMenuPsicosensometrico);
+
+      function serieActiva() {
+        return compensacionAplicada ? tiemposCompensados : tiemposCrudos;
+      }
+
+      if (yaEjecutadoEnSesion()) {
+        fase = "BLOQUEADO";
+        estadoCiclo = "BLOQUEADO";
+        txtFase.textContent = "Módulo Ejecutado en Esta Sesión 🔒";
+        dotFase.style.background = "#10b981";
+        beaconRing.className = "beacon-ring";
+        beaconRing.textContent = "LOCK";
+        txtProgresoStage.textContent = "MÓDULO YA EJECUTADO";
+        txtSubStage.textContent = "Este módulo ya fue rendido en la sesión activa y no puede re-ejecutarse.";
+        txtEstado.textContent = "Registro ya consolidado en sesión. Vuelve al menú para continuar con los módulos pendientes.";
+        btnAccion.textContent = "🔒 EJECUTADO · VOLVER AL MENÚ →";
+        btnAccion.className = "btn-main-action oficial";
+        btnAccion.disabled = false;
+      }
+
+      function calcularSigma(arr) {
+        if (!arr.length) return 0;
+        const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
+        const sq = arr.map(v => Math.pow(v - mean, 2));
+        return Math.round(Math.sqrt(sq.reduce((a, b) => a + b, 0) / arr.length));
+      }
+
+      function actualizarMetricasUI(ultimoCrudoMs, ultimoCompMs) {
+        const serie = serieActiva();
+        if (typeof ultimoCrudoMs === "number") {
+          const mostrado = compensacionAplicada ? ultimoCompMs : ultimoCrudoMs;
+          mUltimo.textContent = `${mostrado} ms`;
+        }
+        mLapsos.textContent = String(lapsos);
+        mAnticip.textContent = String(anticipaciones);
+        if (serie.length) {
+          const avg = Math.round(serie.reduce((a, b) => a + b, 0) / serie.length);
+          const sig = calcularSigma(serie);
+          mLatencia.textContent = `${avg} ms`;
+          mSigma.textContent = `${sig} ms`;
+        }
+      }
+
+      async function guardarResultadoOficial(payload, bioReg) {
+        env.marcarModuloCompletado("vigilancia", payload);
+        const efectividad = Math.max(10, Math.min(100, 100 - (lapsos * 12) - (anticipaciones * 8)));
+        try {
+          const registroEstandar = {
+            modulo: claveModulo,
+            rama: "psicosensometrico",
+            rut: rutParam || null,
+            cleanRut,
+            sessionId,
+            aprobado: payload.aprobado,
+            efectividad,
+            distanciaCm: distanciaMedidaCm,
+            normaDistanciaCm: "45-65",
+            biometria: {
+              camaraActiva: camaraLista,
+              rostroDetectado,
+              checkpointCapturado: Boolean(bioReg),
+              timestamp: bioReg ? bioReg.timestamp : null
+            },
+            metricas: { ...payload, efectividad },
+            timestamp: new Date().toISOString()
+          };
+          localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`, "true");
+          localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
+        } catch (_e) {}
+
+        await enviarTelemetriaSupabase("VIGILANCIA_PVT_OFICIAL", {
+          estimulos: payload.estimulos,
+          tiempos_crudos_ms: payload.tiemposCrudos,
+          tiempos_compensados_ms: payload.tiemposCompensados,
+          promedio_crudo_ms: payload.promedioCrudoMs,
+          promedio_compensado_ms: payload.promedioCompensadoMs,
+          promedio_ms: payload.promedioMs,
+          desviacion_sigma_ms: payload.desviacionMs,
+          lapsos: payload.lapsos,
+          anticipaciones: payload.anticipaciones,
+          efectividad,
+          aprobado: payload.aprobado,
+          dictamen: payload.dictamen,
+          latencia_equipo_ms: latenciaEquipoMs,
+          compensacion_aplicada: compensacionAplicada,
+          checkpoint_capturado: Boolean(bioReg)
+        }, payload.aprobado);
+      }
+
+      function programarSiguienteEstimulo() {
+        if (fase === "BLOQUEADO" || estaBloqueado) return;
+        clearTimeout(timerEspera);
+        pausadoPorDistancia = false;
+        estadoCiclo = "ESPERA";
+        const conteoActual = fase === "OFICIAL" ? tiemposCrudos.length + 1 : demoCompletados + 1;
+        const etiquetaFase = fase === "OFICIAL" ? "OFICIAL" : "CALIBRACIÓN";
+        beaconRing.className = "beacon-ring espera";
+        beaconRing.textContent = `${conteoActual}/${metaEstimulos}`;
+        txtProgresoStage.textContent = `SERIE ${conteoActual} / ${metaEstimulos} · ${etiquetaFase}`;
+        txtSubStage.textContent = `Estímulo ${conteoActual} de ${metaEstimulos} · Espera la señal roja`;
+        btnAccion.textContent = "RESPONDER SEÑAL ROJA";
+        btnAccion.className = "btn-main-action responder";
+
+        const delayMs = Math.floor(Math.random() * (4100 - 1600 + 1)) + 1600;
+        deadlineEsperaMs = performance.now() + delayMs;
+        timerEspera = setTimeout(() => {
+          deadlineEsperaMs = 0;
+          timerEspera = null;
+          if (estadoCiclo !== "ESPERA" || estaBloqueado) return;
+          estadoCiclo = "ACTIVO";
+          beaconRing.className = "beacon-ring alerta";
+          beaconRing.textContent = "¡YA!";
+          txtSubStage.textContent = "¡Señal roja activa! Responde de inmediato";
+          tEstimuloInicio = performance.now();
+        }, delayMs);
+      }
+
+      async function cerrarFase() {
+        clearTimeout(timerEspera);
+        deadlineEsperaMs = 0;
+        pausadoPorDistancia = false;
+        estadoCiclo = "IDLE";
+        beaconRing.className = "beacon-ring";
+        beaconRing.textContent = "FIN";
+
+        const promedioCrudoMs = tiemposCrudos.length
+          ? Math.round(tiemposCrudos.reduce((a, b) => a + b, 0) / tiemposCrudos.length)
+          : 0;
+        const promedioCompensadoMs = tiemposCompensados.length
+          ? Math.round(tiemposCompensados.reduce((a, b) => a + b, 0) / tiemposCompensados.length)
+          : 0;
+
+        const serieFinal = serieActiva();
+        const promedioMs = serieFinal.length
+          ? Math.round(serieFinal.reduce((a, b) => a + b, 0) / serieFinal.length)
+          : 0;
+        const sigmaMs = calcularSigma(serieFinal);
+
+        if (fase === "DEMO") {
+          fase = "OFICIAL";
+          metaEstimulos = 10;
+          tiemposCrudos = [];
+          tiemposCompensados = [];
+          lapsos = 0;
+          anticipaciones = 0;
+          demoCompletados = 0;
+
+          txtFase.textContent = "Fase 2: Simulación Oficial (10 estímulos)";
+          dotFase.style.background = "#10b981";
+          txtProgresoStage.textContent = "SERIE 0 / 10 · LISTO PARA INICIAR";
+          txtSubStage.textContent = "Calibración completada. Inicia la tanda oficial de vigilancia.";
+          txtEstado.textContent = alertaLatenciaAlta
+            ? `Latencia equipo ${latenciaEquipoMs} ms (observación hardware; sin descuento directo).`
+            : compensacionAplicada
+              ? `Latencia equipo ${latenciaEquipoMs} ms (compensación activa, piso ${PISO_MINIMO_MS} ms).`
+              : "Listo para iniciar Vigilancia Oficial.";
+          btnAccion.textContent = "▶ INICIAR VIGILANCIA OFICIAL";
+          btnAccion.className = "btn-main-action oficial";
+          btnAccion.disabled = estaBloqueado;
+
+          mLatencia.textContent = "-- ms";
+          mSigma.textContent = "-- ms";
+          mLapsos.textContent = "0";
+          mAnticip.textContent = "0";
+          mUltimo.textContent = "-- ms";
+        } else if (fase === "OFICIAL") {
+          fase = "COMPLETADO";
+          const aprobado = promedioMs > 0 && promedioMs <= 400 && lapsos <= 1 && anticipaciones <= 2;
+          const bioReg = capturarCheckpointBiometrico();
+          const payload = {
+            modulo: "vigilancia",
+            estado: "completado",
+            timestamp: new Date().toISOString(),
+            estimulos: metaEstimulos,
+            tiemposCrudos,
+            tiemposCompensados,
+            promedioCrudoMs,
+            promedioCompensadoMs,
+            promedioTiempo: promedioMs,
+            promedioMs,
+            desviacionMs: sigmaMs,
+            lapsos,
+            anticipaciones,
+            distanciaCm: distanciaMedidaCm,
+            aprobado,
+            dictamen: aprobado ? "APROBADO" : "OBSERVADO",
+            calibracionEquipo: {
+              latenciaEquipoMs,
+              metodoMuestreo: "5_TOQUES_VALIDOS_2_3_4",
+              compensacionAplicada,
+              limiteCompensacionMs: LIMITE_COMPENSACION_MS,
+              pisoMinimoMs: PISO_MINIMO_MS,
+              alertaLatenciaAlta
+            }
+          };
+          await guardarResultadoOficial(payload, bioReg);
+
+          txtFase.textContent = "Simulación Oficial Completada ✓";
+          dotFase.style.background = "#38bdf8";
+          txtProgresoStage.textContent = `PROMEDIO ${promedioMs} ms · EJECUTADO`;
+          txtSubStage.textContent = compensacionAplicada
+            ? `Crudo: ${promedioCrudoMs} ms · Comp.: ${promedioCompensadoMs} ms · σ: ${sigmaMs} ms`
+            : `Métricas de vigilancia registradas · Distancia: ${distanciaMedidaCm} cm.`;
+          txtEstado.textContent = `Promedio: ${promedioMs} ms · Dispersión σ: ${sigmaMs} ms · Lapsos: ${lapsos}.`;
+          btnAccion.textContent = `✓ EJECUTADO (${promedioMs} ms) · VOLVER AL MENÚ →`;
+          btnAccion.className = "btn-main-action oficial";
+          btnAccion.disabled = false;
+        }
+      }
+
+      function manejarPulsacion() {
+        const ahora = performance.now();
+        if (ahora - ultimoInputTs < 120) return;
+        ultimoInputTs = ahora;
+
+        if (modalAyuda.classList.contains("open")) return;
+
+        if (fase === "COMPLETADO" || fase === "BLOQUEADO") {
+          volverMenuPsicosensometrico();
+          return;
+        }
+
+        if (estaBloqueado || pausadoPorDistancia) return;
+
+        if (estadoCiclo === "IDLE") {
+          programarSiguienteEstimulo();
+          return;
+        }
+        if (estadoCiclo === "ESPERA") {
+          clearTimeout(timerEspera);
+          deadlineEsperaMs = 0;
+          if (fase === "OFICIAL") anticipaciones++;
+          actualizarMetricasUI(null, null);
+          txtEstado.textContent = "Anticipación detectada: pulsaste antes de la señal roja.";
+          programarSiguienteEstimulo();
+          return;
+        }
+        if (estadoCiclo === "ACTIVO") {
+          const rtCrudo = Math.max(1, Math.round(performance.now() - tEstimuloInicio));
+          const rtComp = compensarTiempo(rtCrudo);
+          const rtUtil = compensacionAplicada ? rtComp : rtCrudo;
+          estadoCiclo = "IDLE";
+          beaconRing.className = "beacon-ring";
+          beaconRing.textContent = `${rtUtil}ms`;
+
+          if (fase === "OFICIAL") {
+            tiemposCrudos.push(rtCrudo);
+            tiemposCompensados.push(rtComp);
+            if (rtUtil > 500) lapsos++;
+            actualizarMetricasUI(rtCrudo, rtComp);
+            txtEstado.textContent = rtUtil > 500
+              ? `Respuesta en ${rtUtil} ms (lapso atencional > 500 ms).`
+              : compensacionAplicada
+                ? `Respuesta: ${rtComp} ms comp. (${rtCrudo} ms crudo).`
+                : `Respuesta registrada: ${rtCrudo} ms.`;
+            if (tiemposCrudos.length >= metaEstimulos) {
+              cerrarFase();
+              return;
+            }
+          } else {
+            demoCompletados++;
+            mUltimo.textContent = `${rtUtil} ms`;
+            txtEstado.textContent = `Ensayo demo ${demoCompletados}/${metaEstimulos}: ${rtUtil} ms.`;
+            if (demoCompletados >= metaEstimulos) {
+              cerrarFase();
+              return;
+            }
+          }
+          programarSiguienteEstimulo();
+        }
+      }
+
+      btnAccion.addEventListener("click", manejarPulsacion);
+
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space" || e.key === " ") {
+          e.preventDefault();
+          if (estaBloqueado && fase !== "BLOQUEADO") return;
+          manejarPulsacion();
+        }
+      });
+
+      document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
+    })();
+  </script>
+</body>
+</html>

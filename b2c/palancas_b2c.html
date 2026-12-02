@@ -20,7 +20,7 @@
       --text-muted: #94a3b8;
     }
 
-    * {
+    *, *::before, *::after {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
@@ -58,11 +58,12 @@
     }
 
     .brand-logo-img {
-      width: 180px;
+      width: 170px;
       height: auto;
+      object-fit: contain;
       display: block;
-      mix-blend-mode: lighten;
-      filter: drop-shadow(0 0 12px var(--accent-cyan-glow));
+      border-radius: 6px;
+      filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.4));
     }
 
     .brand-subtitle {
@@ -204,7 +205,6 @@
       backdrop-filter: blur(4px);
     }
 
-    /* MANDOS BIMANUALES ESTILO CABINA SENSOMETRIKA */
     .controls-cockpit {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -315,12 +315,25 @@
       font-weight: 900;
       font-variant-numeric: tabular-nums;
     }
+
+    .pie-contacto {
+      width: 100%;
+      text-align: center;
+      font-size: 0.68rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .pie-contacto a {
+      color: var(--accent-cyan);
+      text-decoration: none;
+    }
   </style>
 </head>
 <body>
   <main class="app-container">
     <header class="brand-header">
-      <img src="../sensometrica.jpg" alt="SENSOMETRIKA" class="brand-logo-img" onerror="this.style.display='none'">
+      <img id="logoSensometrika" src="../sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
       <span class="brand-subtitle">MÓDULO COORDINACIÓN BIMANUAL · PALANCAS (B2C)</span>
     </header>
 
@@ -335,7 +348,6 @@
         <span class="telemetry-tag"><span class="telemetry-dot"></span> VEL. CABINA 0.75x</span>
       </div>
 
-      <!-- VISOR TELEMÉTRICO DE PISTA -->
       <div class="track-viewport" id="trackViewport">
         <canvas id="canvasPalancas" width="420" height="310"></canvas>
         <div class="hud-overlay-top">
@@ -344,7 +356,6 @@
         </div>
       </div>
 
-      <!-- PALANCAS BIMANUALES IZQUIERDA / DERECHA -->
       <div class="controls-cockpit">
         <button type="button" class="lever-pad" id="btnPalancaIzq"
           onpointerdown="activarDireccion(-1, true)"
@@ -377,7 +388,6 @@
         VOLVER AL MENÚ DE SIMULACIONES →
       </button>
 
-      <!-- TELEMETRÍA EN VIVO -->
       <div class="metricas-inferiores-grid">
         <div class="col-metrica">
           <span>Tiempo</span>
@@ -397,22 +407,57 @@
         </div>
       </div>
     </section>
+
+    <div class="pie-contacto">
+      Soporte y consultas: <a href="mailto:contacto@sensometrika.com">contacto@sensometrika.com</a>
+    </div>
   </main>
 
   <script>
-    // ==========================================
-    // GUARDIÁN DE MODO PARTICULAR (B2C)
-    // ==========================================
+    (function initLogoFallback() {
+      const img = document.getElementById("logoSensometrika");
+      if (!img) return;
+      const rutas = [
+        "../sensometrika.jpg",
+        "../sensometrica.jpg",
+        "sensometrika.jpg",
+        "sensometrica.jpg",
+        "../modulos/sensometrika.jpg",
+        "../modulos/sensometrica.jpg"
+      ];
+      let idx = 0;
+      img.src = rutas[0];
+      img.addEventListener("error", () => {
+        idx++;
+        if (idx < rutas.length) {
+          img.src = rutas[idx];
+        } else {
+          img.style.display = "none";
+        }
+      });
+    })();
+
     (function() {
       localStorage.setItem('sensometrika_b2c_mode', 'true');
       localStorage.removeItem('sensometrika_b2b_token');
     })();
 
+    function decodificarSeguro(valor) {
+      if (!valor) return '';
+      try {
+        return decodeURIComponent(valor);
+      } catch (_e) {
+        return valor;
+      }
+    }
+
     const urlParams = new URLSearchParams(window.location.search);
     let datosUsuario = {};
-    try { datosUsuario = JSON.parse(localStorage.getItem('sensometrika_datos_usuario')) || {}; } catch(e){}
+    try {
+      datosUsuario = JSON.parse(localStorage.getItem('sensometrika_datos_usuario')) || {};
+    } catch (_e) {}
 
-    const rawNombre = urlParams.get('nombre') || datosUsuario.nombre || localStorage.getItem('sensometrika_nombre') || 'Postulante Particular';
+    const nombreLimpio = decodificarSeguro(urlParams.get('nombre') || datosUsuario.nombre || localStorage.getItem('sensometrika_nombre') || 'Postulante Particular');
     const rut = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || 'No registrado';
     const cleanRut = rut.replace(/[^0-9Kk]/g, '');
     const planRaw = (urlParams.get('plan') || localStorage.getItem('sensometrika_plan_contratado') || 'BASICO').toUpperCase().trim();
@@ -436,11 +481,6 @@
     const mErrores = document.getElementById('mErrores');
     const mPrecision = document.getElementById('mPrecision');
 
-    // ==========================================
-    // PARÁMETROS DE VELOCIDAD REDUCIDA A 3/4 (75%)
-    // ==========================================
-    // Velocidad base previa: ~112 px/s -> Reducida a 3/4: 84 px/s
-    // Desplazamiento lateral previo: ~180 px/s -> Reducido a 3/4: 135 px/s
     const VELOCIDAD_AVANCE_PX_SEG = 84;
     const VELOCIDAD_LATERAL_PX_SEG = 135;
 
@@ -450,7 +490,7 @@
     let lastTimestamp = 0;
 
     let progresoPx = 0;
-    let longitudTotalPx = 1800; // Demo más corta, Oficial más extensa
+    let longitudTotalPx = 1800;
     let anchoCanalPx = 62;
     let punteroX = canvas.width / 2;
     const punteroY = canvas.height - 54;
@@ -468,9 +508,13 @@
     let audioCtx = null;
 
     function ejecutarRetornoMenu() {
+      simulacionActiva = false;
+      movIzq = false;
+      movDer = false;
+      if (animFrameId) cancelAnimationFrame(animFrameId);
       const params = new URLSearchParams({
         rut: rut,
-        nombre: decodeURIComponent(rawNombre),
+        nombre: nombreLimpio,
         plan: planRaw,
         mode: 'b2c'
       });
@@ -481,7 +525,7 @@
       try {
         const h = JSON.parse(localStorage.getItem(`sensometrika_historial_palancas_${cleanRut}`)) || [];
         return Array.isArray(h) ? h : [];
-      } catch (e) {
+      } catch (_e) {
         return [];
       }
     }
@@ -549,7 +593,7 @@
         gain.connect(audioCtx.destination);
         osc.start();
         osc.stop(audioCtx.currentTime + 0.12);
-      } catch (e) {}
+      } catch (_e) {}
     }
 
     function obtenerCentroRutaEn(distanciaY) {
@@ -628,11 +672,9 @@
       }
       estabaFueraBorde = fueraDeBorde;
 
-      // Registrar estela telemétrica
       trailPuntos.push({ x: punteroX, dist: distEnPuntero, error: fueraDeBorde });
       if (trailPuntos.length > 90) trailPuntos.shift();
 
-      // Cálculo de precisión en tiempo real
       const ratioTiempoDentro = Math.max(0, 1 - (tiempoFueraEjeSeg / Math.max(0.1, tiempoTranscurridoSeg)));
       const penalizacionToques = cantidadContactos * 3.5;
       const precisionActual = Math.max(0, Math.min(100, Math.round((ratioTiempoDentro * 100) - penalizacionToques)));
@@ -658,7 +700,6 @@
       const H = canvas.height;
       ctx.clearRect(0, 0, W, H);
 
-      // 1. Grilla telemétrica de fondo
       ctx.strokeStyle = 'rgba(0, 191, 255, 0.07)';
       ctx.lineWidth = 1;
       const gridStep = 30;
@@ -676,7 +717,6 @@
         ctx.stroke();
       }
 
-      // 2. Canal de trayectoria bimanual
       const halfW = anchoCanalPx / 2;
       ctx.beginPath();
       for (let y = 0; y <= H; y += 4) {
@@ -694,7 +734,6 @@
       ctx.fillStyle = enError ? 'rgba(239, 68, 68, 0.14)' : 'rgba(0, 191, 255, 0.09)';
       ctx.fill();
 
-      // Bordes laterales del canal
       ctx.lineWidth = 2.5;
       ctx.strokeStyle = enError ? '#ef4444' : '#00bfff';
 
@@ -714,7 +753,6 @@
       }
       ctx.stroke();
 
-      // Eje central punteado de referencia
       ctx.save();
       ctx.setLineDash([6, 6]);
       ctx.lineWidth = 1.2;
@@ -728,7 +766,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Línea de meta al final del recorrido
       const distMeta = longitudTotalPx - progresoPx;
       const yMeta = punteroY - distMeta;
       if (yMeta >= -10 && yMeta <= H) {
@@ -737,7 +774,6 @@
         ctx.fillRect(cxMeta - halfW, yMeta - 4, anchoCanalPx, 8);
       }
 
-      // 3. Estela telemétrica del cursor
       if (trailPuntos.length > 1) {
         for (let i = 1; i < trailPuntos.length; i++) {
           const p0 = trailPuntos[i - 1];
@@ -753,7 +789,6 @@
         }
       }
 
-      // 4. Cursor sensor bimanual
       ctx.save();
       ctx.beginPath();
       ctx.arc(punteroX, punteroY, radioPuntero + 5, 0, Math.PI * 2);

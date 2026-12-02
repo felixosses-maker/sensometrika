@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>SENSOMETRIKA | Módulo: Estereopsis 3D (Profundidad y Latencia Pro)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="session-timer.js"></script>
+  <!-- LIBRERÍAS GOOGLE MEDIAPIPE PARA TELEMETRÍA Y CONTROL FACIAL B2B -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+  <style>
+    :root {
+      --bg-principal: #050b14;
+      --bg-card: #0b1324;
+      --border-color: #1e293b;
+      --verde-destacado: #10b981;
+      --azul-destacado: #38bdf8;
+      --azul-btn: #0284c7;
+      --azul-btn-hover: #0369a1;
+      --accent-cyan: #00bfff;
+      --accent-red: #ef4444;
+      --texto-blanco: #ffffff;
+      --texto-gris: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; user-select: none; -webkit-user-select: none; }
+    body { background-color: var(--bg-principal); color: var(--texto-blanco); min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 16px 12px 28px; -webkit-tap-highlight-color: transparent; }
+    .app-container { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 12px; }
+
+    .brand-header { text-align: center; }
+    .brand-subtitle { margin-top: 4px; color: var(--texto-gris); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
+
+    .modulo-card-container {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 16px 35px rgba(0, 0, 0, 0.7);
+      position: relative;
+    }
+
+    .nav-top-row {
+      display: flex !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      width: 100% !important;
+      gap: 8px !important;
+    }
+
+    .nav-top-row button, .nav-top-row a {
+      background: #0c182e !important;
+      border: 1px solid #1e3a6d !important;
+      color: var(--azul-destacado) !important;
+      font-size: 0.72rem !important;
+      font-weight: 700 !important;
+      padding: 6px 10px !important;
+      border-radius: 8px !important;
+      cursor: pointer !important;
+      white-space: nowrap !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      text-decoration: none !important;
+    }
+
+    .nav-top-row button:hover, .nav-top-row a:hover {
+      background: #132342 !important;
+      color: #ffffff !important;
+    }
+
+    .cam-preview-pip-header {
+      position: relative !important;
+      width: 56px !important;
+      height: 56px !important;
+      min-width: 56px !important;
+      min-height: 56px !important;
+      max-width: 56px !important;
+      max-height: 56px !important;
+      border: 1.5px solid var(--accent-cyan) !important;
+      border-radius: 8px !important;
+      overflow: hidden !important;
+      background: #030712 !important;
+      box-shadow: 0 0 10px rgba(0, 191, 255, 0.3) !important;
+      flex-shrink: 0 !important;
+    }
+
+    .cam-preview-pip-header video {
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover !important;
+      transform: scaleX(-1) !important;
+      display: block !important;
+    }
+
+    .cam-tag-header {
+      position: absolute !important;
+      bottom: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      background: rgba(0, 191, 255, 0.9) !important;
+      color: #000000 !important;
+      font-size: 0.42rem !important;
+      font-weight: 900 !important;
+      text-align: center !important;
+      padding: 1px 0 !important;
+      text-transform: uppercase !important;
+      letter-spacing: 0.3px !important;
+      z-index: 5 !important;
+    }
+
+    .distance-block-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(4, 8, 16, 0.95);
+      backdrop-filter: blur(6px);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      text-align: center;
+      gap: 8px;
+      border-radius: 16px;
+    }
+
+    .distance-block-title { color: var(--accent-red); font-weight: 900; font-size: 0.92rem; text-transform: uppercase; }
+    .distance-block-desc { color: var(--texto-blanco); font-size: 0.74rem; line-height: 1.35; }
+
+    .badge-fase { display: inline-block; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: var(--azul-destacado); font-size: 0.75rem; font-weight: 700; padding: 5px 14px; border-radius: 20px; margin: 0 auto; text-align: center; }
+
+    .barra-tiempo-container { width: 100%; height: 6px; background: #030712; border-radius: 3px; overflow: hidden; border: 1px solid #1e293b; }
+    .barra-tiempo-fill { height: 100%; width: 100%; background: var(--verde-destacado); transition: width 0.1s linear, background-color 0.3s; }
+
+    .estereo-matriz { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 2px 0; background: #030712; border: 2px solid #1e293b; border-radius: 14px; padding: 12px; box-shadow: inset 0 0 15px rgba(0,0,0,0.8); position: relative; }
+
+    .nodo-estereo {
+      background: linear-gradient(145deg, #111a2e, #090e1a);
+      border: 2px solid #1e3a6d;
+      border-radius: 10px;
+      height: 60px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      position: relative;
+    }
+    .nodo-estereo:hover { border-color: var(--azul-destacado); background: #172540; }
+
+    .nodo-estereo.flotante {
+      background: radial-gradient(circle, #0284c7 0%, #0c2340 70%);
+      border-color: #38bdf8;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.7), inset 0 0 12px rgba(255, 255, 255, 0.4);
+      transform: scale(1.06);
+      z-index: 2;
+    }
+    .nodo-estereo.flotante::after {
+      content: '◉';
+      position: absolute;
+      font-size: 0.65rem;
+      color: #ffffff;
+      text-shadow: 0 0 6px #38bdf8;
+      animation: pulsoRelieve 1s infinite alternate;
+    }
+
+    @keyframes pulsoRelieve {
+      0% { transform: scale(1); opacity: 0.8; }
+      100% { transform: scale(1.25); opacity: 1; }
+    }
+
+    .instruccion-sub { text-align: center; font-size: 0.78rem; color: var(--texto-gris); line-height: 1.4; min-height: 2.2rem; display: flex; align-items: center; justify-content: center; }
+
+    .btn-calibrar { width: 100%; background-color: var(--azul-btn); color: var(--texto-blanco); border: none; border-radius: 10px; padding: 13px; font-size: 0.92rem; font-weight: 800; cursor: pointer; box-shadow: 0 4px 16px rgba(2, 132, 199, 0.4); text-transform: uppercase; }
+    .btn-calibrar:hover { background-color: var(--azul-btn-hover); }
+
+    .metricas-inferiores-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background-color: #050b14; border: 1px solid var(--border-color); border-radius: 10px; padding: 10px 4px; text-align: center; }
+    .col-metrica span { display: block; font-size: 0.52rem; color: var(--texto-gris); text-transform: uppercase; margin-bottom: 2px; font-weight: 700; }
+    .col-metrica strong { display: block; font-size: 0.82rem; color: var(--texto-blanco); font-weight: 800; }
+    .col-metrica .badge-verde { display: inline-block; background-color: var(--verde-destacado); color: #000000 !important; padding: 2px 8px; border-radius: 6px; font-size: 0.82rem; font-weight: 900; }
+  </style>
+</head>
+<body>
+
+  <video id="webcamInput" style="display:none;" playsinline></video>
+
+  <main class="app-container">
+
+    <header class="brand-header" style="text-align: center; padding: 4px 0; display: flex; flex-direction: column; align-items: center; gap: 4px;">
+      <div style="background: rgba(11, 19, 36, 0.9); border: 1px solid #1e293b; padding: 8px 16px; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.6);">
+        <img id="logoEstereopsis" src="sensometrica.jpg" alt="SENSOMETRIKA Calibration Technology" style="width: 160px; height: auto; display: block; border-radius: 4px; filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.6));">
+      </div>
+      <span class="brand-subtitle">MÓDULO TAMIZAJE DE ESTEREOPSIS 3D</span>
+    </header>
+
+    <section class="modulo-card-container">
+
+      <div class="nav-top-row">
+        <button type="button" id="btnVolverTop" onclick="volverAlMenu()">← Menú Pruebas</button>
+
+        <div class="cam-preview-pip-header">
+          <video id="webcamVideo" autoplay playsinline muted></video>
+          <div class="cam-tag-header">Biometría</div>
+        </div>
+
+        <button type="button" onclick="mostrarModalAyudaEstereo()">? ¿Cómo funciona?</button>
+      </div>
+
+      <div style="text-align: center;">
+        <span class="badge-fase" id="badgeFase">🎯 Profundidad + Tiempo (5 Rondas)</span>
+      </div>
+
+      <div class="barra-tiempo-container">
+        <div class="barra-tiempo-fill" id="barraFill"></div>
+      </div>
+
+      <p class="instruccion-sub" id="statusText">Identifique y pulse rápidamente el nodo con relieve óptico 3D flotante.</p>
+
+      <div class="estereo-matriz" id="matrizGrid">
+        <div id="boxBlockDistancia" class="distance-block-overlay">
+          <span class="distance-block-title">⚠️ DISTANCIA / POSTURA FUERA DE RANGO</span>
+          <span id="txtDistanciaDetalle" class="distance-block-desc">
+            Ajuste su posición frente a la pantalla.<br>
+            Distancia telemétrica actual: <b id="lblDistDetalleVal" style="color:var(--accent-red);">-- cm</b><br>
+            (Rango normativo: 45 a 65 cm).
+          </span>
+        </div>
+      </div>
+
+      <button type="button" class="btn-calibrar" id="btnIniciarEstereo" onclick="iniciarPruebaEstereo()">
+        ▶ Iniciar Simulación Oficial B2B (5 Rondas)
+      </button>
+
+      <div class="metricas-inferiores-grid">
+        <div class="col-metrica"><span>Ronda</span><strong id="lblRonda">0 / 5</strong></div>
+        <div class="col-metrica"><span>Aciertos</span><strong id="lblAciertos" class="badge-verde">0</strong></div>
+        <div class="col-metrica"><span>Latencia Prom.</span><strong id="lblLatencia" style="color: var(--azul-destacado);">0 ms</strong></div>
+        <div class="col-metrica"><span>Distancia</span><strong id="m-distancia" style="color: var(--verde-destacado);">-- cm</strong></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="estereopsis.js"></script>
+</body>
+</html>

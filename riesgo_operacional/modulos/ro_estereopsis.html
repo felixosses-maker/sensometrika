@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>SENSOMETRIKA | Riesgo Operacional — Estereopsis 3D y Profundidad</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+  <script src="../../supabase-telemetry.js" defer></script>
+
+  <style>
+    :root {
+      --bg-color: #060b13;
+      --card-bg: #0b1320;
+      --card-border: #1a2638;
+      --accent-cyan: #38bdf8;
+      --accent-green: #10b981;
+      --accent-red: #ef4444;
+      --accent-amber: #f59e0b;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --blue-btn: #0284c7;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 12px 8px;
+    }
+
+    .main-container {
+      width: 100%;
+      max-width: 460px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-header {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      width: 100%;
+    }
+
+    .brand-logo-img {
+      width: 170px;
+      height: auto;
+      object-fit: contain;
+      display: block;
+      border-radius: 6px;
+      filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.4));
+    }
+
+    .brand-subtitle {
+      color: var(--accent-cyan);
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 1.3px;
+    }
+
+    .eval-card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 16px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      position: relative;
+    }
+
+    .top-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .top-nav button {
+      background: #0c182e;
+      border: 1px solid #1e3a6d;
+      color: var(--accent-cyan);
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 6px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .cam-preview-pip-header {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border: 1.5px solid var(--accent-cyan);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #030712;
+      flex-shrink: 0;
+    }
+
+    .cam-preview-pip-header.fuera-rango {
+      border-color: var(--accent-red);
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.55);
+    }
+
+    .cam-preview-pip-header video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      display: block;
+    }
+
+    .cam-tag-header {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(56, 189, 248, 0.92);
+      color: #000;
+      font-size: 0.42rem;
+      font-weight: 900;
+      text-align: center;
+      padding: 1px 0;
+      text-transform: uppercase;
+    }
+
+    .cam-preview-pip-header.fuera-rango .cam-tag-header {
+      background: rgba(239, 68, 68, 0.95);
+      color: #fff;
+    }
+
+    .status-badge-container {
+      display: flex;
+      justify-content: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .status-badge {
+      background-color: #0f233d;
+      border: 1px solid #1d4ed8;
+      color: #38bdf8;
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 0.73rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .dot-status {
+      width: 8px;
+      height: 8px;
+      background-color: var(--accent-cyan);
+      border-radius: 50%;
+    }
+
+    .time-bar-wrap {
+      width: 100%;
+      height: 6px;
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .time-bar-fill {
+      height: 100%;
+      width: 100%;
+      background: var(--accent-green);
+      transition: width 0.08s linear, background-color 0.2s;
+    }
+
+    .grid-wrap-rel {
+      position: relative;
+    }
+
+    .estereo-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      background: #020617;
+      border: 2px solid #1e293b;
+      border-radius: 14px;
+      padding: 12px;
+    }
+
+    .nodo-3d {
+      height: 58px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, #0f172a, #080d1a);
+      border: 2px solid #1e3a6d;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      transition: transform 0.12s, border-color 0.12s;
+    }
+
+    .nodo-3d span {
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: #475569;
+    }
+
+    .nodo-3d.relieve-alto {
+      background: radial-gradient(circle, #0284c7 0%, #0b2442 75%);
+      border-color: #38bdf8;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.75), inset 0 0 10px rgba(255, 255, 255, 0.35);
+      transform: scale(1.07);
+    }
+
+    .nodo-3d.relieve-medio {
+      background: radial-gradient(circle, #0369a1 0%, #0a1d36 78%);
+      border-color: #38bdf8;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.5), inset 0 0 7px rgba(255, 255, 255, 0.22);
+      transform: scale(1.04);
+    }
+
+    .nodo-3d.relieve-fino {
+      background: radial-gradient(circle, #075985 0%, #09182e 82%);
+      border-color: #0ea5e9;
+      box-shadow: 0 0 8px rgba(14, 165, 233, 0.38), inset 0 0 5px rgba(255, 255, 255, 0.14);
+      transform: scale(1.02);
+    }
+
+    .distance-block-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(4, 8, 16, 0.94);
+      backdrop-filter: blur(5px);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      text-align: center;
+      gap: 8px;
+      border-radius: 14px;
+    }
+
+    .distance-block-overlay.visible {
+      display: flex;
+    }
+
+    .status-text {
+      min-height: 24px;
+      text-align: center;
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .btn-primary {
+      background-color: var(--blue-btn);
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 13px;
+      font-weight: 800;
+      font-size: 0.9rem;
+      cursor: pointer;
+      width: 100%;
+    }
+
+    .btn-primary:disabled {
+      background-color: #1e293b;
+      color: #64748b;
+      cursor: not-allowed;
+    }
+
+    .btn-informe {
+      display: none;
+      width: 100%;
+      background-color: var(--accent-green);
+      color: #ffffff;
+      text-decoration: none;
+      text-align: center;
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 0.88rem;
+      font-weight: 800;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      text-align: center;
+      background-color: #070d17;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 10px 2px;
+      gap: 2px;
+    }
+
+    .metric-item {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .metric-label {
+      font-size: 0.50rem;
+      color: var(--text-muted);
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    .metric-value {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 11, 19, 0.88);
+      backdrop-filter: blur(5px);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      z-index: 1000;
+      padding: 14px;
+    }
+
+    .modal-content {
+      background-color: var(--card-bg);
+      border: 1px solid #1e3a5f;
+      border-radius: 14px;
+      padding: 20px;
+      width: 100%;
+      max-width: 420px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .modal-title {
+      color: var(--accent-cyan);
+      font-size: 1rem;
+      font-weight: 800;
+    }
+
+    .modal-body {
+      font-size: 0.82rem;
+      color: var(--text-main);
+      line-height: 1.5;
+      text-align: left;
+    }
+
+    .modal-btn {
+      background-color: var(--accent-green);
+      color: #fff;
+      border: none;
+      padding: 11px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div class="main-container">
+    <header class="brand-header">
+      <img id="logoSensometrikaMod" src="../../sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
+      <span class="brand-subtitle">RIESGO OPERACIONAL · ESTEREOPSIS 3D Y PROCESAMIENTO ESPACIAL</span>
+    </header>
+
+    <div class="eval-card">
+      <div class="top-nav">
+        <button type="button" onclick="ejecutarRetornoMenu()">← Menú RO</button>
+
+        <div class="cam-preview-pip-header" id="camPipBox" title="Telemetría facial y distancia (45–65 cm)">
+          <video id="webcamVideo" autoplay playsinline muted></video>
+          <div class="cam-tag-header" id="camPipTag">Biometría</div>
+        </div>
+
+        <button type="button" id="btnInfo">? ¿Cómo funciona?</button>
+      </div>
+
+      <div class="status-badge-container">
+        <div class="status-badge">
+          <span class="dot-status"></span>
+          <span id="badgeText">Demo Calibración (2 rondas)</span>
+        </div>
+        <div class="status-badge" style="border-color:#1e3a6d; color:#cbd5e1;">
+          <span id="badgeProgreso">0 / 2</span>
+        </div>
+      </div>
+
+      <div class="time-bar-wrap">
+        <div id="timeBarFill" class="time-bar-fill"></div>
+      </div>
+
+      <div id="statusText" class="status-text">
+        Mantén 45–65 cm de distancia e identifica el nodo con relieve óptico 3D.
+      </div>
+
+      <div class="grid-wrap-rel">
+        <div id="estereoGrid" class="estereo-grid"></div>
+
+        <div id="boxBlockDistancia" class="distance-block-overlay">
+          <span style="color: var(--accent-red); font-weight: 900; font-size: 0.9rem;">⚠️ POSTURA FUERA DE RANGO</span>
+          <span id="lblMotivoBloqueo" style="font-size: 0.72rem; color: #cbd5e1;">
+            Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>
+            Actual: <b id="lblDistVal" style="color: var(--accent-red);">-- cm</b>
+          </span>
+        </div>
+      </div>
+
+      <button type="button" id="btnStart" class="btn-primary">INICIAR DEMO DE CALIBRACIÓN (2 RONDAS)</button>
+      <a id="linkVolverMenu" href="../ro_menu.html" class="btn-informe">VOLVER AL MENÚ RO →</a>
+
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="metric-label">ACIERTOS</span>
+          <span id="mAciertos" class="metric-value" style="color:#10b981;">0</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">PRECISIÓN</span>
+          <span id="mPrecision" class="metric-value" style="color:#38bdf8;">-- %</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">LATENCIA PROM.</span>
+          <span id="mLatencia" class="metric-value">-- ms</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">LENTITUD / ERR</span>
+          <span id="mErrores" class="metric-value" style="color:#ef4444;">0</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">DISTANCIA</span>
+          <span id="m-distancia" class="metric-value" style="color:#10b981;">-- cm</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="modalSistema" class="modal-overlay">
+      <div class="modal-content">
+        <div id="modalTitle" class="modal-title">EVALUACIÓN FINALIZADA</div>
+        <div id="modalBody" class="modal-body"></div>
+        <button type="button" id="modalBtnClose" class="modal-btn">Continuar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const logoImg = document.getElementById("logoSensometrikaMod");
+      const candidatosLogo = [
+        "../../sensometrika.jpg",
+        "../sensometrika.jpg",
+        "../../sensometrica.jpg",
+        "../sensometrica.jpg"
+      ];
+      let idxLogo = 0;
+      logoImg.src = candidatosLogo[0];
+      logoImg.addEventListener("error", () => {
+        idxLogo++;
+        if (idxLogo < candidatosLogo.length) logoImg.src = candidatosLogo[idxLogo];
+        else logoImg.style.display = "none";
+      });
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const qsStr = window.location.search || "";
+      const claveModulo = urlParams.get("modulo") || "estereopsis";
+      const cargo = urlParams.get("cargo") || localStorage.getItem("smk_ro_cargo") || localStorage.getItem("sensometrika_cargo") || "operador_cosecha";
+      const modeParam = urlParams.get("mode") || "";
+      const isB2C = localStorage.getItem("sensometrika_b2c_mode") === "true" || modeParam === "b2c";
+      const esFlujoDemo =
+        urlParams.get("flujo") === "demo" ||
+        modeParam === "demo" ||
+        localStorage.getItem("sensometrika_flujo_demo_activo") === "true";
+
+      function obtenerDatosSesion() {
+        const rut =
+          urlParams.get("rut") ||
+          localStorage.getItem("smk_ro_rut") ||
+          localStorage.getItem("sensometrika_rut") ||
+          "S/RUT";
+        const nombre =
+          (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "") ||
+          localStorage.getItem("smk_ro_nombre") ||
+          "Evaluado RO";
+        const empresa =
+          (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "") ||
+          localStorage.getItem("smk_ro_empresa_nombre") ||
+          "EMPRESA_RO_B2B";
+        const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
+        const sessionId =
+          urlParams.get("session") ||
+          localStorage.getItem("smk_ro_session") ||
+          localStorage.getItem("sensometrika_session_activa") ||
+          "SESION_RO_DEFAULT";
+        return { rut, nombre, empresa, cleanRut, sessionId };
+      }
+
+      const { rut, nombre, empresa, cleanRut, sessionId } = obtenerDatosSesion();
+
+      async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresa,
+            evaluator_id: "MODULO_RO_ESTEREOPSIS",
+            evaluated_rut: rut,
+            evaluated_name: nombre,
+            module_code: moduleCode,
+            modality_code: esFlujoDemo ? "DEMO_RO" : (isB2C ? "B2C_RO" : "RIESGO_OPERACIONAL_B2B"),
+            metrics: {
+              session_id: sessionId,
+              cargo,
+              distancia_cm: distanciaMedidaCm,
+              ...metrics
+            },
+            integrity_hash: "SHA256_RO_ESTEREOPSIS_OK",
+            is_valid_test: isValid
+          });
+        }
+      }
+
+      function yaEjecutadoEnEstaSesion() {
+        if (urlParams.has("reeval")) return false;
+        try {
+          if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") {
+            return true;
+          }
+          const modSesion = JSON.parse(localStorage.getItem(`smk_ro_${sessionId}_modulo_estereopsis`) || "null");
+          return Boolean(modSesion && (modSesion.completado === true || modSesion.estado === "completado"));
+        } catch (_e) {
+          return false;
+        }
+      }
+
+      function obtenerRegistroSesionPrevia() {
+        try {
+          return JSON.parse(localStorage.getItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`) || "null")
+            || JSON.parse(localStorage.getItem(`smk_ro_${sessionId}_modulo_estereopsis`) || "null");
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      const videoEl = document.getElementById("webcamVideo");
+      const camPipBox = document.getElementById("camPipBox");
+      const camPipTag = document.getElementById("camPipTag");
+      const boxBlockDistancia = document.getElementById("boxBlockDistancia");
+      const lblDistVal = document.getElementById("lblDistVal");
+      const lblMotivoBloqueo = document.getElementById("lblMotivoBloqueo");
+      const mDist = document.getElementById("m-distancia");
+      const btnStart = document.getElementById("btnStart");
+      const statusText = document.getElementById("statusText");
+
+      let distanciaMedidaCm = 55;
+      let estaBloqueado = true;
+      let rostroDetectado = false;
+      let camaraLista = false;
+      let mpCamera = null;
+      let streamActivo = null;
+
+      function detenerCamara() {
+        if (mpCamera && typeof mpCamera.stop === "function") {
+          try { mpCamera.stop(); } catch (_e) {}
+        }
+        if (videoEl && videoEl.srcObject) {
+          try { videoEl.srcObject.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          videoEl.srcObject = null;
+        }
+        if (streamActivo) {
+          try { streamActivo.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          streamActivo = null;
+        }
+      }
+
+      function actualizarDistanciaUI(motivoSinRostro) {
+        if (!rostroDetectado) {
+          estaBloqueado = true;
+          mDist.textContent = "-- cm";
+          mDist.style.color = "var(--accent-red)";
+          camPipBox.classList.add("fuera-rango");
+          camPipTag.textContent = "Sin rostro";
+          lblDistVal.textContent = "-- cm";
+          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:var(--accent-red);">-- cm</b>`;
+          boxBlockDistancia.classList.add("visible");
+          btnStart.disabled = true;
+          if (typeof pausarRondaPorBloqueo === "function") pausarRondaPorBloqueo();
+          return;
+        }
+
+        mDist.textContent = `${distanciaMedidaCm} cm`;
+        if (distanciaMedidaCm >= 45 && distanciaMedidaCm <= 65) {
+          const estabaBloqueado = estaBloqueado;
+          estaBloqueado = false;
+          mDist.style.color = "var(--accent-green)";
+          camPipBox.classList.remove("fuera-rango");
+          camPipTag.textContent = "Biometría";
+          boxBlockDistancia.classList.remove("visible");
+          btnStart.disabled = false;
+          if (estabaBloqueado && typeof reanudarRondaPorBloqueo === "function") {
+            reanudarRondaPorBloqueo();
+          }
+        } else {
+          estaBloqueado = true;
+          mDist.style.color = "var(--accent-red)";
+          camPipBox.classList.add("fuera-rango");
+          camPipTag.textContent = "Fuera";
+          lblDistVal.textContent = `${distanciaMedidaCm} cm`;
+          lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
+          boxBlockDistancia.classList.add("visible");
+          btnStart.disabled = true;
+          if (fase !== "BLOQUEADO_SESION") {
+            statusText.innerHTML = `<span style="color:#fca5a5;">Módulo bloqueado por distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.</span>`;
+          }
+          if (typeof pausarRondaPorBloqueo === "function") pausarRondaPorBloqueo();
+        }
+      }
+
+      function iniciarMediaPipe() {
+        try {
+          if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
+            rostroDetectado = false;
+            actualizarDistanciaUI("Librería MediaPipe no disponible en este entorno.");
+            return;
+          }
+
+          const fm = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+          });
+
+          fm.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: true,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          });
+
+          fm.onResults((results) => {
+            if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
+              rostroDetectado = false;
+              actualizarDistanciaUI("Rostro no detectado en el encuadre.");
+              return;
+            }
+
+            const l = results.multiFaceLandmarks[0];
+            const dx = l[33].x - l[263].x;
+            const dy = l[33].y - l[263].y;
+            const distNorm = Math.max(0.01, Math.hypot(dx, dy));
+            const rawCm = Math.round(9.5 / distNorm);
+
+            rostroDetectado = true;
+            distanciaMedidaCm = Math.round(rawCm * 0.5 + distanciaMedidaCm * 0.5);
+            actualizarDistanciaUI();
+          });
+
+          mpCamera = new Camera(videoEl, {
+            onFrame: async () => {
+              await fm.send({ image: videoEl });
+            },
+            width: 320,
+            height: 240
+          });
+
+          mpCamera.start()
+            .then(() => {
+              camaraLista = true;
+              streamActivo = videoEl.srcObject || null;
+            })
+            .catch(() => {
+              camaraLista = false;
+              rostroDetectado = false;
+              actualizarDistanciaUI("Cámara sin permiso o no disponible.");
+            });
+        } catch (_e) {
+          rostroDetectado = false;
+          actualizarDistanciaUI("Error al inicializar telemetría facial.");
+        }
+      }
+
+      function capturarCheckpointBiometrico() {
+        try {
+          if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) return null;
+          const c = document.createElement("canvas");
+          c.width = videoEl.videoWidth || 320;
+          c.height = videoEl.videoHeight || 240;
+          c.getContext("2d").drawImage(videoEl, 0, 0, c.width, c.height);
+          const dataUrl = c.toDataURL("image/jpeg", 0.72);
+          const ts = new Date().toLocaleString("es-CL", { hour12: false });
+          const reg = {
+            imagen: dataUrl,
+            timestamp: ts,
+            modulo: `ro_${claveModulo}`,
+            sessionId,
+            distanciaCm: distanciaMedidaCm
+          };
+          localStorage.setItem(`smk_ro_bio_${claveModulo}_${sessionId}`, JSON.stringify(reg));
+          localStorage.setItem(`sensometrika_cp_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(reg));
+          return reg;
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      async function registrarTelemetriaEstandar(payloadModulo) {
+        const registroEstandar = {
+          modulo: claveModulo,
+          rama: "riesgo_operacional",
+          cargo,
+          rut: rut || null,
+          cleanRut,
+          sessionId,
+          modo: esFlujoDemo ? "demo" : (isB2C ? "b2c" : "b2b"),
+          aprobado: payloadModulo.precisionPct >= 70,
+          efectividad: payloadModulo.precisionPct,
+          distanciaCm: distanciaMedidaCm,
+          normaDistanciaCm: "45-65",
+          biometria: payloadModulo.biometria,
+          metricas: {
+            aciertos: payloadModulo.aciertos,
+            totalRondas: payloadModulo.totalRondas,
+            precisionPct: payloadModulo.precisionPct,
+            latenciaPromedioMs: payloadModulo.latenciaPromedioMs,
+            categoriaLatencia: payloadModulo.categoriaLatencia,
+            erroresOLentitud: payloadModulo.erroresOLentitud
+          },
+          timestamp: new Date().toISOString()
+        };
+
+        localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`, "true");
+        localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
+        if (esFlujoDemo) {
+          localStorage.setItem(`sensometrika_demo_completado_${claveModulo}_${cleanRut}_${sessionId}`, "true");
+        }
+
+        localStorage.setItem("smk_ro_estereopsis", JSON.stringify(payloadModulo));
+        localStorage.setItem(`smk_ro_estereopsis_${cargo}`, JSON.stringify(payloadModulo));
+        localStorage.setItem(`smk_ro_${sessionId}_modulo_estereopsis`, JSON.stringify(payloadModulo));
+
+        await enviarTelemetriaSupabase("RO_ESTEREOPSIS_COMPLETADA", {
+          aciertos: payloadModulo.aciertos,
+          total_rondas: payloadModulo.totalRondas,
+          precision_pct: payloadModulo.precisionPct,
+          latencia_promedio_ms: payloadModulo.latenciaPromedioMs,
+          categoria_latencia: payloadModulo.categoriaLatencia,
+          errores_o_lentitud: payloadModulo.erroresOLentitud,
+          aprobado: registroEstandar.aprobado,
+          biometria_capturada: Boolean(payloadModulo.biometria && payloadModulo.biometria.checkpointCapturado)
+        }, true);
+      }
+
+      const grid = document.getElementById("estereoGrid");
+      const timeBarFill = document.getElementById("timeBarFill");
+      const linkVolverMenu = document.getElementById("linkVolverMenu");
+      linkVolverMenu.href = `../ro_menu.html${qsStr}`;
+
+      const badgeText = document.getElementById("badgeText");
+      const badgeProgreso = document.getElementById("badgeProgreso");
+
+      const mAciertos = document.getElementById("mAciertos");
+      const mPrecision = document.getElementById("mPrecision");
+      const mLatencia = document.getElementById("mLatencia");
+      const mErrores = document.getElementById("mErrores");
+
+      const modal = document.getElementById("modalSistema");
+      const modalTitle = document.getElementById("modalTitle");
+      const modalBody = document.getElementById("modalBody");
+      const modalBtnClose = document.getElementById("modalBtnClose");
+
+      const LIMITE_RONDA_MS = 6500;
+      let fase = "DEMO";
+      let totalRondas = 2;
+      let rondaActual = 0;
+      let aciertos = 0;
+      let erroresOLentitud = 0;
+      let latenciasMs = [];
+      let indiceObjetivo = -1;
+      let rondaActiva = false;
+      let pausadoPorDistancia = false;
+      let pausaInicioMs = 0;
+      let tiempoPausadoAcumMs = 0;
+      let tInicioRonda = 0;
+      let timerTimeout = null;
+      let timerBarra = null;
+
+      window.ejecutarRetornoMenu = function () {
+        rondaActiva = false;
+        clearTimeout(timerTimeout);
+        clearInterval(timerBarra);
+        detenerCamara();
+        window.location.href = `../ro_menu.html${qsStr}`;
+      };
+
+      function aplicarEstadoSesionEjecutada() {
+        const previa = obtenerRegistroSesionPrevia();
+        const mPrev = previa && previa.metricas ? previa.metricas : previa;
+        fase = "BLOQUEADO_SESION";
+        badgeText.textContent = "Ejecutado en esta sesión 🔒";
+        badgeProgreso.textContent = "6 / 6";
+        btnStart.style.display = "none";
+        linkVolverMenu.style.display = "block";
+        statusText.innerHTML = "Este módulo ya fue completado en la sesión activa. Nueva sesión o vencimiento habilitarán una nueva ronda.";
+
+        if (mPrev) {
+          if (typeof mPrev.aciertos === "number" && typeof mPrev.totalRondas === "number") {
+            mAciertos.textContent = `${mPrev.aciertos}/${mPrev.totalRondas}`;
+          }
+          if (typeof mPrev.precisionPct === "number") mPrecision.textContent = `${mPrev.precisionPct}%`;
+          if (typeof mPrev.latenciaPromedioMs === "number") mLatencia.textContent = `${mPrev.latenciaPromedioMs} ms`;
+          if (typeof mPrev.erroresOLentitud === "number") mErrores.textContent = String(mPrev.erroresOLentitud);
+        }
+      }
+
+      function programarTemporizadoresRonda() {
+        clearTimeout(timerTimeout);
+        clearInterval(timerBarra);
+
+        const transActual = performance.now() - tInicioRonda - tiempoPausadoAcumMs;
+        const restanteMs = Math.max(50, LIMITE_RONDA_MS - transActual);
+
+        timerBarra = setInterval(() => {
+          if (!rondaActiva || estaBloqueado || pausadoPorDistancia) return;
+          const trans = performance.now() - tInicioRonda - tiempoPausadoAcumMs;
+          const pct = Math.max(0, 100 - (trans / LIMITE_RONDA_MS) * 100);
+          timeBarFill.style.width = `${pct}%`;
+          if (pct < 32) timeBarFill.style.backgroundColor = "#ef4444";
+        }, 50);
+
+        timerTimeout = setTimeout(() => {
+          if (!rondaActiva || estaBloqueado || pausadoPorDistancia) return;
+          rondaActiva = false;
+          clearInterval(timerBarra);
+          latenciasMs.push(LIMITE_RONDA_MS);
+          erroresOLentitud++;
+          statusText.innerHTML = `<span style="color:#ef4444;">Fallo por lentitud en procesamiento espacial (> 6.5 s).</span>`;
+          actualizarMetricas();
+          setTimeout(siguienteRonda, 850);
+        }, restanteMs);
+      }
+
+      function pausarRondaPorBloqueo() {
+        if (!rondaActiva || pausadoPorDistancia) return;
+        pausadoPorDistancia = true;
+        pausaInicioMs = performance.now();
+        clearTimeout(timerTimeout);
+        clearInterval(timerBarra);
+      }
+
+      function reanudarRondaPorBloqueo() {
+        if (!rondaActiva || !pausadoPorDistancia) return;
+        const ahora = performance.now();
+        tiempoPausadoAcumMs += Math.max(0, ahora - pausaInicioMs);
+        pausadoPorDistancia = false;
+        statusText.innerHTML = `Distancia validada (${distanciaMedidaCm} cm). Continuando ronda ${rondaActual}...`;
+        programarTemporizadoresRonda();
+      }
+
+      function construirMatriz() {
+        grid.innerHTML = "";
+        for (let i = 0; i < 16; i++) {
+          const celda = document.createElement("div");
+          celda.className = "nodo-3d";
+          celda.innerHTML = `<span>${i + 1}</span>`;
+          celda.addEventListener("pointerdown", (e) => {
+            e.preventDefault();
+            evaluarSeleccion(i);
+          });
+          grid.appendChild(celda);
+        }
+      }
+
+      function iniciarBloque(nuevaFase, cantidad) {
+        if (estaBloqueado || fase === "BLOQUEADO_SESION") return;
+        fase = nuevaFase;
+        totalRondas = cantidad;
+        rondaActual = 0;
+        aciertos = 0;
+        erroresOLentitud = 0;
+        latenciasMs = [];
+
+        actualizarMetricas();
+        btnStart.style.display = "none";
+        linkVolverMenu.style.display = "none";
+        badgeText.textContent = fase === "DEMO"
+          ? `Demo Calibración (${cantidad} rondas)`
+          : `Simulación Oficial (${cantidad} rondas)`;
+        badgeProgreso.textContent = `0 / ${cantidad}`;
+
+        siguienteRonda();
+      }
+
+      function siguienteRonda() {
+        if (rondaActual >= totalRondas) {
+          finalizarBloque();
+          return;
+        }
+
+        rondaActual++;
+        badgeProgreso.textContent = `${rondaActual} / ${totalRondas}`;
+        indiceObjetivo = Math.floor(Math.random() * 16);
+
+        const claseRelieve = rondaActual <= 2
+          ? "relieve-alto"
+          : rondaActual <= 4
+          ? "relieve-medio"
+          : "relieve-fino";
+
+        const celdas = grid.children;
+        for (let i = 0; i < celdas.length; i++) {
+          celdas[i].className = "nodo-3d";
+          if (i === indiceObjetivo) {
+            celdas[i].classList.add(claseRelieve);
+          }
+        }
+
+        statusText.innerHTML = `Ronda ${rondaActual}: selecciona el nodo con profundidad 3D.`;
+        rondaActiva = true;
+        pausadoPorDistancia = false;
+        tiempoPausadoAcumMs = 0;
+        tInicioRonda = performance.now();
+
+        timeBarFill.style.width = "100%";
+        timeBarFill.style.backgroundColor = "#10b981";
+
+        if (!estaBloqueado) {
+          programarTemporizadoresRonda();
+        }
+      }
+
+      function evaluarSeleccion(idx) {
+        if (!rondaActiva || estaBloqueado) return;
+        rondaActiva = false;
+        pausadoPorDistancia = false;
+        clearTimeout(timerTimeout);
+        clearInterval(timerBarra);
+
+        const rt = Math.round(performance.now() - tInicioRonda - tiempoPausadoAcumMs);
+        latenciasMs.push(rt);
+
+        if (idx === indiceObjetivo) {
+          aciertos++;
+          statusText.innerHTML = `<span style="color:#10b981;">Nodo 3D identificado en ${rt} ms.</span>`;
+        } else {
+          erroresOLentitud++;
+          statusText.innerHTML = `<span style="color:#f59e0b;">Error de profundidad espacial (${rt} ms).</span>`;
+        }
+
+        actualizarMetricas();
+        setTimeout(siguienteRonda, 550);
+      }
+
+      function calcularResumen() {
+        const precision = totalRondas > 0 ? Math.round((aciertos / totalRondas) * 100) : 0;
+        const latenciaProm = latenciasMs.length
+          ? Math.round(latenciasMs.reduce((a, b) => a + b, 0) / latenciasMs.length)
+          : 0;
+
+        let rango = "Óptimo (≤ 2.000 ms)";
+        if (latenciaProm > 5000) rango = "Fallo por lentitud en procesamiento espacial";
+        else if (latenciaProm > 3500) rango = "Lento / Margen de Atención (3.501–5.000 ms)";
+        else if (latenciaProm > 2000) rango = "Normal (2.001–3.500 ms)";
+
+        return { precision, latenciaProm, rango };
+      }
+
+      function actualizarMetricas() {
+        const r = calcularResumen();
+        mAciertos.textContent = `${aciertos}/${totalRondas}`;
+        mPrecision.textContent = latenciasMs.length ? `${r.precision}%` : "-- %";
+        mLatencia.textContent = latenciasMs.length ? `${r.latenciaProm} ms` : "-- ms";
+        mErrores.textContent = String(erroresOLentitud);
+      }
+
+      async function finalizarBloque() {
+        const r = calcularResumen();
+        Array.from(grid.children).forEach((c) => { c.className = "nodo-3d"; });
+
+        if (fase === "DEMO") {
+          fase = "PAUSA_OFICIAL";
+          btnStart.style.display = "block";
+          btnStart.style.backgroundColor = "#10b981";
+          btnStart.textContent = "INICIAR SIMULACIÓN OFICIAL (6 RONDAS)";
+          btnStart.disabled = estaBloqueado;
+          badgeText.textContent = "Calibración Completada";
+          statusText.innerHTML = "Calibración completada. Inicia la <b>Simulación Oficial única (6 rondas)</b>.";
+
+          await enviarTelemetriaSupabase("RO_ESTEREOPSIS_DEMO_COMPLETADA", {
+            aciertos,
+            total_rondas: totalRondas,
+            precision_pct: r.precision,
+            latencia_promedio_ms: r.latenciaProm,
+            errores_o_lentitud: erroresOLentitud
+          }, true);
+
+          mostrarModal(
+            "✓ DEMO DE ESTEREOPSIS 3D FINALIZADA",
+            `Precisión ensayo: <b>${r.precision}%</b> · Latencia media: <b>${r.latenciaProm} ms</b><br><br>` +
+            `Presiona continuar para rendir la <b>Simulación Oficial única (6 rondas)</b>.`
+          );
+          return;
+        }
+
+        fase = "FINALIZADO";
+        badgeText.textContent = "Evaluación Oficial Completada";
+        statusText.innerHTML = "Módulo de Estereopsis 3D registrado correctamente.";
+
+        const bioCapturada = capturarCheckpointBiometrico();
+
+        const payload = {
+          modulo: "ro_estereopsis",
+          completado: true,
+          estado: "completado",
+          cargo,
+          rut: rut || null,
+          sessionId,
+          aciertos,
+          totalRondas,
+          precisionPct: r.precision,
+          latenciaPromedioMs: r.latenciaProm,
+          categoriaLatencia: r.rango,
+          erroresOLentitud,
+          distanciaCm: distanciaMedidaCm,
+          biometria: {
+            camaraActiva: camaraLista,
+            rostroDetectado,
+            checkpointCapturado: Boolean(bioCapturada),
+            timestamp: bioCapturada ? bioCapturada.timestamp : null
+          },
+          fechaHora: new Date().toISOString()
+        };
+
+        await registrarTelemetriaEstandar(payload);
+        linkVolverMenu.style.display = "block";
+
+        mostrarModal(
+          "ESTEREOPSIS 3D REGISTRADA",
+          `<b>Cargo:</b> ${cargo}<br>` +
+          `<b>Precisión espacial:</b> ${r.precision}% (${aciertos}/${totalRondas})<br>` +
+          `<b>Latencia promedio:</b> ${r.latenciaProm} ms<br>` +
+          `<b>Clasificación:</b> ${r.rango}<br>` +
+          `<b>Distancia registrada:</b> ${distanciaMedidaCm} cm`,
+          () => { ejecutarRetornoMenu(); }
+        );
+      }
+
+      function mostrarModal(titulo, cuerpo, callback) {
+        modalTitle.textContent = titulo;
+        modalBody.innerHTML = cuerpo;
+        modal.style.display = "flex";
+        modalBtnClose.onclick = () => {
+          modal.style.display = "none";
+          if (typeof callback === "function") callback();
+        };
+      }
+
+      btnStart.addEventListener("click", () => {
+        if (estaBloqueado || fase === "BLOQUEADO_SESION") return;
+        if (fase === "DEMO") {
+          iniciarBloque("DEMO", 2);
+        } else if (fase === "PAUSA_OFICIAL") {
+          iniciarBloque("OFICIAL", 6);
+        }
+      });
+
+      document.getElementById("btnInfo").addEventListener("click", () => {
+        mostrarModal(
+          "¿CÓMO FUNCIONA ESTEREOPSIS 3D?",
+          "1. Evalúa percepción de profundidad relativa y velocidad de procesamiento espacial en maniobras críticas.<br>" +
+          "2. Requiere mantener distancia de <b>45 a 65 cm</b> bajo telemetría facial activa.<br>" +
+          "3. Toca rápidamente el nodo con relieve 3D antes de que expire la barra de tiempo."
+        );
+      });
+
+      construirMatriz();
+      if (yaEjecutadoEnEstaSesion()) {
+        aplicarEstadoSesionEjecutada();
+      }
+      document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
+    })();
+  </script>
+</body>
+</html>

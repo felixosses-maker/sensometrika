@@ -1,0 +1,278 @@
+(function (global) {
+  "use strict";
+
+  const ENTORNOS = {
+    b2c: {
+      id: "b2c",
+      prefijoSession: "SESION_B2C_",
+      home: "verificacion_trabajador.html",
+      menu: "menu.html",
+      informe: "menu.html",
+      permitidas: ["verificacion_trabajador.html", "menu.html"]
+    },
+    b2b_planes: {
+      id: "b2b_planes",
+      prefijoSession: "SESION_B2B_",
+      home: "verificacion_trabajador.html",
+      menu: "menu_b2b.html",
+      informe: "informe.html",
+      permitidas: ["verificacion_trabajador.html", "menu_b2b.html", "informe.html"]
+    },
+    demo_b2b: {
+      id: "demo_b2b",
+      prefijoSession: "SESION_DEMO_",
+      home: "verificacion_trabajador.html",
+      menu: "menu_b2b.html",
+      informe: "menu_b2b.html",
+      permitidas: ["verificacion_trabajador.html", "menu_b2b.html"]
+    },
+    psicosensometrico: {
+      id: "psicosensometrico",
+      prefijoSession: "SESION_PSICO_",
+      home: "verificacion_trabajador.html",
+      menu: "menu_b2b.html",
+      informe: "informe.html",
+      permitidas: [
+        "verificacion_trabajador.html",
+        "menu_b2b.html",
+        "informe.html",
+        "reactimetro_avanzado.html",
+        "palancas_bimanual.html",
+        "punteo.html",
+        "vigilancia_fatiga.html",
+        "test.html",
+        "modulos/reactimetro_avanzado.html",
+        "modulos/palancas_bimanual.html",
+        "modulos/punteo.html",
+        "modulos/vigilancia_fatiga.html",
+        "modulos/test.html"
+      ]
+    }
+  };
+
+  function leerJson(raw) {
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch (e) { return null; }
+  }
+
+  function limpiarRut(rut) {
+    return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+  }
+
+  function crearEntorno(envId = "psicosensometrico", rutasExtraPermitidas = []) {
+    const cfg = ENTORNOS[envId] || ENTORNOS.psicosensometrico;
+    const permitidasSet = new Set([...cfg.permitidas, ...rutasExtraPermitidas]);
+    const params = new URLSearchParams(global.location.search);
+
+    const kUsuario = `smk_${cfg.id}_usuario`;
+    const kSessionActiva = `smk_${cfg.id}_session_activa`;
+    const usuarioPrev = leerJson(global.localStorage.getItem(kUsuario)) || {};
+
+    const nombre = params.get("nombre") || usuarioPrev.nombre || "Evaluado";
+    const rut = params.get("rut") || usuarioPrev.rut || "--";
+    const cargo = params.get("cargo") || usuarioPrev.cargo || "Operador";
+    const empresa = params.get("empresa") || usuarioPrev.empresa || "Empresa Mandante";
+    const cleanRut = limpiarRut(rut);
+
+    let sessionId = params.get("session") || usuarioPrev.session || global.localStorage.getItem(kSessionActiva) || "";
+    if (!sessionId || !sessionId.startsWith(cfg.prefijoSession)) {
+      sessionId = `${cfg.prefijoSession}${cleanRut || "EVAL"}_${Date.now()}`;
+    }
+
+    if (params.get("env") !== cfg.id || params.get("session") !== sessionId) {
+      params.set("env", cfg.id);
+      params.set("session", sessionId);
+      const urlCorregida = `${global.location.pathname}?${params.toString()}`;
+      global.history.replaceState(null, "", urlCorregida);
+    }
+
+    global.localStorage.setItem(kSessionActiva, sessionId);
+    global.localStorage.setItem(kUsuario, JSON.stringify({
+      ...usuarioPrev,
+      env: cfg.id,
+      nombre,
+      rut,
+      cargo,
+      empresa,
+      session: sessionId
+    }));
+
+    function claveSesion(nombreClave) {
+      return `smk_${cfg.id}_${cleanRut || "SINRUT"}_${sessionId}_${nombreClave}`;
+    }
+
+    function obtenerRendidos() {
+      return leerJson(global.localStorage.getItem(claveSesion("modulos_rendidos"))) || {};
+    }
+
+    function marcarModuloCompletado(moduloId, payloadResultado = {}) {
+      if (!moduloId) return;
+      global.localStorage.setItem(claveSesion(`modulo_${moduloId}`), JSON.stringify({
+        ...payloadResultado,
+        env: cfg.id,
+        sessionId,
+        rut,
+        completado: true,
+        fecha: new Date().toISOString()
+      }));
+
+      const actual = obtenerRendidos();
+      actual[moduloId] = true;
+      global.localStorage.setItem(claveSesion("modulos_rendidos"), JSON.stringify(actual));
+    }
+
+    function obtenerResultadoModulo(moduloId) {
+      if (!moduloId) return null;
+      return leerJson(global.localStorage.getItem(claveSesion(`modulo_${moduloId}`)));
+    }
+
+    function estaModuloCompletado(moduloId) {
+      const rendidos = obtenerRendidos();
+      if (rendidos[moduloId] === true) return true;
+      const res = obtenerResultadoModulo(moduloId);
+      return Boolean(res && res.completado === true);
+    }
+
+    function guardarIdentidad(identidad = {}) {
+      const prev = leerJson(global.localStorage.getItem(kUsuario)) || {};
+      const nextRut = limpiarRut(identidad.rut || rut) || cleanRut;
+      const nextSession = identidad.session || sessionId;
+      const payload = {
+        ...prev,
+        ...identidad,
+        env: cfg.id,
+        session: nextSession
+      };
+      global.localStorage.setItem(kUsuario, JSON.stringify(payload));
+      if (nextRut && nextSession) {
+        global.localStorage.setItem(
+          `smk_${cfg.id}_${nextRut}_${nextSession}_identidad`,
+          JSON.stringify(payload)
+        );
+      }
+    }
+
+    function obtenerIdentidad() {
+      const base = leerJson(global.localStorage.getItem(kUsuario)) || {};
+      const det = leerJson(global.localStorage.getItem(claveSesion("identidad"))) || {};
+      return { ...base, ...det };
+    }
+
+    async function capturarCheckpoint(numCheckpoint, videoElementExistente = null) {
+      let streamTemporal = null;
+      let videoEl = videoElementExistente;
+
+      try {
+        if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) {
+          if (!global.navigator || !global.navigator.mediaDevices || !global.navigator.mediaDevices.getUserMedia) {
+            return null;
+          }
+          streamTemporal = await global.navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+            audio: false
+          });
+          videoEl = global.document.createElement("video");
+          videoEl.muted = true;
+          videoEl.playsInline = true;
+          videoEl.srcObject = streamTemporal;
+          await videoEl.play();
+          await new Promise((r) => setTimeout(r, 180));
+        }
+
+        const w = videoEl.videoWidth || 320;
+        const h = videoEl.videoHeight || 240;
+        const canvas = global.document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(videoEl, 0, 0, w, h);
+
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+        const ts = new Date().toLocaleString("es-CL", { hour12: false });
+        const registro = { imagen: dataUrl, timestamp: ts, checkpoint: `cp${numCheckpoint}` };
+
+        if (cleanRut) {
+          global.localStorage.setItem(`sensometrika_cp${numCheckpoint}_${cleanRut}`, JSON.stringify(registro));
+          global.localStorage.setItem(`sensometrika_cp${numCheckpoint}_img`, dataUrl);
+        }
+        global.localStorage.setItem(`sensometrika_checkpoint_${numCheckpoint}`, JSON.stringify(registro));
+        global.localStorage.setItem(claveSesion(`cp${numCheckpoint}`), JSON.stringify(registro));
+
+        const sesionActual = leerJson(global.localStorage.getItem("sensometrika_psico_sesion")) || {};
+        sesionActual.checkpoints = sesionActual.checkpoints || {};
+        sesionActual.checkpoints[`cp${numCheckpoint}`] = registro;
+        sesionActual[`cp${numCheckpoint}_ts`] = ts;
+        global.localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionActual));
+
+        return registro;
+      } catch (e) {
+        return null;
+      } finally {
+        if (streamTemporal) {
+          streamTemporal.getTracks().forEach((t) => t.stop());
+        }
+      }
+    }
+
+    function construirQuery(extra = {}) {
+      const q = new URLSearchParams({
+        env: cfg.id,
+        nombre,
+        rut,
+        cargo,
+        empresa,
+        session: sessionId,
+        ...extra
+      });
+      return `?${q.toString()}`;
+    }
+
+    function resolverRutaRelativa(rutaCruda) {
+      const sinQuery = String(rutaCruda || "").split("?")[0].trim();
+      const sinSlashInicial = sinQuery.replace(/^\/+/, "");
+      const sinPuntos = sinSlashInicial.replace(/^(\.\.\/)+/, "");
+
+      const esPermitida = permitidasSet.has(sinSlashInicial) || permitidasSet.has(sinPuntos);
+      const baseArchivo = esPermitida ? sinPuntos : cfg.menu;
+
+      const estamosEnSubcarpetaModulos = /(?:^|\/)modulos\/[^/]*$/i.test(global.location.pathname || "");
+      const yaTraeSubirNivel = sinSlashInicial.startsWith("../");
+      const yaTraePrefijoModulos = baseArchivo.startsWith("modulos/");
+
+      if (estamosEnSubcarpetaModulos && !yaTraeSubirNivel && !yaTraePrefijoModulos) {
+        return `../${baseArchivo}`;
+      }
+      return baseArchivo;
+    }
+
+    function irA(rutaRelativa, extra = {}) {
+      const destinoFinal = resolverRutaRelativa(rutaRelativa);
+      global.location.href = `${destinoFinal}${construirQuery(extra)}`;
+    }
+
+    return {
+      id: cfg.id,
+      home: cfg.home,
+      menu: cfg.menu,
+      informe: cfg.informe,
+      nombre,
+      rut,
+      cleanRut,
+      cargo,
+      empresa,
+      sessionId,
+      claveSesion,
+      obtenerRendidos,
+      marcarModuloCompletado,
+      obtenerResultadoModulo,
+      estaModuloCompletado,
+      guardarIdentidad,
+      obtenerIdentidad,
+      capturarCheckpoint,
+      construirQuery,
+      irA
+    };
+  }
+
+  global.SMKEnv = { crearEntorno, ENTORNOS };
+})(window);
