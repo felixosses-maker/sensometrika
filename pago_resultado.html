@@ -391,17 +391,17 @@
       if (!sesionPendiente) {
         sesionPendiente = {
           rol: esFlujoB2B ? 'empresa' : 'particular',
-          planId: 'b2c_basico',
-          nombrePlan: 'Evaluación Psicomotriz DS 170',
-          modulosPermitidos: ['reactimetro', 'palancas', 'punteo'],
-          tipoDocumento: docParam || 'BOLETA'
+          planId: esFlujoB2B ? (pedidoB2B.planId || pedidoB2B.plan || 'BASICO') : 'b2c_basico',
+          nombrePlan: esFlujoB2B ? (pedidoB2B.nombrePlan || 'Plan Corporativo B2B') : 'Evaluación Psicomotriz DS 170',
+          modulosPermitidos: esFlujoB2B ? (pedidoB2B.modulos || ['reaccion', 'palancas', 'punteo']) : ['reactimetro', 'palancas', 'punteo'],
+          tipoDocumento: docParam || (esFlujoB2B ? (pedidoB2B.tributacion?.tipoDocumento || 'FACTURA') : 'BOLETA')
         };
       }
 
       const esPsicoSensometrico = (sesionPendiente.env === 'psicosensometrico' || String(sesionPendiente.planId || '').includes('psicosensometrico'));
       const esRiesgoOperacional = (sesionPendiente.env === 'riesgo_operacional' || Boolean(localStorage.getItem('smk_ro_alcance_empresa')));
-      const esB2B = (!esPsicoSensometrico && (sesionPendiente.rol === 'empresa' || sesionPendiente.rol === 'b2b' || segParam === 'b2b'));
-      const tipoDoc = docParam || sesionPendiente.tipoDocumento || sesionPendiente.tipoDte || (esPsicoSensometrico || esB2B ? 'FACTURA' : 'BOLETA');
+      const esB2B = (!esPsicoSensometrico && (sesionPendiente.rol === 'empresa' || sesionPendiente.rol === 'b2b' || segParam === 'b2b' || esFlujoB2B));
+      const tipoDoc = docParam || sesionPendiente.tipoDocumento || sesionPendiente.tipoDte || pedidoB2B.tributacion?.tipoDocumento || (esPsicoSensometrico || esB2B ? 'FACTURA' : 'BOLETA');
 
       sesionPendiente.pagoAprobado = true;
       sesionPendiente.ordenId = ordenId;
@@ -413,7 +413,7 @@
 
       document.getElementById('comp-orden').innerText = ordenId;
       document.getElementById('comp-payment-id').innerText = paymentId;
-      document.getElementById('comp-plan').innerText = sesionPendiente.nombrePlan || 'Plan Sensometrika';
+      document.getElementById('comp-plan').innerText = sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || 'Plan Sensometrika';
       document.getElementById('comp-doc').innerText = tipoDoc === 'FACTURA' ? 'Factura Electrónica (DTE 33)' : 'Boleta Electrónica (DTE 39)';
 
       const btnContinuar = document.getElementById('btn-continuar-portal');
@@ -456,19 +456,32 @@
           datosEmp = JSON.parse(localStorage.getItem('sensometrika_datos_empresa')) || {};
         } catch (_e) {}
 
+        const empresaB2B = pedidoB2B.empresa || planEmp.razonSocial || datosEmp.empresa || sesionPendiente.razonSocial || '';
+        const rutB2B = pedidoB2B.rutEmpresa || planEmp.rutEmpresa || datosEmp.rutEmpresa || '';
+        const aprB2B = pedidoB2B.responsable || planEmp.responsable?.nombre || planEmp.responsable || datosEmp.apr || '';
+        const correoB2B = pedidoB2B.correo || planEmp.responsable?.correo || planEmp.correoInformes || datosEmp.correo || '';
+        const planB2B = (pedidoB2B.plan || pedidoB2B.planId || sesionPendiente.planId || datosEmp.plan || 'BASICO').toUpperCase();
+        const cuposB2B = Number(pedidoB2B.cantidad || pedidoB2B.folios || datosEmp.bolsa || localStorage.getItem('sensometrika_folios') || 10);
+        const nombrePlanB2B = sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || `Plan ${planB2B} (${cuposB2B} eval.)`;
+
         const paramsB2B = new URLSearchParams({
-          empresa: planEmp.razonSocial || datosEmp.empresa || sesionPendiente.razonSocial || '',
-          rut: planEmp.rutEmpresa || datosEmp.rutEmpresa || '',
-          apr: planEmp.responsable?.nombre || planEmp.responsable || datosEmp.apr || '',
-          correo: planEmp.responsable?.correo || planEmp.correoInformes || datosEmp.correo || '',
-          plan: (sesionPendiente.planId || datosEmp.plan || 'BASICO').toUpperCase(),
+          empresa: empresaB2B,
+          rut: rutB2B,
+          apr: aprB2B,
+          correo: correoB2B,
+          plan: planB2B,
+          cupos: String(cuposB2B),
+          orden: ordenId,
           mode: 'b2b'
         });
 
-        btnContinuar.href = sesionPendiente.redirectPostPago || `dashboard_apr.html?${paramsB2B.toString()}`;
-        btnContinuar.innerText = esRiesgoOperacional ? 'Continuar a Consola Operacional →' : 'Ingresar al Dashboard Corporativo APR →';
+        const urlConsolaB2B = `planes_b2b/consola_empresa_b2b.html?${paramsB2B.toString()}`;
+        const urlConsolaOficial = `https://www.sensometrika.com/planes_b2b/consola_empresa_b2b.html?${paramsB2B.toString()}`;
+
+        btnContinuar.href = sesionPendiente.redirectPostPago || urlConsolaB2B;
+        btnContinuar.innerText = esRiesgoOperacional ? 'Continuar a Consola Operacional →' : 'Ingresar a Consola Empresa B2B →';
         document.getElementById('txt-exito-desc').innerText =
-          'Tu bolsa corporativa de evaluaciones ha sido acreditada. Ya puedes continuar a la gestión y evaluación.';
+          'Tu bolsa corporativa de evaluaciones ha sido acreditada. Ingresa a la Consola Empresa B2B para gestionar y emitir evaluaciones.';
         txtNotaSii.innerText = tipoDoc === 'FACTURA'
           ? 'Tu Factura Electrónica Afecta (DTE 33) será emitida por Sensometrika SpA al correo tributario registrado.'
           : 'Comprobante electrónico válido como Boleta Electrónica (Res. Ex. N° 176 SII).';
@@ -477,10 +490,51 @@
           modality: esRiesgoOperacional ? "RIESGO_OPERACIONAL_B2B" : "CORPORATIVO_B2B",
           orden_id: ordenId,
           payment_id: paymentId,
-          plan: sesionPendiente.nombrePlan || sesionPendiente.planId,
+          plan: nombrePlanB2B,
+          cupos: cuposB2B,
           tipo_documento: tipoDoc,
           demo_pago: esDemoPago
         }, true);
+
+        const flagCorreoB2B = `sensometrika_mail_b2b_sent_${ordenId}`;
+        if (!localStorage.getItem(flagCorreoB2B)) {
+          localStorage.setItem(flagCorreoB2B, '1');
+          const destinatarios = ['contacto@sensometrika.com'];
+          if (correoB2B && !destinatarios.includes(correoB2B)) {
+            destinatarios.unshift(correoB2B);
+          }
+
+          destinatarios.forEach((emailDestino) => {
+            fetch('/api/enviar-correo', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                tipo: 'b2b_acceso',
+                emailDestino,
+                correoApr: correoB2B,
+                correoSensometrika: 'contacto@sensometrika.com',
+                empresa: empresaB2B,
+                rutEmpresa: rutB2B,
+                apr: aprB2B,
+                nombre: aprB2B || empresaB2B,
+                planNombre: nombrePlanB2B,
+                cupos: cuposB2B,
+                ordenId,
+                paymentId,
+                tipoDocumento: tipoDoc,
+                linkAcceso: urlConsolaOficial
+              })
+            }).catch(() => {});
+          });
+
+          const boxAvisoCorreo = document.getElementById('box-aviso-correo');
+          if (boxAvisoCorreo) {
+            boxAvisoCorreo.style.display = 'block';
+            boxAvisoCorreo.innerHTML = correoB2B
+              ? `📧 Comprobante y acceso enviados a <strong>${correoB2B}</strong> y a <strong>contacto@sensometrika.com</strong>.`
+              : `📧 Comprobante y notificación enviados a <strong>contacto@sensometrika.com</strong>.`;
+          }
+        }
       } else {
         localStorage.setItem('sensometrika_b2c_mode', 'true');
         localStorage.removeItem('sensometrika_b2b_token');
