@@ -4,6 +4,115 @@
  */
 const crypto = require('crypto');
 
+function normalizarListaModulos(modulosRaw, fallbackTexto) {
+  if (Array.isArray(modulosRaw) && modulosRaw.length) {
+    return modulosRaw.map((m) => String(m).trim()).filter(Boolean);
+  }
+  if (typeof modulosRaw === 'string' && modulosRaw.trim()) {
+    return modulosRaw
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+  }
+  return fallbackTexto ? [String(fallbackTexto).trim()] : ['Solución a medida'];
+}
+
+function renderizarHtmlTicketB2B({
+  ticketId,
+  razonSocial,
+  destinatarioNombre,
+  correoFinal,
+  telefonoContacto,
+  dotacionTexto,
+  modulosArr,
+  refMensual,
+  modalidadReunion,
+  horarioReunion
+}) {
+  const itemsModulosHtml = modulosArr
+    .map(
+      (mod) => `
+        <li style="padding: 5px 0; border-bottom: 1px solid rgba(30, 41, 59, 0.65); color: #e2e8f0; font-size: 12px; line-height: 1.4;">
+          <span style="color: #38bdf8; font-weight: 700; margin-right: 6px;">•</span>${mod}
+        </li>`
+    )
+    .join('');
+
+  return `
+    <!DOCTYPE html>
+    <html lang="es">
+    <head><meta charset="utf-8"></head>
+    <body style="background-color: #040810; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #f8fafc; padding: 26px 14px; margin: 0;">
+      <div style="max-width: 600px; margin: 0 auto; background: #091120; border: 1px solid #15263e; border-radius: 16px; overflow: hidden; box-shadow: 0 16px 38px rgba(0, 0, 0, 0.65);">
+        <div style="padding: 24px 20px; text-align: center; background: #060d19; border-bottom: 1px solid #15263e;">
+          <div style="font-size: 19px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">
+            SENSOMETRIKA <span style="color: #38bdf8; font-size: 13px;">B2B</span>
+          </div>
+          <div style="font-size: 10px; font-weight: 700; letter-spacing: 1.8px; color: #38bdf8; text-transform: uppercase; margin-top: 4px;">
+            Calibration Technology • Soluciones Corporativas a Medida
+          </div>
+        </div>
+
+        <div style="padding: 24px 22px;">
+          <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 999px; color: #38bdf8; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; margin-bottom: 12px;">
+            Solicitud / Ticket B2B
+          </span>
+
+          <h1 style="margin: 0 0 6px 0; font-size: 19px; font-weight: 900; color: #ffffff;">
+            Ticket <span style="color: #34d399;">${ticketId}</span>
+          </h1>
+          <p style="margin: 0 0 18px 0; font-size: 12px; color: #94a3b8; line-height: 1.45;">
+            Resumen estructurado registrado en Sensometrika para <strong style="color: #ffffff;">${razonSocial}</strong>.
+          </p>
+
+          <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; font-size: 12.5px; line-height: 1.55;">
+            <div style="padding: 5px 0; border-bottom: 1px solid #132238;">
+              <span style="color: #94a3b8; font-weight: 700;">Empresa:</span>
+              <strong style="color: #ffffff; margin-left: 6px;">${razonSocial}</strong>
+            </div>
+            <div style="padding: 5px 0; border-bottom: 1px solid #132238;">
+              <span style="color: #94a3b8; font-weight: 700;">Contacto:</span>
+              <strong style="color: #ffffff; margin-left: 6px;">${destinatarioNombre}</strong>
+              <span style="color: #38bdf8;">(${correoFinal})</span>
+            </div>
+            <div style="padding: 5px 0; border-bottom: 1px solid #132238;">
+              <span style="color: #94a3b8; font-weight: 700;">Teléfono:</span>
+              <strong style="color: #e2e8f0; margin-left: 6px;">${telefonoContacto}</strong>
+            </div>
+            <div style="padding: 5px 0; border-bottom: 1px solid #132238;">
+              <span style="color: #94a3b8; font-weight: 700;">Dotación declarada:</span>
+              <strong style="color: #34d399; margin-left: 6px;">${dotacionTexto}</strong>
+            </div>
+            <div style="padding: 5px 0; border-bottom: 1px solid #132238;">
+              <span style="color: #94a3b8; font-weight: 700;">Estimación referencial:</span>
+              <strong style="color: #ffffff; margin-left: 6px;">${refMensual}</strong>
+            </div>
+            <div style="padding: 5px 0;">
+              <span style="color: #94a3b8; font-weight: 700;">Modalidad / Reunión:</span>
+              <strong style="color: #e2e8f0; margin-left: 6px;">${modalidadReunion}</strong>
+              <span style="color: #94a3b8;">(${horarioReunion})</span>
+            </div>
+          </div>
+
+          <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px;">
+            <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.7px; text-transform: uppercase; color: #38bdf8; margin-bottom: 8px;">
+              Módulos / Alcance Seleccionado (${modulosArr.length})
+            </div>
+            <ul style="list-style: none; margin: 0; padding: 0;">
+              ${itemsModulosHtml}
+            </ul>
+          </div>
+        </div>
+
+        <div style="padding: 15px 18px; text-align: center; background: #060d19; border-top: 1px solid #15263e; font-size: 10.5px; color: #64748b;">
+          Sensometrika SpA • Chile • <a href="mailto:contacto@sensometrika.com" style="color: #38bdf8; text-decoration: none;">contacto@sensometrika.com</a>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -152,33 +261,26 @@ module.exports = async (req, res) => {
     if (tipo === 'cotizacion_b2b') {
       const ticketId = (detalles && detalles.ticketId) || codigoEmpresa || codigo || `SMK-COT-${Date.now()}`;
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa por definir';
-      const modulosLista = Array.isArray(detalles && detalles.modulos) && detalles.modulos.length
-        ? detalles.modulos.join(', ')
-        : (planNombre || 'Solución a medida');
+      const modulosArr = normalizarListaModulos(detalles && detalles.modulos, planNombre || 'Solución a medida');
       const modalidadReunion = (detalles && detalles.reunion) || 'Sin reunión';
       const horarioReunion = (detalles && detalles.horario) || 'No aplica';
       const refMensual = (detalles && detalles.referenciaMensual) || montoTotal || monto || 'A cotizar';
+      const dotacionTexto = (detalles && (detalles.dotacion || detalles.cupos)) || cupos || 'Por definir';
+      const telefonoContacto = (detalles && (detalles.telefono || detalles.tel)) || 'N/A';
 
       asunto = customSubject || `Cotización B2B ${ticketId}: ${razonSocial} — Sensometrika`;
-      htmlContent = `
-        <!DOCTYPE html>
-        <html>
-        <head><meta charset="utf-8"></head>
-        <body style="background-color: #0b0f19; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #ffffff; padding: 24px 14px; margin:0;">
-          <div style="max-width: 580px; margin: 0 auto; background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; padding: 24px;">
-            <h1 style="margin: 0 0 6px 0; font-size: 18px; color: #ffffff;">Solicitud / Ticket B2B: <span style="color: #38bdf8;">${ticketId}</span></h1>
-            <p style="margin: 0 0 16px 0; font-size: 12px; color: #94a3b8;">Resumen registrado en Sensometrika · Soluciones Corporativas a Medida.</p>
-            <div style="background: #070d18; border: 1px solid #1e293b; border-radius: 12px; padding: 14px; font-size: 13px; line-height: 1.6;">
-              <div><strong>Empresa:</strong> ${razonSocial}</div>
-              <div><strong>Contacto:</strong> ${destinatarioNombre} (${correoFinal})</div>
-              <div><strong>Módulos / Alcance:</strong> ${modulosLista}</div>
-              <div><strong>Estimación referencial:</strong> ${refMensual}</div>
-              <div><strong>Reunión:</strong> ${modalidadReunion} (${horarioReunion})</div>
-            </div>
-          </div>
-        </body>
-        </html>
-      `;
+      htmlContent = renderizarHtmlTicketB2B({
+        ticketId,
+        razonSocial,
+        destinatarioNombre,
+        correoFinal,
+        telefonoContacto,
+        dotacionTexto,
+        modulosArr,
+        refMensual,
+        modalidadReunion,
+        horarioReunion
+      });
     } else if (tipo === 'consola_empresa') {
       const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
