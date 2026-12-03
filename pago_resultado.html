@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
     body {
       background-color: #040810;
       color: #f1f5f9;
@@ -445,6 +445,84 @@
           tipo_documento: tipoDoc,
           demo_pago: esDemoPago
         }, true);
+
+        let ordenPsico = {};
+        try {
+          ordenPsico = JSON.parse(localStorage.getItem('smk_psico_orden_pendiente') || '{}') || {};
+        } catch (_e) {}
+
+        const correoPsico =
+          sesionPendiente.correoDte ||
+          sesionPendiente.correo ||
+          ordenPsico.correoDte ||
+          ordenPsico.correo ||
+          '';
+        const empresaPsico =
+          sesionPendiente.razonSocial ||
+          ordenPsico.razonSocial ||
+          'Empresa Acreditada';
+        const rutPsico =
+          sesionPendiente.rutEmpresa ||
+          ordenPsico.rutEmpresa ||
+          '--';
+        const encargadoPsico =
+          sesionPendiente.encargadoApr ||
+          ordenPsico.encargadoApr ||
+          'Supervisión Técnica';
+        const cuposPsico = Number(
+          sesionPendiente.totalEvaluaciones ||
+          sesionPendiente.cupos ||
+          ordenPsico.totalEvaluaciones ||
+          ordenPsico.cupos ||
+          10
+        );
+        const codigoPsico =
+          sesionPendiente.codigoEmpresa ||
+          ordenPsico.codigoEmpresa ||
+          ordenId;
+        const enlaceConsolaAbsoluto = new URL(urlPsico, window.location.href).href;
+
+        const flagCorreoPsico = `sensometrika_mail_psico_sent_${ordenId}`;
+        if (!localStorage.getItem(flagCorreoPsico)) {
+          localStorage.setItem(flagCorreoPsico, '1');
+          const destinoPsico = correoPsico || 'contacto@sensometrika.com';
+
+          fetch('/api/enviar-correo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tipo: 'consola_empresa',
+              emailDestino: destinoPsico,
+              encargado: encargadoPsico,
+              empresa: empresaPsico,
+              rutEmpresa: rutPsico,
+              cupos: cuposPsico,
+              codigo: codigoPsico,
+              codigoEmpresa: codigoPsico,
+              paymentId,
+              tipoDocumento: tipoDoc,
+              enlace: enlaceConsolaAbsoluto,
+              linkAcceso: enlaceConsolaAbsoluto
+            })
+          })
+            .then((r) => r.json())
+            .then((resp) => {
+              const boxAvisoCorreo = document.getElementById('box-aviso-correo');
+              if (!boxAvisoCorreo) return;
+              boxAvisoCorreo.style.display = 'block';
+              if (resp && resp.success) {
+                boxAvisoCorreo.innerHTML = correoPsico
+                  ? `📧 Enlace de Consola Empresa enviado a <strong>${correoPsico}</strong> y copia a <strong>contacto@sensometrika.com</strong>.`
+                  : `📧 Enlace de Consola Empresa enviado a <strong>contacto@sensometrika.com</strong>.`;
+              } else {
+                boxAvisoCorreo.style.background = 'rgba(245, 158, 11, 0.12)';
+                boxAvisoCorreo.style.borderColor = 'rgba(245, 158, 11, 0.4)';
+                boxAvisoCorreo.style.color = '#fcd34d';
+                boxAvisoCorreo.innerHTML = `⚠️ Pago acreditado, pero el servicio de correo reportó: <strong>${(resp && resp.error) || 'revisar configuración Resend'}</strong>.`;
+              }
+            })
+            .catch(() => {});
+        }
       } else if (esB2B) {
         localStorage.removeItem('sensometrika_b2c_mode');
         let planEmp = {};
