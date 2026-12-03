@@ -748,6 +748,7 @@
   <script>
     const ENDPOINT_MP = '/api/crear-orden-mp';
     const ENDPOINT_CORREO = '/api/enviar-correo';
+    const STORAGE_KEY_CUPOS = 'smk_psico_cupos_seleccionados';
     const VALOR_UNITARIO_NETO = 17990;
     const MINIMO_BOLSA = 10;
     let tipoDocumentoSII = 'FACTURA';
@@ -781,6 +782,44 @@
       }
     ];
 
+    function guardarCuposSeleccionados() {
+      try {
+        const mapa = {};
+        PERFILES_CARGO.forEach((c) => {
+          mapa[c.id] = Math.max(0, Number(c.cantidad) || 0);
+        });
+        localStorage.setItem(STORAGE_KEY_CUPOS, JSON.stringify({
+          cantidades: mapa,
+          updatedAt: Date.now()
+        }));
+      } catch (_e) {}
+    }
+
+    function restaurarCuposSeleccionados() {
+      try {
+        const guardado = JSON.parse(localStorage.getItem(STORAGE_KEY_CUPOS) || 'null');
+        if (guardado && guardado.cantidades && typeof guardado.cantidades === 'object') {
+          PERFILES_CARGO.forEach((c) => {
+            if (Object.prototype.hasOwnProperty.call(guardado.cantidades, c.id)) {
+              c.cantidad = Math.max(0, Number(guardado.cantidades[c.id]) || 0);
+            }
+          });
+          return;
+        }
+
+        const ordenPrev = JSON.parse(localStorage.getItem('smk_psico_orden_pendiente') || 'null');
+        if (ordenPrev && Array.isArray(ordenPrev.cargos)) {
+          PERFILES_CARGO.forEach((c) => {
+            const encontrado = ordenPrev.cargos.find((x) => x.id === c.id || x.cargo === c.nombre);
+            if (encontrado) {
+              c.cantidad = Math.max(0, Number(encontrado.cantidad ?? encontrado.asignados) || 0);
+            }
+          });
+          guardarCuposSeleccionados();
+        }
+      } catch (_e) {}
+    }
+
     function obtenerContextoUrl() {
       const qs = new URLSearchParams(window.location.search);
       return {
@@ -803,6 +842,7 @@
     }
 
     function navegarSeguro(urlDestino) {
+      guardarCuposSeleccionados();
       liberarMediosActivos();
       window.location.href = urlDestino;
     }
@@ -884,6 +924,7 @@
     function ajustarCupoCargo(index, delta) {
       const actual = PERFILES_CARGO[index].cantidad || 0;
       PERFILES_CARGO[index].cantidad = Math.max(0, actual + delta);
+      guardarCuposSeleccionados();
       renderizarCargos();
     }
 
@@ -1038,6 +1079,7 @@
         tipoDocumento: ordenInfo.tipoDocumento,
         validado: true
       }));
+      localStorage.removeItem(STORAGE_KEY_CUPOS);
 
       document.getElementById('bloqueSimulacionValidar').style.display = 'none';
       const urlConsola = construirUrlConsolaValidada(ordenInfo);
@@ -1156,6 +1198,7 @@
 
     async function continuarConBolsaPorCargo() {
       ocultarAlerta();
+      guardarCuposSeleccionados();
 
       const razonSocial = document.getElementById('inRazonSocial').value.trim();
       const rutEmpresa = document.getElementById('inRutEmpresa').value.trim();
@@ -1372,6 +1415,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+      restaurarCuposSeleccionados();
       renderizarCargos();
       seleccionarTipoDoc(tipoDocumentoSII);
       precargarDatosEmpresaGuardados();
