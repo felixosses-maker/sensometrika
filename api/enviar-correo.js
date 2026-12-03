@@ -288,7 +288,14 @@ module.exports = async (req, res) => {
       `;
     } else {
       const nombrePlanTexto = planNombre || (detalles && detalles.nombrePlan) || 'Pase Psicomotriz B2C';
-      const vigenciaTexto = vigencia || (detalles && detalles.vigencia) || '48 horas';
+      const planUpper = String(nombrePlanTexto).toUpperCase();
+      let vigenciaPorDefecto = '48 horas o hasta completar el plan';
+      if (planUpper.includes('FULL')) {
+        vigenciaPorDefecto = '5 días (120 hrs) o hasta completar el plan';
+      } else if (planUpper.includes('PLUS')) {
+        vigenciaPorDefecto = '3 días (72 hrs) o hasta completar el plan';
+      }
+      const vigenciaTexto = vigencia || (detalles && detalles.vigencia) || vigenciaPorDefecto;
 
       asunto = customSubject || `Acceso Habilitado: ${nombrePlanTexto} — Sensometrika`;
       htmlContent = `
