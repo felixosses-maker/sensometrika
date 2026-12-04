@@ -704,13 +704,12 @@
         return `smk_psicosensometrico_${clean}_${sessionId}_latencia_ms`;
       }
 
-      let latenciaEquipoMs = parseInt(
-        usrPrevio.latenciaEquipoMs
-        || localStorage.getItem(obtenerClaveLatencia(rutInicial))
-        || localStorage.getItem("sensometrika_latencia_ms")
-        || "0",
-        10
-      ) || 0;
+      function leerLatenciaDeSesionActual(rutStr) {
+        const val = parseInt(localStorage.getItem(obtenerClaveLatencia(rutStr)) || "0", 10);
+        return val > 0 ? val : 0;
+      }
+
+      let latenciaEquipoMs = leerLatenciaDeSesionActual(rutInicial);
 
       let muestreoActivo = false;
       let medicionBloqueada = false;
@@ -751,6 +750,21 @@
           `;
           stripToquesLatencia.appendChild(pill);
         }
+      }
+
+      function resetearLatenciaSinMedir() {
+        clearTimeout(timerEstimulo);
+        muestreoActivo = false;
+        medicionBloqueada = false;
+        estimuloListo = false;
+        muestrasToque = [];
+        latenciaEquipoMs = 0;
+        boxLatencia.classList.remove("esperando", "estimulo", "bloqueado");
+        establecerEstadoBotonLatencia("normal", "⚡ Medir Latencia");
+        lblLatenciaValor.textContent = "Sin medir (5 toques)";
+        lblLatenciaSub.innerHTML =
+          '1) Pulsa <strong>Medir Latencia</strong>. 2) Cuando aparezca <strong>¡TOCA AQUÍ!</strong>, pulsa este botón o el recuadro (o <strong>Espacio</strong>). Repite 5 veces (se promedian los toques 2, 3 y 4).';
+        renderizarIndicadorToques([], -1, false);
       }
 
       function pintarLatenciaBloqueada(ms, muestras = null) {
@@ -841,6 +855,16 @@
         pintarLatenciaBloqueada(latenciaEquipoMs, muestrasToque);
       }
 
+      inpRut.addEventListener("input", () => {
+        const previaParaNuevoRut = leerLatenciaDeSesionActual(inpRut.value);
+        if (previaParaNuevoRut > 0) {
+          latenciaEquipoMs = previaParaNuevoRut;
+          pintarLatenciaBloqueada(previaParaNuevoRut, null);
+        } else {
+          resetearLatenciaSinMedir();
+        }
+      });
+
       btnMedirLatencia.addEventListener("click", (e) => {
         e.stopPropagation();
         if (muestreoActivo) {
@@ -870,12 +894,14 @@
       renderizarIndicadorToques([], -1, false);
       if (latenciaEquipoMs > 0) {
         pintarLatenciaBloqueada(latenciaEquipoMs, null);
+      } else {
+        resetearLatenciaSinMedir();
       }
 
       const videoEl = document.getElementById("videoCam");
       const canvasFoto = document.getElementById("canvasFoto");
       let streamCam = null;
-      let fotoDataUrl = usrPrevio.foto || null;
+      let fotoDataUrl = null;
 
       async function iniciarCamara() {
         try {
@@ -993,7 +1019,7 @@
           fotoDataUrl = canvasFoto.toDataURL("image/jpeg", 0.8);
         }
 
-        const firmaUrl = tieneFirma ? canvasFirma.toDataURL("image/png") : (usrPrevio.firma || "");
+        const firmaUrl = tieneFirma ? canvasFirma.toDataURL("image/png") : "";
         const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
 
         const cleanNuevoRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
