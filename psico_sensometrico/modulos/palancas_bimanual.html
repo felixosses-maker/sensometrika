@@ -413,7 +413,7 @@
       </div>
 
       <p class="estado-texto" id="textoEstado">
-        Mantén 45–65 cm de distancia, sigue el carril sin tocar bordes y acompaña el aro ámbar.
+        Flujo: 1 Demo + 1 Simulación Oficial. Mantén 45–65 cm de distancia y sigue el ritmo del aro ámbar.
       </p>
 
       <button type="button" class="btn-principal" id="btnIniciar">
@@ -459,6 +459,10 @@
           </div>
         </div>
       </div>
+
+      <button type="button" class="btn-principal" id="btnVolverMenuAbajo" style="display: none; background-color: var(--azul-btn);">
+        ← Volver al Menú Psicosensométrico
+      </button>
     </section>
 
     <footer class="footer-contact">
@@ -470,13 +474,13 @@
     <div class="modal-box">
       <h3 style="color: var(--cian); font-size: 1.05rem; margin-bottom: 8px;">🕹️ Guía · Test de Palancas</h3>
       <p style="font-size: 0.8rem; color: #cbd5e1; line-height: 1.5; margin-bottom: 10px;">
-        Requiere distancia reglamentaria de <b>45 a 65 cm</b> bajo telemetría facial activa, trazado anti-memorización y aro ámbar de ritmo.
+        Consta de <b>1 Demo de calibración</b> y <b>1 Simulación Oficial</b>, requiriendo distancia de <b>45 a 65 cm</b> bajo telemetría facial activa.
       </p>
       <ul style="font-size: 0.78rem; color: var(--texto-gris); line-height: 1.6; padding-left: 18px; margin-bottom: 14px;">
-        <li><strong style="color:#38bdf8;">Distancia (45–65 cm):</strong> Si te sales del rango o no se detecta el rostro, la prueba se bloquea/pausa automáticamente.</li>
+        <li><strong style="color:#38bdf8;">Distancia (45–65 cm):</strong> Si te sales del rango o no se detecta el rostro, la prueba se pausa automáticamente.</li>
         <li><strong style="color:#fff;">Mano Izquierda:</strong> Movimiento horizontal (◄ / ►).</li>
         <li><strong style="color:#fff;">Mano Derecha:</strong> Movimiento vertical (▲ / ▼).</li>
-        <li><strong style="color:#f59e0b;">Aro Ámbar:</strong> Marca el ritmo objetivo hacia la meta verde.</li>
+        <li><strong style="color:#f59e0b;">Aro Ámbar:</strong> Avanza a alta exigencia hacia la meta verde.</li>
       </ul>
       <button type="button" id="btnCerrarGuia" style="width: 100%; background: var(--azul-btn); color: #fff; border: none; border-radius: 10px; padding: 10px; font-weight: 700; cursor: pointer;">
         Entendido
@@ -519,14 +523,32 @@
         const nombre = urlParams.get("nombre") || localStorage.getItem("sensometrika_nombre") || "Evaluado";
         const empresa = urlParams.get("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
         const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
+
+        // Sincronizar sessionId existente en URL o localStorage para evitar desfase con menu_b2b.html
         const sessionId =
           urlParams.get("session") ||
           localStorage.getItem("sensometrika_session_activa") ||
-          `SESION_${Date.now()}`;
+          localStorage.getItem(`sensometrika_active_session_${cleanRut}`) ||
+          `SESION_PSICO_${cleanRut}`;
+
+        localStorage.setItem("sensometrika_session_activa", sessionId);
+        localStorage.setItem(`sensometrika_active_session_${cleanRut}`, sessionId);
         return { rut, nombre, empresa, cleanRut, sessionId };
       }
 
       const { rut, nombre, empresa, cleanRut, sessionId } = obtenerDatosSesion();
+
+      function construirUrlMenu() {
+        const base = isB2C ? "../menu_B2C.html" : "../menu_b2b.html";
+        const params = new URLSearchParams(window.location.search);
+        if (!params.get("session")) {
+          params.set("session", sessionId);
+        }
+        const qs = params.toString();
+        return qs ? `${base}?${qs}` : base;
+      }
+
+      const rutaMenuDestino = construirUrlMenu();
 
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -551,7 +573,14 @@
 
       const linkVolverMenu = document.getElementById("linkVolverMenu");
       if (linkVolverMenu) {
-        linkVolverMenu.href = (isB2C ? "../menu_B2C.html" : "../menu_b2b.html") + window.location.search;
+        linkVolverMenu.href = rutaMenuDestino;
+      }
+
+      const btnVolverMenuAbajo = document.getElementById("btnVolverMenuAbajo");
+      if (btnVolverMenuAbajo) {
+        btnVolverMenuAbajo.addEventListener("click", () => {
+          window.location.href = rutaMenuDestino;
+        });
       }
 
       const videoEl = document.getElementById("webcamVideo");
@@ -684,6 +713,7 @@
             distanciaCm: distanciaMedidaCm
           };
           localStorage.setItem(`sensometrika_cp_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(reg));
+          localStorage.setItem(`sensometrika_cp_${claveModulo}_${cleanRut}`, JSON.stringify(reg));
           return reg;
         } catch (_e) {
           return null;
@@ -715,8 +745,25 @@
           timestamp: new Date().toISOString()
         };
 
+        // Claves por sesión y por RUT para máxima compatibilidad con el menú
         localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`, "true");
         localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
+        localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}`, "true");
+        localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}`, JSON.stringify(registroEstandar));
+        localStorage.setItem(`medico_${claveModulo}_${cleanRut}_${sessionId}`, "true");
+
+        try {
+          const mapSes = JSON.parse(localStorage.getItem(`sensometrika_modulos_ejecutados_${cleanRut}_${sessionId}`) || "{}");
+          mapSes[claveModulo] = true;
+          localStorage.setItem(`sensometrika_modulos_ejecutados_${cleanRut}_${sessionId}`, JSON.stringify(mapSes));
+        } catch (_e) {}
+
+        try {
+          const mapGlobal = JSON.parse(localStorage.getItem("sensometrika_modulos_rendidos") || "{}");
+          mapGlobal[claveModulo] = true;
+          localStorage.setItem("sensometrika_modulos_rendidos", JSON.stringify(mapGlobal));
+        } catch (_e) {}
+
         if (esFlujoDemo) {
           localStorage.setItem(`sensometrika_demo_completado_${claveModulo}_${cleanRut}_${sessionId}`, "true");
         }
@@ -763,20 +810,9 @@
       document.getElementById("btnAbrirGuia").addEventListener("click", () => modalGuia.style.display = "flex");
       document.getElementById("btnCerrarGuia").addEventListener("click", () => modalGuia.style.display = "none");
 
-      const esDemoEntorno = Boolean(sessionStorage.getItem("smk_token") || localStorage.getItem("sensometrika_demo_token"));
-      let maxSimulaciones = 3;
-      if (esDemoEntorno) {
-        maxSimulaciones = 2;
-      } else {
-        try {
-          const sesion = JSON.parse(localStorage.getItem("sensometrika_sesion")) || {};
-          const plan = String(sesion.planId || "").toLowerCase();
-          if (plan.includes("full")) maxSimulaciones = 8;
-          else if (plan.includes("plus")) maxSimulaciones = 5;
-        } catch (_e) {}
-      }
-
-      let simConsumidas = parseInt(localStorage.getItem("simulaciones_palancas"), 10) || 0;
+      const maxSimulaciones = 1;
+      const keySimSesion = `simulaciones_palancas_${cleanRut}_${sessionId}`;
+      let simConsumidas = parseInt(localStorage.getItem(keySimSesion), 10) || 0;
       let faseActual = simConsumidas === 0 ? "DEMO" : "OFICIAL";
       let activo = false;
       let pausadoPorDistancia = false;
@@ -794,7 +830,7 @@
 
       const anchoCarril = 26;
       const radioPuntero = 5.5;
-      const velocidadPuntero = 2.65;
+      const velocidadPuntero = 2.9;
       let px = 40;
       let py = 120;
 
@@ -809,7 +845,7 @@
       const seguidor = {
         activo: false,
         progreso: 0,
-        velocidad: 0.018,
+        velocidad: 0.048,
         x: 40,
         y: 120,
         framesAtraso: 0,
@@ -944,14 +980,17 @@
       function configurarRonda() {
         if (simConsumidas >= maxSimulaciones) {
           btnIniciar.disabled = true;
-          btnIniciar.textContent = `Simulaciones Completadas (${maxSimulaciones}/${maxSimulaciones})`;
-          badgeFase.textContent = `🔴 Cupo Completo (${maxSimulaciones}/${maxSimulaciones})`;
+          btnIniciar.textContent = "Simulación Oficial Completada (1/1)";
+          badgeFase.textContent = "🟢 Evaluación Completa (1 Demo + 1 Oficial)";
           badgeFase.className = "badge-fase oficial";
-          textoEstado.textContent = "Has completado las simulaciones disponibles para este módulo.";
+          textoEstado.textContent = "Ya completaste la demo y la simulación oficial. Pulsa el botón inferior para volver al menú.";
+          if (btnVolverMenuAbajo) btnVolverMenuAbajo.style.display = "block";
           generarCircuitoAntiMemorizacion(true);
           dibujar();
           return;
         }
+
+        if (btnVolverMenuAbajo) btnVolverMenuAbajo.style.display = "none";
 
         const esOficial = faseActual === "OFICIAL";
         duracionRonda = esOficial ? 55 : 20;
@@ -971,7 +1010,7 @@
 
         seguidor.activo = true;
         seguidor.progreso = 0;
-        seguidor.velocidad = esOficial ? 0.023 : 0.015;
+        seguidor.velocidad = esOficial ? 0.048 : 0.028;
         seguidor.framesAtraso = 0;
         seguidor.framesTotal = 0;
         const p0 = posicionPorProgreso(0);
@@ -979,18 +1018,17 @@
         seguidor.y = p0.y;
 
         if (esOficial) {
-          const numSim = simConsumidas + 1;
-          badgeFase.textContent = `🔴 Simulación Oficial ${numSim} de ${maxSimulaciones}`;
+          badgeFase.textContent = "🔴 Simulación Oficial (1 de 1)";
           badgeFase.className = "badge-fase oficial";
-          textoEstado.textContent = "Ronda oficial: avanza con ritmo sin quedar rezagado del aro ámbar.";
+          textoEstado.textContent = "Ronda oficial: el marcador avanza a alta velocidad, mantén el ritmo sin quedar rezagado.";
           btnIniciar.style.backgroundColor = "var(--verde-ok)";
-          btnIniciar.textContent = `Iniciar Simulación Oficial (${numSim}/${maxSimulaciones})`;
+          btnIniciar.textContent = "Iniciar Simulación Oficial (1/1)";
         } else {
-          badgeFase.textContent = "🟡 Demo Calibración (20 s)";
+          badgeFase.textContent = "🟡 Demo Calibración (1 Demo · 20 s)";
           badgeFase.className = "badge-fase";
-          textoEstado.textContent = "Práctica: mantén 45–65 cm, prueba ambos ejes y sigue el aro ámbar.";
+          textoEstado.textContent = "Demo (1/1): practica ambos ejes y sigue el aro ámbar a ritmo exigente.";
           btnIniciar.style.backgroundColor = "var(--azul-btn)";
-          btnIniciar.textContent = "Iniciar Calibración Demo (20 s)";
+          btnIniciar.textContent = "Iniciar Demo (20 s)";
         }
 
         btnIniciar.style.display = "block";
@@ -1003,6 +1041,7 @@
         activo = true;
         pausadoPorDistancia = false;
         btnIniciar.style.display = "none";
+        if (btnVolverMenuAbajo) btnVolverMenuAbajo.style.display = "none";
         ultimoFrame = performance.now();
         ultimoTick = ultimoFrame;
 
@@ -1038,7 +1077,7 @@
 
         const distPunteroMeta = Math.hypot(px - pista.meta.x, py - pista.meta.y);
         const distSeguidorMeta = Math.hypot(seguidor.x - pista.meta.x, seguidor.y - pista.meta.y);
-        const holgura = 15;
+        const holgura = 10;
 
         seguidor.framesTotal++;
         if (distPunteroMeta > distSeguidorMeta + holgura) {
@@ -1098,20 +1137,23 @@
 
         if (faseActual === "DEMO") {
           faseActual = "OFICIAL";
-          textoEstado.textContent = `Demo completada (${contactos} toques · ${pctAtraso}% tras aro). Lista la ronda oficial.`;
+          textoEstado.textContent = `Demo completada (${contactos} toques · ${pctAtraso}% tras aro). Lista la simulación oficial (1/1).`;
           configurarRonda();
           return;
         }
 
-        simConsumidas += 1;
-        localStorage.setItem("simulaciones_palancas", String(simConsumidas));
+        simConsumidas = 1;
+        localStorage.setItem(keySimSesion, "1");
+        localStorage.setItem(`simulaciones_palancas_${cleanRut}`, "1");
+        localStorage.setItem("simulaciones_palancas", "1");
 
         const bioCapturada = capturarCheckpointBiometrico();
         const aprobado = llegoMeta && contactos <= 3 && segError <= 2.5 && pctAtraso <= 45;
         const tiempoEmpleado = Math.max(1, duracionRonda - Math.max(0, tiempoRestante));
 
         const payload = {
-          simulacion: simConsumidas,
+          simulacion: 1,
+          totalSimulaciones: 1,
           toques: contactos,
           contactos,
           tiempo: tiempoEmpleado,
@@ -1134,8 +1176,8 @@
         await registrarTelemetriaEstandar(payload);
 
         textoEstado.textContent = aprobado
-          ? `Ronda ${simConsumidas}/${maxSimulaciones} aprobada (${efectividad}% · ${distanciaMedidaCm} cm).`
-          : `Ronda ${simConsumidas}/${maxSimulaciones} registrada (${efectividad}% · ${distanciaMedidaCm} cm).`;
+          ? `Simulación oficial (1/1) aprobada (${efectividad}% · ${distanciaMedidaCm} cm).`
+          : `Simulación oficial (1/1) registrada (${efectividad}% · ${distanciaMedidaCm} cm).`;
 
         configurarRonda();
       }

@@ -654,54 +654,135 @@
         }
       }
 
-      const empresaGuardada = parseSafe(localStorage.getItem(STORAGE_EMPRESA_KEY), null);
-      const sesionAprobada = parseSafe(localStorage.getItem("sensometrika_sesion"), null);
-      const ordenPendiente = parseSafe(localStorage.getItem("smk_psico_orden_pendiente"), null);
-      const planPrevio = parseSafe(localStorage.getItem("sensometrika_plan_empresa"), {});
+      function construirEstadoConsolidadoConsola() {
+        const empresaGuardada = parseSafe(localStorage.getItem(STORAGE_EMPRESA_KEY), null);
+        const sesionAprobada = parseSafe(localStorage.getItem("sensometrika_sesion"), null);
+        const ordenPendiente = parseSafe(localStorage.getItem("smk_psico_orden_pendiente"), null);
+        const planPrevio = parseSafe(localStorage.getItem("sensometrika_plan_empresa"), {});
 
-      const fuenteBase = empresaGuardada || ordenPendiente || sesionAprobada || {};
+        const base = empresaGuardada || {
+          razonSocial: urlParams.get("empresa") || ordenPendiente?.razonSocial || sesionAprobada?.razonSocial || planPrevio?.razonSocial || "EMPRESA MANDANTE",
+          rutEmpresa: urlParams.get("rutEmpresa") || ordenPendiente?.rutEmpresa || sesionAprobada?.rutEmpresa || planPrevio?.rutEmpresa || "",
+          correoApr: urlParams.get("correo_apr") || urlParams.get("correo") || ordenPendiente?.correoApr || sesionAprobada?.correoApr || planPrevio?.correoInformes || "contacto@sensometrika.com",
+          cuposTotal: 10,
+          cargos: CARGOS_DEFAULT.map(c => ({ ...c })),
+          sessionId: urlParams.get("session") || ordenPendiente?.sessionId || sesionAprobada?.sessionId || planPrevio?.session || `SESION_PSICO_${Date.now()}`,
+          codigoEmpresa: urlParams.get("token") || ordenPendiente?.codigoEmpresa || sesionAprobada?.codigoEmpresa || "",
+          comprasAplicadasIds: [],
+          validado: true
+        };
 
-      const sessionActiva =
-        urlParams.get("session") ||
-        fuenteBase.sessionId ||
-        fuenteBase.session ||
-        planPrevio.session ||
-        `SESION_PSICO_${Date.now()}`;
+        if (!Array.isArray(base.cargos) || base.cargos.length === 0) {
+          base.cargos = CARGOS_DEFAULT.map(c => ({ ...c }));
+        }
+        if (!Array.isArray(base.comprasAplicadasIds)) {
+          base.comprasAplicadasIds = [];
+        }
 
-      const cuposUrl = parseInt(urlParams.get("cupos") || "", 10);
-      const cuposBase = Number.isFinite(cuposUrl) && cuposUrl >= 10
-        ? cuposUrl
-        : Math.max(10, parseInt(fuenteBase.cuposTotal || fuenteBase.cupos || fuenteBase.totalEvaluaciones || planPrevio.cupos || "10", 10) || 10);
+        if (urlParams.get("empresa")) base.razonSocial = urlParams.get("empresa");
+        if (urlParams.get("rutEmpresa")) base.rutEmpresa = urlParams.get("rutEmpresa");
+        if (urlParams.get("correo_apr") || urlParams.get("correo")) {
+          base.correoApr = urlParams.get("correo_apr") || urlParams.get("correo");
+        }
 
-      let cargosConfig = Array.isArray(fuenteBase.cargos) && fuenteBase.cargos.length
-        ? fuenteBase.cargos.map(c => ({
-            id: c.id || String(c.cargo || "").toLowerCase().replace(/\s+/g, "_"),
-            cargo: c.cargo || c.nombre || "Conductor Forestal",
-            asignados: Number(c.asignados ?? c.cantidad ?? 0)
-          }))
-        : CARGOS_DEFAULT.map((c, idx) => ({
-            ...c,
-            asignados: idx === 0 ? cuposBase : 0
-          }));
+        const comprasCandidatas = [ordenPendiente, sesionAprobada, planPrevio].filter(Boolean);
+        comprasCandidatas.forEach(compra => {
+          const compraId =
+            compra.compraId ||
+            compra.ordenId ||
+            compra.sessionId ||
+            compra.session ||
+            compra.timestamp ||
+            null;
 
-      const cargoUrl = urlParams.get("cargo");
-      if (cargoUrl && !cargosConfig.some(c => c.cargo === cargoUrl && c.asignados > 0)) {
-        cargosConfig = [{ id: "cargo_contratado", cargo: cargoUrl, asignados: cuposBase }];
+          const cuposNuevos = parseInt(
+            compra.cuposAdicionales ?? compra.nuevosCupos ?? compra.cuposTotal ?? compra.cupos ?? compra.totalEvaluaciones ?? 0,
+            10
+          ) || 0;
+
+          if (!compraId || base.comprasAplicadasIds.includes(compraId)) {
+            return;
+          }
+
+          if (empresaGuardada && cuposNuevos > 0) {
+            base.cuposTotal = (parseInt(base.cuposTotal, 10) || 0) + cuposNuevos;
+
+            if (Array.isArray(compra.cargos) && compra.cargos.length > 0) {
+              compra.cargos.forEach(cNuevo => {
+                const cant = parseInt(cNuevo.asignados ?? cNuevo.cupos ?? 0, 10) || 0;
+                if (cant <= 0) return;
+                const existente = base.cargos.find(c => c.cargo === cNuevo.cargo);
+                if (existente) {
+                  existente.asignados = (parseInt(existente.asignados, 10) || 0) + cant;
+                } else {
+                  base.cargos.push({
+                    id: cNuevo.id || String(cNuevo.cargo || "").toLowerCase().replace(/\s+/g, "_"),
+                    cargo: cNuevo.cargo,
+                    asignados: cant
+                  });
+                }
+              });
+            } else {
+              const cargoDestino = compra.cargo || urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Forestal";
+              const existente = base.cargos.find(c => c.cargo === cargoDestino);
+              if (existente) {
+                existente.asignados = (parseInt(existente.asignados, 10) || 0) + cuposNuevos;
+              } else {
+                base.cargos.push({
+                  id: cargoDestino.toLowerCase().replace(/\s+/g, "_"),
+                  cargo: cargoDestino,
+                  asignados: cuposNuevos
+                });
+              }
+            }
+          } else if (!empresaGuardada && cuposNuevos > 0) {
+            base.cuposTotal = cuposNuevos;
+            if (Array.isArray(compra.cargos) && compra.cargos.length > 0) {
+              base.cargos = compra.cargos.map(c => ({
+                id: c.id || String(c.cargo || "").toLowerCase().replace(/\s+/g, "_"),
+                cargo: c.cargo,
+                asignados: parseInt(c.asignados ?? c.cupos ?? 0, 10) || 0
+              }));
+            } else if (base.cargos.length > 0) {
+              const cargoDestino = compra.cargo || urlParams.get("cargo") || base.cargos[0].cargo;
+              base.cargos = base.cargos.map(c => c.cargo === cargoDestino ? { ...c, asignados: cuposNuevos } : c);
+            }
+          }
+
+          base.comprasAplicadasIds.push(compraId);
+        });
+
+        const cuposUrl = parseInt(urlParams.get("cupos") || "", 10);
+        const compraUrlId = urlParams.get("compraId") || urlParams.get("ordenId");
+        if (Number.isFinite(cuposUrl) && cuposUrl > 0) {
+          if (compraUrlId && !base.comprasAplicadasIds.includes(compraUrlId)) {
+            base.cuposTotal = (parseInt(base.cuposTotal, 10) || 0) + cuposUrl;
+            const cargoUrl = urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Forestal";
+            const existente = base.cargos.find(c => c.cargo === cargoUrl);
+            if (existente) {
+              existente.asignados = (parseInt(existente.asignados, 10) || 0) + cuposUrl;
+            } else {
+              base.cargos.push({
+                id: cargoUrl.toLowerCase().replace(/\s+/g, "_"),
+                cargo: cargoUrl,
+                asignados: cuposUrl
+              });
+            }
+            base.comprasAplicadasIds.push(compraUrlId);
+          } else if (!empresaGuardada) {
+            base.cuposTotal = cuposUrl;
+            const cargoUrl = urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Forestal";
+            base.cargos = base.cargos.map(c => c.cargo === cargoUrl ? { ...c, asignados: cuposUrl } : c);
+          }
+        }
+
+        base.cuposTotal = Math.max(1, parseInt(base.cuposTotal, 10) || 10);
+        localStorage.setItem("smk_psico_consola_habilitada", "true");
+        localStorage.setItem(STORAGE_EMPRESA_KEY, JSON.stringify(base));
+        return base;
       }
 
-      const empresaData = {
-        razonSocial: urlParams.get("empresa") || fuenteBase.razonSocial || planPrevio.razonSocial || "EMPRESA MANDANTE",
-        rutEmpresa: urlParams.get("rutEmpresa") || fuenteBase.rutEmpresa || planPrevio.rutEmpresa || "",
-        correoApr: urlParams.get("correo_apr") || urlParams.get("correo") || fuenteBase.correoApr || fuenteBase.correoDte || fuenteBase.correoInformes || planPrevio.correoInformes || "contacto@sensometrika.com",
-        cuposTotal: cuposBase,
-        cargos: cargosConfig,
-        sessionId: sessionActiva,
-        codigoEmpresa: urlParams.get("token") || fuenteBase.codigoEmpresa || "",
-        validado: true
-      };
-
-      localStorage.setItem("smk_psico_consola_habilitada", "true");
-      localStorage.setItem(STORAGE_EMPRESA_KEY, JSON.stringify(empresaData));
+      const empresaData = construirEstadoConsolidadoConsola();
 
       async function registrarTelemetriaConsola(moduleCode, evaluatedRut, evaluatedName, modalityCode, metrics = {}) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -715,6 +796,7 @@
             metrics: {
               empresa_session_id: empresaData.sessionId,
               cupos_total: empresaData.cuposTotal,
+              compras_aplicadas: empresaData.comprasAplicadasIds.length,
               ...metrics
             },
             integrity_hash: "SHA256_CONSOLA_EMPRESA_OK",
@@ -724,12 +806,6 @@
       }
 
       let nomina = parseSafe(localStorage.getItem(STORAGE_NOMINA_KEY), []);
-      const nominaDeOtraSesion = nomina.length > 0 && nomina.every(r => r.empresaSessionId && r.empresaSessionId !== empresaData.sessionId);
-      if (nominaDeOtraSesion) {
-        nomina = [];
-        localStorage.setItem(STORAGE_NOMINA_KEY, JSON.stringify(nomina));
-      }
-
       let filtroActual = "TODOS";
       let ultimoRegistroActual = null;
 
@@ -1038,7 +1114,7 @@
         } else {
           btnSubmit.disabled = false;
           btnSubmit.textContent = "📧 Generar Enlace Único y Enviar por Correo (sensometrika.com)";
-          avisoCupo.textContent = `${libres} cupos disponibles para emitir enlace`;
+          avisoCupo.textContent = `${libres} cupos disponibles en consola`;
           avisoCupo.style.color = "#34d399";
         }
 

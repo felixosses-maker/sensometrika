@@ -864,7 +864,6 @@
         }
       }
 
-      // Parrilla RO sincronizada con el módulo impulsos
       const CARGOS = {
         conductor_forestal: { titulo: "1. Conductor Camión Forestal / Hauling", modulos: ["reactimetro", "anticipacion", "vigilancia_pvt", "impulsos", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
         conductor_brigada: { titulo: "2. Conductor Camión Brigada (>2.000 L)", modulos: ["reactimetro", "anticipacion", "impulsos", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
@@ -900,28 +899,38 @@
       }
 
       const empresaObj = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || {};
+      const consolaObj = parseJsonSafe(localStorage.getItem("smk_ro_consola_estado_v1")) || {};
+      const empBaseObj = parseJsonSafe(localStorage.getItem("sensometrika_datos_empresa")) || {};
       const trabObj = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
       const bioObj = parseJsonSafe(localStorage.getItem("smk_ro_biometria")) || {};
       const alcanceObj = parseJsonSafe(localStorage.getItem("smk_ro_alcance_empresa")) || {};
 
       const nombre = (urlParams.get("trabajador") ? decodeURIComponent(urlParams.get("trabajador")) : "")
         || (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "")
+        || localStorage.getItem("sensometrika_nombre")
         || trabObj.nombre || bioObj.nombre || (esModoInvite ? "Evaluador Invitado Demo" : "Trabajador Evaluado");
       const rut = (urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "")
+        || localStorage.getItem("sensometrika_rut")
         || trabObj.rut || bioObj.rut || "--";
       const empresa = (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "")
-        || trabObj.empresa || empresaObj.empresa || alcanceObj.empresa || "Empresa Mandante";
+        || trabObj.empresa || empresaObj.empresa || consolaObj.empresa || alcanceObj.empresa || empBaseObj.empresa || "Empresa Mandante";
       const correoEncargado = (
         urlParams.get("correo_apr")
         || urlParams.get("correoEncargado")
         || trabObj.correoEncargado
         || empresaObj.correo
+        || consolaObj.correoApr
         || alcanceObj.correo
+        || empBaseObj.correo
         || localStorage.getItem("smk_ro_correo_encargado")
         || ""
       ).trim();
 
-      const cargoEntrada = urlParams.get("cargo") || trabObj.cargo || localStorage.getItem("smk_ro_cargo") || "conductor_forestal";
+      const cargoEntrada = urlParams.get("cargo")
+        || trabObj.cargo
+        || localStorage.getItem("smk_ro_cargo")
+        || localStorage.getItem("sensometrika_cargo")
+        || "conductor_forestal";
       const cargoSlug = resolverCargoSlug(cargoEntrada) || "conductor_forestal";
       const cargoCfg = CARGOS[cargoSlug];
       const cargoLabel = urlParams.get("cargo") || trabObj.cargoEtiqueta || cargoCfg.titulo;
@@ -930,9 +939,19 @@
       const sessionId = urlParams.get("session")
         || inviteIdParam
         || localStorage.getItem("smk_ro_session")
+        || localStorage.getItem("sensometrika_session_activa")
         || trabObj.sessionId || empresaObj.sessionId
         || `SESION_RO_${cleanRut || "EVAL"}_LOCAL`;
       const tokenParam = urlParams.get("token") || trabObj.token || "";
+
+      const sesionesCandidatas = Array.from(new Set([
+        sessionId,
+        localStorage.getItem("smk_ro_session"),
+        localStorage.getItem("sensometrika_session_activa"),
+        trabObj.sessionId
+      ].filter(Boolean)));
+
+      const rutCandidatos = Array.from(new Set([cleanRut, "SINRUT"].filter(Boolean)));
 
       const latenciaMs = parseInt(
         urlParams.get("latenciaMs")
@@ -968,43 +987,59 @@
         }
       }
 
+      function normalizarPuntajeCien(val) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return null;
+        if (n > 0 && n <= 1) return Math.round(n * 100);
+        return Math.max(0, Math.min(100, Math.round(n)));
+      }
+
       function normalizarModulo(modKey, rawObj) {
         if (!rawObj || typeof rawObj !== "object") return null;
+        const inner = (rawObj.metricas && typeof rawObj.metricas === "object")
+          ? { ...rawObj.metricas, ...rawObj }
+          : rawObj;
+
         const completado = Boolean(
-          rawObj.completado === true
-          || rawObj.estado === "completado"
-          || rawObj.puntaje !== undefined
-          || rawObj.aciertos !== undefined
+          inner.completado === true
+          || inner.estado === "completado"
+          || inner.puntaje !== undefined
+          || inner.aciertos !== undefined
+          || inner.precision_pct !== undefined
+          || inner.porcentaje !== undefined
+          || inner.efectividad !== undefined
+          || inner.rtMs !== undefined
         );
         if (!completado) return null;
 
         if (modKey === "impulsos") {
-          const ensayos = Number(rawObj.ensayos_totales) || 28;
-          const aciertos = Number(rawObj.aciertos) || 0;
-          const impulsos = Number(rawObj.impulsos) || 0;
-          const rtMs = Number(rawObj.rt_promedio_ms) || 0;
-          const precision = rawObj.precision_pct !== undefined
-            ? Number(rawObj.precision_pct)
+          const ensayos = Number(inner.ensayos_totales) || 28;
+          const aciertos = Number(inner.aciertos) || 0;
+          const impulsos = Number(inner.impulsos) || 0;
+          const rtMs = Number(inner.rt_promedio_ms) || 0;
+          const precision = inner.precision_pct !== undefined
+            ? Number(inner.precision_pct)
             : Math.round((aciertos / ensayos) * 100);
-          const puntajeDerivado = rawObj.puntaje !== undefined
-            ? Math.max(0, Math.min(100, Number(rawObj.puntaje) || 0))
+          const puntajeDerivado = inner.puntaje !== undefined
+            ? normalizarPuntajeCien(inner.puntaje)
             : Math.max(0, Math.min(100, precision - impulsos * 8));
-          const nivelControl = rawObj.nivel_control_impulsos || (impulsos === 0 ? "Óptimo" : (impulsos <= 2 ? "Moderado" : "Requiere atención"));
+          const nivelControl = inner.nivel_control_impulsos || (impulsos === 0 ? "Óptimo" : (impulsos <= 2 ? "Moderado" : "Requiere atención"));
 
           return {
-            ...rawObj,
+            ...inner,
             completado: true,
-            puntaje: puntajeDerivado,
+            puntaje: puntajeDerivado ?? 0,
             impulsos,
             nivelControl,
-            metrica: `${impulsos} impulso(s) · Precisión ${precision}%${rtMs ? ` · RT ${rtMs} ms` : ""} (${nivelControl})`
+            metrica: inner.metrica || `${impulsos} impulso(s) · Precisión ${precision}%${rtMs ? ` · RT ${rtMs} ms` : ""} (${nivelControl})`
           };
         }
 
+        const rawPts = inner.puntaje ?? inner.porcentaje ?? inner.efectividad ?? inner.precision_pct ?? inner.precision ?? 0;
         return {
-          ...rawObj,
+          ...inner,
           completado: true,
-          puntaje: Math.max(0, Math.min(100, Number(rawObj.puntaje) || 0))
+          puntaje: normalizarPuntajeCien(rawPts) ?? 0
         };
       }
 
@@ -1013,31 +1048,59 @@
         const altKey = aliasMap[modKey];
         const keysToCheck = [modKey, altKey].filter(Boolean);
 
-        // Prioriza el registro directo por sesión y módulo (ej. smk_ro_<session>_modulo_impulsos)
         for (const k of keysToCheck) {
-          const single = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_${k}`));
-          const normSingle = normalizarModulo(modKey, single);
-          if (normSingle) return normSingle;
-        }
+          for (const sKey of sesionesCandidatas) {
+            const single = parseJsonSafe(localStorage.getItem(`smk_ro_${sKey}_modulo_${k}`));
+            const normSingle = normalizarModulo(modKey, single);
+            if (normSingle) return normSingle;
 
-        for (const k of keysToCheck) {
+            for (const rKey of rutCandidatos) {
+              const rSingle = parseJsonSafe(localStorage.getItem(`smk_ro_${rKey}_${sKey}_modulo_${k}`));
+              const normRSingle = normalizarModulo(modKey, rSingle);
+              if (normRSingle) return normRSingle;
+
+              const lastSes = parseJsonSafe(localStorage.getItem(`sensometrika_last_${k}_${rKey}_${sKey}`));
+              const normLastSes = normalizarModulo(modKey, lastSes);
+              if (normLastSes) return normLastSes;
+            }
+          }
+
+          for (const rKey of rutCandidatos) {
+            const lastRut = parseJsonSafe(localStorage.getItem(`sensometrika_last_${k}_${rKey}`));
+            const normLastRut = normalizarModulo(modKey, lastRut);
+            if (normLastRut) return normLastRut;
+          }
+
           if (resultadosMap && resultadosMap[k]) {
             const normMap = normalizarModulo(modKey, resultadosMap[k]);
             if (normMap) return normMap;
           }
+
+          const directo = parseJsonSafe(localStorage.getItem(`sensometrika_${k}`));
+          const normDirecto = normalizarModulo(modKey, directo);
+          if (normDirecto) return normDirecto;
         }
         return null;
       }
 
       function obtenerEtapasBiometricas() {
-        const guardadas = parseJsonSafe(localStorage.getItem(claveBiometria3)) || {};
+        const candidatosBio = [
+          parseJsonSafe(localStorage.getItem(claveBiometria3)),
+          ...sesionesCandidatas.map(s => parseJsonSafe(localStorage.getItem(`smk_ro_biometria_3etapas_${s}`))),
+          ...rutCandidatos.flatMap(r => sesionesCandidatas.map(s => parseJsonSafe(localStorage.getItem(`smk_ro_biometria_3etapas_${r}_${s}`)))),
+          ...rutCandidatos.map(r => parseJsonSafe(localStorage.getItem(`smk_ro_biometria_3etapas_${r}`)))
+        ].filter(Boolean);
+
+        const guardadas = Object.assign({}, ...candidatosBio);
         const cp1Local = cleanRut ? parseJsonSafe(localStorage.getItem(`sensometrika_cp1_${cleanRut}`)) : null;
+        const cp2Local = cleanRut ? parseJsonSafe(localStorage.getItem(`sensometrika_cp2_${cleanRut}`)) : null;
+        const cp3Local = cleanRut ? parseJsonSafe(localStorage.getItem(`sensometrika_cp3_${cleanRut}`)) : null;
 
         const cp1Img = (guardadas.cp1 && guardadas.cp1.imagen)
           || bioObj.foto
           || trabObj.foto || trabObj.fotoBase64
           || localStorage.getItem("sensometrika_foto_trabajador")
-          || (cp1Local && cp1Local.imagen)
+          || (cp1Local && (cp1Local.imagen || cp1Local.foto))
           || "";
         const cp1Ts = (guardadas.cp1 && guardadas.cp1.timestamp)
           || (cp1Local && cp1Local.timestamp)
@@ -1045,17 +1108,40 @@
           || bioObj.timestamp
           || "";
 
-        const cp2Img = (guardadas.cp2 && guardadas.cp2.imagen) || "";
-        const cp2Ts = (guardadas.cp2 && guardadas.cp2.timestamp) || "";
+        const cp2Img = (guardadas.cp2 && guardadas.cp2.imagen)
+          || (cp2Local && (cp2Local.imagen || cp2Local.foto))
+          || "";
+        const cp2Ts = (guardadas.cp2 && guardadas.cp2.timestamp)
+          || (cp2Local && cp2Local.timestamp)
+          || "";
 
-        const cp3Img = (guardadas.cp3 && guardadas.cp3.imagen) || "";
-        const cp3Ts = (guardadas.cp3 && guardadas.cp3.timestamp) || "";
+        const cp3Img = (guardadas.cp3 && guardadas.cp3.imagen)
+          || (cp3Local && (cp3Local.imagen || cp3Local.foto))
+          || "";
+        const cp3Ts = (guardadas.cp3 && guardadas.cp3.timestamp)
+          || (cp3Local && cp3Local.timestamp)
+          || "";
 
         return {
           cp1: { imagen: cp1Img, timestamp: cp1Ts },
           cp2: { imagen: cp2Img, timestamp: cp2Ts },
           cp3: { imagen: cp3Img, timestamp: cp3Ts }
         };
+      }
+
+      function obtenerFirmaTrabajador() {
+        const candidatos = [
+          bioObj.firma,
+          trabObj.firma,
+          localStorage.getItem(`smk_ro_firma_${sessionId}`),
+          cleanRut ? localStorage.getItem(`smk_ro_firma_${cleanRut}`) : ""
+        ];
+        for (const item of candidatos) {
+          if (!item) continue;
+          if (typeof item === "string" && item.trim()) return item;
+          if (typeof item === "object" && typeof item.dataUrl === "string" && item.dataUrl.trim()) return item.dataUrl;
+        }
+        return "";
       }
 
       function pintarEtapaBiometrica(num, data) {
@@ -1085,7 +1171,7 @@
           lista.forEach((item) => {
             const matchToken = tokenParam && item.token === tokenParam;
             const matchRut = cleanRut && (item.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() === cleanRut;
-            const matchSession = item.sessionId === sessionId;
+            const matchSession = sesionesCandidatas.includes(item.sessionId);
             if (matchToken || matchRut || matchSession) {
               item.estado = "EJECUTADO";
               tocado = true;
@@ -1213,7 +1299,7 @@
         document.getElementById("kpiEjecucionPeso").textContent = `Peso ${pEjec}%`;
         document.getElementById("kpiPreguntasPeso").textContent = `Peso ${pPreg}%`;
 
-        const firmaSrc = bioObj.firma || trabObj.firma || "";
+        const firmaSrc = obtenerFirmaTrabajador();
         const firmaBox = document.getElementById("firmaEvidencia");
         firmaBox.innerHTML = firmaSrc
           ? `<img src="${firmaSrc}" alt="Firma Trabajador">`
@@ -1241,7 +1327,7 @@
             `;
             return;
           }
-          const pts = Math.max(0, Math.min(100, Number(r.puntaje) || 0));
+          const pts = normalizarPuntajeCien(r.puntaje) ?? 0;
           puntajesEjec.push(pts);
           if (modKey === "impulsos") {
             totalImpulsosSesion += Number(r.impulsos) || 0;
@@ -1266,7 +1352,7 @@
           ? Math.round(puntajesEjec.reduce((a, b) => a + b, 0) / puntajesEjec.length)
           : null;
         const puntajePreg = tieneTest
-          ? Math.max(0, Math.min(100, Number(testRes.puntaje) || 0))
+          ? normalizarPuntajeCien(testRes.puntaje)
           : null;
 
         document.getElementById("kpiEjecucion").textContent = puntajeEjec !== null ? `${puntajeEjec} pts` : "--";
