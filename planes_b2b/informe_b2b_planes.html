@@ -479,6 +479,17 @@
 
         const etiquetaPlan = esModoInvite ? 'DEMO INVITACIÓN' : (planActivo === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planActivo);
 
+        const ALIAS_MODULOS = {
+            reactimetro: ['reactimetro', 'reaccion'],
+            palancas: ['palancas', 'bimanual'],
+            punteo: ['punteo', 'visomotriz'],
+            audicion: ['audicion', 'auditivo', 'audiometria'],
+            vision: ['vision', 'visual', 'oftalmologico'],
+            anticipacion: ['anticipacion', 'velocidad', 'velocidad_anticipacion'],
+            estereopsis: ['estereopsis', 'estereopsis_3d', 'profundidad', '3d'],
+            memoria_trabajo: ['memoria_trabajo', 'memoria', 'fatiga']
+        };
+
         function registrarEventoInformeSupabase(moduleCode, metrics = {}, isValid = true) {
             if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
                 window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
@@ -544,20 +555,30 @@
             window.print();
         }
 
+        function numVal(v) {
+            if (v === undefined || v === null || v === '') return null;
+            const parsed = parseFloat(String(v).replace(/[^0-9.-]/g, ''));
+            return isNaN(parsed) ? null : parsed;
+        }
+
         function obtenerTelemetriaModulo(key) {
-            const claves = key === 'vision' ? ['vision', 'visual'] : [key];
+            const claves = ALIAS_MODULOS[key] || [key];
             for (const k of claves) {
                 const porSesion = [
                     localStorage.getItem(`sensometrika_${k}_${cleanRut}_${sessionId}`),
                     localStorage.getItem(`sensometrika_last_${k}_${cleanRut}_${sessionId}`),
                     localStorage.getItem(`sensometrika_historial_${k}_${cleanRut}_${sessionId}`),
-                    localStorage.getItem(`sensometrika_${k}_${sessionId}`)
+                    localStorage.getItem(`sensometrika_${k}_${sessionId}`),
+                    localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_${k}`)
                 ];
                 for (const raw of porSesion) {
                     if (!raw) continue;
                     try {
                         const parsed = JSON.parse(raw);
-                        if (parsed && typeof parsed === 'object') return parsed;
+                        if (parsed && typeof parsed === 'object') {
+                            if (Array.isArray(parsed) && parsed.length > 0) return parsed[parsed.length - 1];
+                            return parsed;
+                        }
                     } catch (e) {}
                 }
 
@@ -570,8 +591,11 @@
                     if (!raw) continue;
                     try {
                         const parsed = JSON.parse(raw);
-                        if (parsed && typeof parsed === 'object' && (esModoInvite || parsed.session === sessionId)) {
-                            return parsed;
+                        if (parsed && typeof parsed === 'object') {
+                            const item = Array.isArray(parsed) ? parsed[parsed.length - 1] : parsed;
+                            if (item && (esModoInvite || !item.session || item.session === sessionId)) {
+                                return item;
+                            }
                         }
                     } catch (e) {}
                 }
@@ -580,7 +604,7 @@
         }
 
         function evaluarCumplimientoModulo(key, telData) {
-            if (!telData) return true;
+            if (!telData) return false;
 
             if (
                 telData.aprobado === false ||
@@ -591,91 +615,156 @@
                 return false;
             }
 
-            const numVal = (v) => {
-                if (v === undefined || v === null || v === '') return null;
-                const parsed = parseFloat(String(v).replace(/[^0-9.-]/g, ''));
-                return isNaN(parsed) ? null : parsed;
-            };
-
             switch (key) {
                 case 'reactimetro': {
                     const ms = numVal(telData.tiempoReaccionMs ?? telData.tiempo_reaccion_promedio_ms ?? telData.tiempoReaccion ?? telData.tiempo ?? telData.promedioMs);
                     if (ms !== null) return ms > 0 && ms <= 400;
-                    return telData.aprobado === true;
+                    return telData.aprobado === true || telData.go_no_go_flag === true;
                 }
                 case 'palancas': {
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision);
+                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
                     if (ef !== null) return ef >= 75;
-                    return telData.aprobado === true;
+                    return telData.aprobado === true || telData.go_no_go_flag === true;
                 }
                 case 'punteo': {
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision);
+                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
                     if (ef !== null) return ef >= 80;
-                    return telData.aprobado === true;
+                    return telData.aprobado === true || telData.go_no_go_flag === true;
                 }
                 case 'audicion': {
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
-                    if (telData.aciertos !== undefined) {
-                        const tot = numVal(telData.total) || 8;
-                        return (numVal(telData.aciertos) / tot) >= 0.75;
+                    if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
+                    const aciertos = numVal(telData.aciertos ?? telData.aciertos_totales ?? telData.correctas);
+                    if (aciertos !== null) {
+                        const tot = numVal(telData.total ?? telData.total_ensayos ?? telData.preguntas) || 8;
+                        return (aciertos / tot) >= 0.75;
                     }
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score);
+                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.porcentaje);
                     if (ef !== null) return ef >= 75;
-                    return true;
+                    return telData.estado === 'APTO' || telData.estado === 'APROBADO';
                 }
                 case 'vision': {
                     if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
                     if (telData.ishihara && String(telData.ishihara).toUpperCase().includes('ALTERAD')) return false;
-                    const ef = numVal(telData.efectividad_pct ?? telData.precision ?? telData.efectividad);
+                    const ef = numVal(telData.efectividad_pct ?? telData.precision ?? telData.efectividad ?? telData.porcentaje);
                     if (ef !== null) return ef >= 80;
-                    const aciertos = numVal(telData.aciertos_totales ?? telData.aciertos);
+                    const aciertos = numVal(telData.aciertos_totales ?? telData.aciertos ?? telData.correctas);
                     if (aciertos !== null) {
-                        const tot = numVal(telData.total) || 6;
+                        const tot = numVal(telData.total ?? telData.total_ensayos) || 6;
                         return (aciertos / tot) >= 0.80;
                     }
-                    return true;
+                    return telData.estado === 'APTO' || telData.estado === 'APROBADO';
                 }
                 case 'anticipacion': {
-                    const margen = numVal(telData.margenError ?? telData.errorPromedio ?? telData.tiempo);
+                    const margen = numVal(telData.margenError ?? telData.margen_error_s ?? telData.errorPromedio ?? telData.tiempo);
                     if (margen !== null) {
                         return margen > 5 ? margen <= 150 : margen <= 0.15;
                     }
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score);
+                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.porcentaje);
                     if (ef !== null) return ef >= 80;
-                    return telData.aprobado === true;
+                    return telData.aprobado === true || telData.go_no_go_flag === true;
                 }
                 case 'estereopsis': {
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score);
+                    if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
+                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.profundidad_pct ?? telData.porcentaje);
                     if (ef !== null) return ef >= 80;
-                    return true;
+                    const aciertos = numVal(telData.aciertos ?? telData.aciertos_totales ?? telData.correctas);
+                    if (aciertos !== null) {
+                        const tot = numVal(telData.total ?? telData.total_ensayos) || 5;
+                        return (aciertos / tot) >= 0.80;
+                    }
+                    return telData.estado === 'APTO' || telData.estado === 'APROBADO';
                 }
                 case 'memoria_trabajo': {
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision);
+                    if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
+                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
                     if (ef !== null) return ef >= 80;
-                    if (telData.aciertos !== undefined) {
-                        const tot = numVal(telData.total) || 6;
-                        return (numVal(telData.aciertos) / tot) >= 0.75;
+                    const aciertos = numVal(telData.aciertos ?? telData.aciertos_totales ?? telData.correctas);
+                    if (aciertos !== null) {
+                        const tot = numVal(telData.total ?? telData.total_ensayos) || 6;
+                        return (aciertos / tot) >= 0.80;
                     }
-                    return true;
+                    return telData.estado === 'APTO' || telData.estado === 'APROBADO';
                 }
                 default:
-                    return telData.aprobado !== false;
+                    return telData.aprobado === true;
             }
         }
 
-        function extraerMetricasParaSupabase() {
-            const numVal = (v) => {
-                if (v === undefined || v === null || v === '') return null;
-                const parsed = parseFloat(String(v).replace(/[^0-9.-]/g, ''));
-                return isNaN(parsed) ? null : parsed;
-            };
+        function construirDetalleTelemetria(key, telData, cumpleEstandar) {
+            if (!telData) return `Biometría: <b>Conforme</b>`;
 
+            const lineas = [];
+            const colorMal = cumpleEstandar ? '' : 'color:#dc2626;';
+
+            const valMs = telData.tiempo_reaccion_promedio_ms ?? telData.tiempoReaccionMs ?? telData.tiempoReaccion ?? telData.promedioMs ?? (key === 'reactimetro' ? telData.tiempo : undefined);
+            if (valMs !== undefined && valMs !== null) {
+                lineas.push(`T. Reacción: <b style="${colorMal}">${valMs} ms</b>`);
+            }
+
+            if (key === 'anticipacion') {
+                const margen = telData.margenError ?? telData.margen_error_s ?? telData.errorPromedio ?? telData.tiempo;
+                if (margen !== undefined && margen !== null) {
+                    const unidad = numVal(margen) > 5 ? 'ms' : 's';
+                    lineas.push(`Margen Error: <b style="${colorMal}">${margen} ${unidad}</b>`);
+                }
+            }
+
+            if (key === 'palancas') {
+                const toques = telData.toques ?? telData.roces ?? telData.errores;
+                if (toques !== undefined && toques !== null) {
+                    lineas.push(`Roces/Toques: <b>${toques}</b>`);
+                }
+            }
+
+            if (telData.tiempoTotal !== undefined && telData.tiempoTotal !== null) {
+                lineas.push(`Duración: <b>${telData.tiempoTotal} s</b>`);
+            }
+
+            const valScore = telData.efectividad_pct ?? telData.efectividad ?? telData.score ?? telData.profundidad_pct ?? telData.porcentaje;
+            if (valScore !== undefined && valScore !== null) {
+                lineas.push(`Efectividad: <b style="${colorMal}">${valScore}%</b>`);
+            }
+
+            if (telData.precision !== undefined && telData.precision !== null && valScore === undefined) {
+                lineas.push(`Precisión: <b style="${colorMal}">${telData.precision}%</b>`);
+            }
+
+            const valAciertos = telData.aciertos_totales ?? telData.aciertos ?? telData.correctas;
+            if (valAciertos !== undefined && valAciertos !== null) {
+                const totalPreguntas = telData.total ?? telData.total_ensayos ?? telData.preguntas ?? (key === 'vision' ? 6 : key === 'audicion' ? 8 : null);
+                lineas.push(totalPreguntas ? `Aciertos: <b style="${colorMal}">${valAciertos}/${totalPreguntas}</b>` : `Aciertos: <b style="${colorMal}">${valAciertos}</b>`);
+            }
+
+            if (telData.aciertos_cromatica !== undefined && telData.aciertos_agudeza !== undefined) {
+                lineas.push(`Ishihara: <b>${telData.aciertos_cromatica}/3</b> · Snellen: <b>${telData.aciertos_agudeza}/3</b>`);
+            }
+
+            if (key === 'estereopsis' && (telData.arcseg !== undefined || telData.nivelMax !== undefined)) {
+                const dato3d = telData.arcseg !== undefined ? `${telData.arcseg} arcseg` : `Nivel ${telData.nivelMax}`;
+                lineas.push(`Agudeza 3D: <b>${dato3d}</b>`);
+            }
+
+            if (key === 'memoria_trabajo' && (telData.spanMax !== undefined || telData.nivelMax !== undefined)) {
+                const span = telData.spanMax ?? telData.nivelMax;
+                lineas.push(`Span Operativo: <b>${span} ítems</b>`);
+            }
+
+            return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
+        }
+
+        function extraerMetricasParaSupabase() {
             const telReact = obtenerTelemetriaModulo('reactimetro');
             const telPal = obtenerTelemetriaModulo('palancas');
             const telPunt = obtenerTelemetriaModulo('punteo');
+            const telAud = obtenerTelemetriaModulo('audicion');
+            const telVis = obtenerTelemetriaModulo('vision');
+            const telAnt = obtenerTelemetriaModulo('anticipacion');
+            const telEst = obtenerTelemetriaModulo('estereopsis');
+            const telMem = obtenerTelemetriaModulo('memoria_trabajo');
 
             const reactimetroMs = telReact
                 ? numVal(telReact.tiempoReaccionMs ?? telReact.tiempo_reaccion_promedio_ms ?? telReact.tiempoReaccion ?? telReact.tiempo ?? telReact.promedioMs)
@@ -687,7 +776,21 @@
                 ? numVal(telPunt.efectividad_pct ?? telPunt.efectividad ?? telPunt.precision ?? telPunt.score)
                 : null;
 
-            return { reactimetroMs, palancasToques, punteoPct };
+            return {
+                reactimetroMs,
+                palancasToques,
+                punteoPct,
+                resumen8Modulos: {
+                    reactimetro: telReact || null,
+                    palancas: telPal || null,
+                    punteo: telPunt || null,
+                    audicion: telAud || null,
+                    vision: telVis || null,
+                    anticipacion: telAnt || null,
+                    estereopsis: telEst || null,
+                    memoria_trabajo: telMem || null
+                }
+            };
         }
 
         async function despacharInformeAutomaticoAPR({ dictamenTexto, folioCert, urlInformeDirecto }) {
@@ -859,10 +962,11 @@
             modulosParrilla.forEach(m => {
                 const incluido = esPermitido(m.minPlan);
                 const telData = obtenerTelemetriaModulo(m.key);
-                const clavesRendido = m.key === 'vision' ? ['vision', 'visual'] : [m.key];
+                const clavesRendido = ALIAS_MODULOS[m.key] || [m.key];
                 const isRendido = telData !== null || clavesRendido.some(k =>
                     localStorage.getItem(`medico_${k}_${cleanRut}_${sessionId}`) === 'true' ||
-                    localStorage.getItem(`sensometrika_${k}_${cleanRut}_${sessionId}`) !== null
+                    localStorage.getItem(`sensometrika_${k}_${cleanRut}_${sessionId}`) !== null ||
+                    localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_${k}`) !== null
                 );
 
                 if (incluido) totalObligatoriosPlan++;
@@ -883,34 +987,7 @@
                         modulosReprobados.push(m.title.replace(/^\d+\.\s*/, ''));
                     }
 
-                    let detalleTelemetria = '';
-                    if (telData) {
-                        const valMs = telData.tiempo_reaccion_promedio_ms ?? telData.tiempoReaccionMs ?? telData.tiempoReaccion ?? telData.tiempo;
-                        if (valMs !== undefined) {
-                            detalleTelemetria += `T. Reacción: <b>${valMs} ms</b><br>`;
-                        } else if (telData.tiempoTotal !== undefined) {
-                            detalleTelemetria += `Duración: <b>${telData.tiempoTotal} s</b><br>`;
-                        }
-
-                        const valScore = telData.efectividad_pct ?? telData.efectividad ?? telData.score;
-                        if (valScore !== undefined) {
-                            const colorScore = cumpleEstandar ? '' : 'color:#dc2626;';
-                            detalleTelemetria += `Efectividad: <b style="${colorScore}">${valScore}%</b><br>`;
-                        }
-                        if (telData.precision !== undefined && valScore === undefined) {
-                            const colorPrec = cumpleEstandar ? '' : 'color:#dc2626;';
-                            detalleTelemetria += `Precisión: <b style="${colorPrec}">${telData.precision}%</b><br>`;
-                        }
-                        const valAciertos = telData.aciertos_totales ?? telData.aciertos;
-                        if (valAciertos !== undefined) {
-                            const totalPreguntas = telData.total || (m.key === 'vision' ? 6 : 8);
-                            detalleTelemetria += `Aciertos: <b>${valAciertos}/${totalPreguntas}</b><br>`;
-                        }
-                        if (telData.aciertos_cromatica !== undefined && telData.aciertos_agudeza !== undefined) {
-                            detalleTelemetria += `Ishihara: <b>${telData.aciertos_cromatica}/3</b> · Snellen: <b>${telData.aciertos_agudeza}/3</b>`;
-                        }
-                    }
-                    if (!detalleTelemetria) detalleTelemetria = `Biometría: <b>Conforme</b>`;
+                    const detalleTelemetria = construirDetalleTelemetria(m.key, telData, cumpleEstandar);
 
                     const badgeHtml = cumpleEstandar
                         ? `<span class="badge-sem sem-ok">APTO</span>`
@@ -1043,6 +1120,8 @@
                 imgQr.src = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(urlValidacion.toString())}`;
             }
 
+            const { reactimetroMs, palancasToques, punteoPct, resumen8Modulos } = extraerMetricasParaSupabase();
+
             const claveAuditInforme = `sensometrika_audit_informe_b2b_${cleanRut}_${sessionId}`;
             if (!localStorage.getItem(claveAuditInforme)) {
                 localStorage.setItem(claveAuditInforme, 'true');
@@ -1052,7 +1131,8 @@
                     sesion_completa: sesionCompleta,
                     evaluados_obligatorios: evaluadosObligatorios,
                     total_obligatorios_plan: totalObligatoriosPlan,
-                    modulos_reprobados: modulosReprobados
+                    modulos_reprobados: modulosReprobados,
+                    telemetria_8_modulos: resumen8Modulos
                 }, estadoGlobalQr !== 'NO_APTO');
             }
 
@@ -1063,7 +1143,6 @@
                 localStorage.setItem(`sensometrika_dictamen_estado_${cleanRut}`, estadoGlobalQr);
 
                 if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
-                    const { reactimetroMs, palancasToques, punteoPct } = extraerMetricasParaSupabase();
                     window.SmkSupabaseTelemetry.registrarTelemetria('certificados_folios', {
                         folio: folioCert,
                         evaluado: decodeURIComponent(rawNombre).toUpperCase(),
