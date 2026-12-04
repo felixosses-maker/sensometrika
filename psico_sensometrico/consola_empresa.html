@@ -640,7 +640,10 @@
       const STORAGE_NOMINA_KEY = "smk_psico_consola_nomina";
 
       const CARGOS_DEFAULT = [
-        { id: "conductor_forestal", cargo: "Conductor Forestal", asignados: 10 },
+        { id: "conductor_brigada_forestal", cargo: "Conductor Brigada Forestal", asignados: 10 },
+        { id: "conductor_vehiculo_liviano", cargo: "Conductor Vehículo Liviano", asignados: 0 },
+        { id: "conductor_camion_forestal_minero", cargo: "Conductor Camión Forestal / Minero", asignados: 0 },
+        { id: "conductor_transporte_personal", cargo: "Conductor Transporte de Personal", asignados: 0 },
         { id: "operador_maquinaria", cargo: "Operador de Maquinaria", asignados: 0 },
         { id: "supervisor_faena", cargo: "Supervisor / Jefe de Faena", asignados: 0 },
         { id: "brigadista_forestal", cargo: "Brigadista Forestal", asignados: 0 }
@@ -651,6 +654,33 @@
           return JSON.parse(raw) || fallback;
         } catch (_e) {
           return fallback;
+        }
+      }
+
+      function reconciliarCuposCargosConBolsa(base, cargoPreferido = "") {
+        const totalBolsa = Math.max(1, parseInt(base.cuposTotal, 10) || 10);
+        base.cuposTotal = totalBolsa;
+
+        if (!Array.isArray(base.cargos) || base.cargos.length === 0) {
+          base.cargos = CARGOS_DEFAULT.map(c => ({ ...c, asignados: 0 }));
+        }
+
+        base.cargos = base.cargos.map(c => ({
+          id: c.id || String(c.cargo || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+          cargo: c.cargo,
+          asignados: Math.max(0, parseInt(c.asignados ?? c.cupos ?? c.cantidad ?? 0, 10) || 0)
+        }));
+
+        const sumaAsignados = base.cargos.reduce((acc, c) => acc + c.asignados, 0);
+        if (sumaAsignados < totalBolsa) {
+          const remanente = totalBolsa - sumaAsignados;
+          const objetivo =
+            (cargoPreferido && base.cargos.find(c => c.cargo === cargoPreferido)) ||
+            [...base.cargos].sort((a, b) => b.asignados - a.asignados)[0] ||
+            base.cargos[0];
+          if (objetivo) {
+            objetivo.asignados += remanente;
+          }
         }
       }
 
@@ -665,7 +695,7 @@
           rutEmpresa: urlParams.get("rutEmpresa") || ordenPendiente?.rutEmpresa || sesionAprobada?.rutEmpresa || planPrevio?.rutEmpresa || "",
           correoApr: urlParams.get("correo_apr") || urlParams.get("correo") || ordenPendiente?.correoApr || sesionAprobada?.correoApr || planPrevio?.correoInformes || "contacto@sensometrika.com",
           cuposTotal: 10,
-          cargos: CARGOS_DEFAULT.map(c => ({ ...c })),
+          cargos: CARGOS_DEFAULT.map(c => ({ ...c, asignados: c.id === "conductor_brigada_forestal" ? 10 : 0 })),
           sessionId: urlParams.get("session") || ordenPendiente?.sessionId || sesionAprobada?.sessionId || planPrevio?.session || `SESION_PSICO_${Date.now()}`,
           codigoEmpresa: urlParams.get("token") || ordenPendiente?.codigoEmpresa || sesionAprobada?.codigoEmpresa || "",
           comprasAplicadasIds: [],
@@ -673,7 +703,7 @@
         };
 
         if (!Array.isArray(base.cargos) || base.cargos.length === 0) {
-          base.cargos = CARGOS_DEFAULT.map(c => ({ ...c }));
+          base.cargos = CARGOS_DEFAULT.map(c => ({ ...c, asignados: c.id === "conductor_brigada_forestal" ? 10 : 0 }));
         }
         if (!Array.isArray(base.comprasAplicadasIds)) {
           base.comprasAplicadasIds = [];
@@ -684,6 +714,8 @@
         if (urlParams.get("correo_apr") || urlParams.get("correo")) {
           base.correoApr = urlParams.get("correo_apr") || urlParams.get("correo");
         }
+
+        let cargoPreferido = urlParams.get("cargo") || "";
 
         const comprasCandidatas = [ordenPendiente, sesionAprobada, planPrevio].filter(Boolean);
         comprasCandidatas.forEach(compra => {
@@ -704,32 +736,35 @@
             return;
           }
 
+          const cargoCompra = compra.cargo || compra.cargoPrincipal || "";
+          if (cargoCompra && !cargoPreferido) cargoPreferido = cargoCompra;
+
           if (empresaGuardada && cuposNuevos > 0) {
             base.cuposTotal = (parseInt(base.cuposTotal, 10) || 0) + cuposNuevos;
 
             if (Array.isArray(compra.cargos) && compra.cargos.length > 0) {
               compra.cargos.forEach(cNuevo => {
-                const cant = parseInt(cNuevo.asignados ?? cNuevo.cupos ?? 0, 10) || 0;
+                const cant = parseInt(cNuevo.asignados ?? cNuevo.cupos ?? cNuevo.cantidad ?? 0, 10) || 0;
                 if (cant <= 0) return;
-                const existente = base.cargos.find(c => c.cargo === cNuevo.cargo);
+                const existente = base.cargos.find(c => c.cargo === cNuevo.cargo || (cNuevo.id && c.id === cNuevo.id));
                 if (existente) {
                   existente.asignados = (parseInt(existente.asignados, 10) || 0) + cant;
                 } else {
                   base.cargos.push({
-                    id: cNuevo.id || String(cNuevo.cargo || "").toLowerCase().replace(/\s+/g, "_"),
+                    id: cNuevo.id || String(cNuevo.cargo || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
                     cargo: cNuevo.cargo,
                     asignados: cant
                   });
                 }
               });
             } else {
-              const cargoDestino = compra.cargo || urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Forestal";
+              const cargoDestino = cargoCompra || base.cargos[0]?.cargo || "Conductor Brigada Forestal";
               const existente = base.cargos.find(c => c.cargo === cargoDestino);
               if (existente) {
                 existente.asignados = (parseInt(existente.asignados, 10) || 0) + cuposNuevos;
               } else {
                 base.cargos.push({
-                  id: cargoDestino.toLowerCase().replace(/\s+/g, "_"),
+                  id: cargoDestino.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
                   cargo: cargoDestino,
                   asignados: cuposNuevos
                 });
@@ -739,12 +774,12 @@
             base.cuposTotal = cuposNuevos;
             if (Array.isArray(compra.cargos) && compra.cargos.length > 0) {
               base.cargos = compra.cargos.map(c => ({
-                id: c.id || String(c.cargo || "").toLowerCase().replace(/\s+/g, "_"),
+                id: c.id || String(c.cargo || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
                 cargo: c.cargo,
-                asignados: parseInt(c.asignados ?? c.cupos ?? 0, 10) || 0
+                asignados: parseInt(c.asignados ?? c.cupos ?? c.cantidad ?? 0, 10) || 0
               }));
             } else if (base.cargos.length > 0) {
-              const cargoDestino = compra.cargo || urlParams.get("cargo") || base.cargos[0].cargo;
+              const cargoDestino = cargoCompra || base.cargos[0].cargo;
               base.cargos = base.cargos.map(c => c.cargo === cargoDestino ? { ...c, asignados: cuposNuevos } : c);
             }
           }
@@ -757,13 +792,13 @@
         if (Number.isFinite(cuposUrl) && cuposUrl > 0) {
           if (compraUrlId && !base.comprasAplicadasIds.includes(compraUrlId)) {
             base.cuposTotal = (parseInt(base.cuposTotal, 10) || 0) + cuposUrl;
-            const cargoUrl = urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Forestal";
+            const cargoUrl = urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Brigada Forestal";
             const existente = base.cargos.find(c => c.cargo === cargoUrl);
             if (existente) {
               existente.asignados = (parseInt(existente.asignados, 10) || 0) + cuposUrl;
             } else {
               base.cargos.push({
-                id: cargoUrl.toLowerCase().replace(/\s+/g, "_"),
+                id: cargoUrl.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
                 cargo: cargoUrl,
                 asignados: cuposUrl
               });
@@ -771,12 +806,12 @@
             base.comprasAplicadasIds.push(compraUrlId);
           } else if (!empresaGuardada) {
             base.cuposTotal = cuposUrl;
-            const cargoUrl = urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Forestal";
+            const cargoUrl = urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Brigada Forestal";
             base.cargos = base.cargos.map(c => c.cargo === cargoUrl ? { ...c, asignados: cuposUrl } : c);
           }
         }
 
-        base.cuposTotal = Math.max(1, parseInt(base.cuposTotal, 10) || 10);
+        reconciliarCuposCargosConBolsa(base, cargoPreferido);
         localStorage.setItem("smk_psico_consola_habilitada", "true");
         localStorage.setItem(STORAGE_EMPRESA_KEY, JSON.stringify(base));
         return base;
@@ -822,10 +857,13 @@
       }
 
       function renderizarSelectorCargos() {
+        reconciliarCuposCargosConBolsa(empresaData);
+
         const sel = document.getElementById("inpCargoTrabajador");
         const chipsCont = document.getElementById("chipsCargosContratados");
         const valorPrevio = sel.value;
 
+        const libresGlobales = Math.max(0, empresaData.cuposTotal - nomina.length);
         const cargosConCupo = (empresaData.cargos || []).filter(c => (c.asignados || 0) > 0);
         const listaCargos = cargosConCupo.length > 0 ? cargosConCupo : CARGOS_DEFAULT;
 
@@ -840,8 +878,8 @@
           opt.value = c.cargo;
           opt.textContent = c.asignados > 0
             ? `${c.cargo} (${restantesCargo} de ${c.asignados} disp.)`
-            : c.cargo;
-          if (c.asignados > 0 && restantesCargo <= 0) {
+            : `${c.cargo} (${libresGlobales} bolsa disp.)`;
+          if (libresGlobales <= 0) {
             opt.disabled = true;
           }
           sel.appendChild(opt);
@@ -1176,7 +1214,7 @@
                 <button type="button" class="btn-xs" data-copy="${escaparHtml(urlTrabajador)}">📋 Copiar</button>
                 <a href="${escaparHtml(urlWa)}" target="_blank" rel="noopener noreferrer" class="btn-xs">💬 WA</a>
                 <a href="${escaparHtml(urlSms)}" target="_blank" rel="noopener noreferrer" class="btn-xs">📱 SMS</a>
-                <a href="${escaparHtml(urlMailto)}" class="btn-xs">📤 Mailto</a>
+                <a href="${escaparHtml(urlMailto)}" target="_blank" rel="noopener noreferrer" class="btn-xs">📤 Mailto</a>
                 <a href="${escaparHtml(urlTrabajador)}" target="_blank" rel="noopener noreferrer" class="btn-xs">▶ Abrir</a>
               </div>
             </td>
@@ -1231,18 +1269,6 @@
         const cargo = document.getElementById("inpCargoTrabajador").value;
         const correo = document.getElementById("inpCorreoTrabajador").value.trim();
         const telefono = document.getElementById("inpTelefonoTrabajador").value.trim();
-
-        const cargoCfg = (empresaData.cargos || []).find(c => c.cargo === cargo);
-        if (cargoCfg && cargoCfg.asignados > 0) {
-          const usadosCargo = nomina.filter(r => r.cargo === cargo).length;
-          if (usadosCargo >= cargoCfg.asignados) {
-            mostrarModal(
-              "Cupos del Cargo Agotados",
-              `Ya emitiste los <strong>${cargoCfg.asignados}</strong> cupo(s) contratados para <strong>${escaparHtml(cargo)}</strong>.`
-            );
-            return;
-          }
-        }
 
         const cRut = limpiarRut(rut);
         const token = `SMK-PSICO-${cRut.slice(0, 6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
