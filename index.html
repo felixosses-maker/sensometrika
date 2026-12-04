@@ -740,6 +740,31 @@
   </div>
 
   <script>
+    function formatearRutChileno(raw) {
+      const limpio = String(raw || '').replace(/[^0-9Kk]/g, '').toUpperCase().slice(0, 9);
+      if (limpio.length <= 1) return limpio;
+      const cuerpo = limpio.slice(0, -1);
+      const dv = limpio.slice(-1);
+      return `${cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}-${dv}`;
+    }
+
+    function aplicarFormatoRutAutomatico() {
+      document.querySelectorAll('input[data-rut="true"], input[id*="rut" i], input[name*="rut" i]').forEach((el) => {
+        if (!el || el.tagName !== 'INPUT' || el.dataset.rutBound === '1') return;
+        if (/codigo/i.test(el.id || el.name || '')) return;
+        el.dataset.rutBound = '1';
+        el.addEventListener('input', () => {
+          const val = el.value;
+          const esRutCandidato = /[0-9.-]*[0-9Kk]$/i.test(val) && !/^(SMK-|SENSE-)/i.test(val.trim());
+          if (!esRutCandidato) return;
+          const formateado = formatearRutChileno(val);
+          if (el.value !== formateado) {
+            el.value = formateado;
+          }
+        });
+      });
+    }
+
     function enviarTelemetriaPortal(moduleCode, metrics = {}) {
       if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
         let empresaCtx = "PORTAL_OFICIAL";
@@ -874,7 +899,7 @@
       try {
         const guardado = JSON.parse(localStorage.getItem('sensometrika_datos_empresa') || '{}');
         if (guardado.codigo) input.value = guardado.codigo;
-        else if (guardado.rutEmpresa) input.value = guardado.rutEmpresa;
+        else if (guardado.rutEmpresa) input.value = formatearRutChileno(guardado.rutEmpresa);
       } catch (e) {}
       modal.style.display = 'flex';
       if (input) input.focus();
@@ -919,7 +944,7 @@
         (cleanRutGuardado && cleanRutGuardado === cleanRutInput)
       ) {
         const empresaFinal = guardado.empresa || 'EMPRESA';
-        const rutFinal = guardado.rutEmpresa || valor;
+        const rutFinal = guardado.rutEmpresa ? formatearRutChileno(guardado.rutEmpresa) : formatearRutChileno(valor);
         const codigoFinal = guardado.codigo || cleanInput;
         const cuposFinal = guardado.cupos || guardado.bolsa || 10;
         const params = new URLSearchParams({
@@ -943,7 +968,7 @@
 
       const esCodigo = cleanInput.startsWith('SENSE-') || cleanInput.startsWith('SMK-');
       const empresaFallback = guardado.empresa || 'EMPRESA ACREDITADA';
-      const rutFallback = esCodigo ? (guardado.rutEmpresa || '75.151.701-3') : valor;
+      const rutFallback = esCodigo ? formatearRutChileno(guardado.rutEmpresa || '75.151.701-3') : formatearRutChileno(valor);
       const codigoFallback = esCodigo ? cleanInput : (guardado.codigo || 'SENSE-B2B-ACCESO');
       const cuposFallback = guardado.cupos || guardado.bolsa || 10;
       const params = new URLSearchParams({
@@ -969,6 +994,8 @@
     });
 
     document.addEventListener('DOMContentLoaded', () => {
+      aplicarFormatoRutAutomatico();
+
       const qs = new URLSearchParams(window.location.search);
       const tabParam = (qs.get('tab') || qs.get('mode') || '').toLowerCase();
       switchPerfil(tabParam === 'b2b' ? 'b2b' : 'b2c');

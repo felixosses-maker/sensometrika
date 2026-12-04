@@ -462,7 +462,7 @@
         </div>
         <div class="form-group">
           <label for="inTrabRut">RUT del Trabajador *</label>
-          <input type="text" id="inTrabRut" class="form-control" placeholder="Ej. 16.543.210-K">
+          <input type="text" id="inTrabRut" class="form-control" maxlength="12" autocomplete="off" placeholder="Ej. 16.543.210-K">
         </div>
       </div>
 
@@ -550,6 +550,37 @@
 
     const ENDPOINT_CORREO = '/api/enviar-correo';
     const REMITENTE_OFICIAL = 'Sensometrika <notificaciones@sensometrika.com>';
+
+    function formatearRutChileno(raw) {
+      const limpio = String(raw || '')
+        .replace(/[^0-9Kk]/g, '')
+        .toUpperCase()
+        .slice(0, 9);
+
+      if (limpio.length <= 1) return limpio;
+
+      const cuerpo = limpio.slice(0, -1);
+      const dv = limpio.slice(-1);
+      const cuerpoConPuntos = cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      return `${cuerpoConPuntos}-${dv}`;
+    }
+
+    function vincularAutoFormatoRutTrabajador() {
+      const inputRut = document.getElementById('inTrabRut');
+      if (!inputRut || inputRut.dataset.rutAutoBound === '1') return;
+      inputRut.dataset.rutAutoBound = '1';
+
+      inputRut.addEventListener('input', () => {
+        const valorFormateado = formatearRutChileno(inputRut.value);
+        if (inputRut.value !== valorFormateado) {
+          inputRut.value = valorFormateado;
+        }
+      });
+
+      if (inputRut.value) {
+        inputRut.value = formatearRutChileno(inputRut.value);
+      }
+    }
 
     function parseJsonSafe(raw) {
       if (!raw) return null;
@@ -645,11 +676,12 @@
 
     function construirUrlVerificacion(item) {
       const planAplicado = planBase;
+      const rutFormateado = formatearRutChileno(item.rut);
       const url = new URL('verificacion_trabajador.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
       url.searchParams.set('plan', planAplicado);
       url.searchParams.set('nombre', item.nombre);
-      url.searchParams.set('rut', item.rut);
+      url.searchParams.set('rut', rutFormateado);
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
       url.searchParams.set('empresa', empresaNombre);
       url.searchParams.set('session', item.session);
@@ -662,11 +694,12 @@
 
     function construirUrlInforme(item) {
       const planAplicado = planBase;
+      const rutFormateado = formatearRutChileno(item.rut);
       const url = new URL('informe_b2b_planes.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
       url.searchParams.set('plan', planAplicado);
       url.searchParams.set('nombre', item.nombre);
-      url.searchParams.set('rut', item.rut);
+      url.searchParams.set('rut', rutFormateado);
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
       url.searchParams.set('empresa', empresaNombre);
       url.searchParams.set('session', item.session);
@@ -691,6 +724,7 @@
 
       const planAplicado = planBase;
       const planLabel = planAplicado === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planAplicado;
+      const rutFormateado = formatearRutChileno(item.rut);
       const asunto = `Evaluación SENSOMETRIKA · ${empresaNombre} (${item.nombre})`;
       const texto =
         `Hola ${item.nombre},\n\n` +
@@ -711,7 +745,7 @@
             bcc: correoEmpresa || 'contacto@sensometrika.com',
             replyTo: 'contacto@sensometrika.com',
             nombreTrabajador: item.nombre,
-            rutTrabajador: item.rut,
+            rutTrabajador: rutFormateado,
             cargo: item.cargo,
             plan: planAplicado,
             empresa: empresaNombre,
@@ -780,7 +814,7 @@
       const planLabel = planBase === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planBase;
       const pill = document.getElementById('pillPlanActivo');
       if (pill) {
-        pill.textContent = `Plan B2B Comprado y Activo: ${planLabel}${rutEmpresa ? ` • RUT ${rutEmpresa}` : ''}`;
+        pill.textContent = `Plan B2B Comprado y Activo: ${planLabel}${rutEmpresa ? ` • RUT ${formatearRutChileno(rutEmpresa)}` : ''}`;
       }
     }
 
@@ -819,7 +853,8 @@
       filtrada.forEach((item) => {
         const realIdx = nomina.findIndex((x) => x.session === item.session && limpiarRut(x.rut) === limpiarRut(item.rut));
         const est = evaluarEstadoTrabajador(item);
-        const enlace = construirUrlVerificacion(item);
+        const rutMostrado = formatearRutChileno(item.rut);
+        const enlace = construirUrlVerificacion({ ...item, rut: rutMostrado });
         const waTel = (item.telefono || '').replace(/[^0-9]/g, '');
         const waMsg = encodeURIComponent(`Hola ${item.nombre}, tu enlace de evaluación SENSOMETRIKA (${empresaNombre}) es: ${enlace}`);
         const waHref = waTel ? `https://wa.me/${waTel}?text=${waMsg}` : `https://wa.me/?text=${waMsg}`;
@@ -835,7 +870,7 @@
         tr.innerHTML = `
           <td>
             <div style="font-weight: 800; color: #ffffff;">${item.nombre}</div>
-            <span class="sub-muted">${item.rut}${item.correo ? ` • ${item.correo}` : ''}</span>
+            <span class="sub-muted">${rutMostrado}${item.correo ? ` • ${item.correo}` : ''}</span>
           </td>
           <td>
             <div>${item.cargo}</div>
@@ -859,7 +894,7 @@
             </div>
           </td>
           <td>
-            <a class="btn-informe" href="${construirUrlInforme(item)}">Ver Informe</a>
+            <a class="btn-informe" href="${construirUrlInforme({ ...item, rut: rutMostrado })}">Ver Informe</a>
           </td>
         `;
         tbody.appendChild(tr);
@@ -917,6 +952,7 @@
         return;
       }
       item.plan = planBase;
+      item.rut = formatearRutChileno(item.rut);
       const enlace = construirUrlVerificacion(item);
       ultimoEnlaceGenerado = enlace;
       ultimoRegistroEmitido = item;
@@ -952,9 +988,13 @@
 
     window.registrarYGenerarEnlace = async function (irAhora) {
       sincronizarPlanCompradoUI();
+      vincularAutoFormatoRutTrabajador();
+
       const btn = document.getElementById('btnEmitirEnlace');
       const nombre = document.getElementById('inTrabNombre').value.trim();
-      const rut = document.getElementById('inTrabRut').value.trim();
+      const rutInputEl = document.getElementById('inTrabRut');
+      const rut = formatearRutChileno(rutInputEl.value.trim());
+      rutInputEl.value = rut;
       const cargo = document.getElementById('inTrabCargo').value.trim();
       const correo = document.getElementById('inTrabCorreo').value.trim();
       const telefono = document.getElementById('inTrabTelefono').value.trim();
@@ -1061,6 +1101,7 @@
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+      vincularAutoFormatoRutTrabajador();
       sincronizarPlanCompradoUI();
       const qs = new URLSearchParams({
         plan: planBase,
