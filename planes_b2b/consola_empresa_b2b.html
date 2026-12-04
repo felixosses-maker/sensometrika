@@ -177,6 +177,35 @@
       align-self: flex-start;
     }
 
+    .ordenes-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-box);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.68rem;
+    }
+
+    .ordenes-bar label {
+      font-weight: 800;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      font-size: 0.6rem;
+    }
+
+    .ordenes-select {
+      background: #040913;
+      border: 1px solid #1e3352;
+      color: #ffffff;
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+
     .form-grid-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -215,6 +244,12 @@
 
     .form-control:focus {
       border-color: var(--accent-cyan);
+    }
+
+    .form-control:disabled {
+      opacity: 0.85;
+      background: #07101f;
+      color: #bae6fd;
     }
 
     .btn-emitir-full {
@@ -417,6 +452,11 @@
     </div>
 
     <section class="panel-box">
+      <div class="ordenes-bar" id="barraOrdenesEmpresa" style="display: none;">
+        <label for="selOrdenConsola">Consolas / Compras de este RUT:</label>
+        <select id="selOrdenConsola" class="ordenes-select" onchange="cambiarConsolaPorOrden(this.value)"></select>
+      </div>
+
       <div class="kpi-grid">
         <div class="kpi-card">
           <span class="kpi-label">Empresa</span>
@@ -445,7 +485,7 @@
         </div>
       </div>
 
-      <div id="pillPlanActivo" class="pill-plan-info">Bolsa B2B Activa</div>
+      <div id="pillPlanActivo" class="pill-plan-info">Consola B2B Independiente</div>
 
       <div class="form-grid-2">
         <div class="form-group">
@@ -475,12 +515,12 @@
           <input type="text" id="inTrabTelefono" class="form-control" placeholder="Ej. +56987654321">
         </div>
         <div class="form-group">
-          <label for="inTrabPlan">Evaluación / Plan a Aplicar al Trabajador *</label>
-          <select id="inTrabPlan" class="form-control" title="Selecciona qué evaluación/plan aplicar a este trabajador">
-            <option value="BASICO">Plan Básico Laboral (3 Módulos)</option>
-            <option value="PLUS">Plan Plus Laboral (4 Módulos + Audición)</option>
-            <option value="FULL">Plan Full Integral (5 Módulos + Visual)</option>
-            <option value="ALTO_DESEMPENO">Plan Alto Desempeño (8 Módulos)</option>
+          <label for="inTrabPlan">Plan de Evaluación B2B (De esta Compra)</label>
+          <select id="inTrabPlan" class="form-control" disabled title="Plan asignado a esta compra independiente">
+            <option value="BASICO">Plan Básico Laboral</option>
+            <option value="PLUS">Plan Plus Laboral</option>
+            <option value="FULL">Plan Full Integral</option>
+            <option value="ALTO_DESEMPENO">Plan Alto Desempeño</option>
           </select>
         </div>
       </div>
@@ -628,7 +668,7 @@
       || ''
     ).trim();
 
-    const planReciente = normalizarPlan(
+    const planBase = normalizarPlan(
       urlParams.get('plan')
       || planPedido.plan
       || datosEmpresa.plan
@@ -637,7 +677,7 @@
       || 'BASICO'
     );
 
-    const cantidadCompraReciente = Math.max(
+    const totalCupos = Math.max(
       1,
       parseInt(
         urlParams.get('cupos')
@@ -650,56 +690,42 @@
       ) || 10
     );
 
-    const claveBolsa = `sensometrika_b2b_bolsa_${rutEmpresaKey}`;
-    const claveNomina = `sensometrika_b2b_nomina_${rutEmpresaKey}`;
+    const ordenActual = (
+      urlParams.get('orden')
+      || planPedido.orden
+      || planPedido.sessionId
+      || datosEmpresa.codigo
+      || `ORDEN_${planBase}_${totalCupos}`
+    ).trim();
 
-    function obtenerEstadoBolsa() {
-      const guardado = parseJsonSafe(localStorage.getItem(claveBolsa)) || {
-        totalCupos: 0,
-        planesComprados: [],
-        comprasRegistradas: []
+    const ordenKey = ordenActual.replace(/[^A-Za-z0-9_-]/g, '_');
+    const claveNomina = `sensometrika_b2b_nomina_${rutEmpresaKey}_${ordenKey}`;
+    const claveOrdenesEmpresa = `sensometrika_b2b_ordenes_${rutEmpresaKey}`;
+
+    function registrarOrdenEnHistorial() {
+      const lista = parseJsonSafe(localStorage.getItem(claveOrdenesEmpresa)) || [];
+      const urlConsolaActual = window.location.href;
+      const itemOrden = {
+        orden: ordenActual,
+        plan: planBase,
+        cupos: totalCupos,
+        url: urlConsolaActual,
+        fecha: new Date().toISOString()
       };
-
-      const ordenRef = (
-        urlParams.get('orden')
-        || planPedido.orden
-        || planPedido.sessionId
-        || datosEmpresa.codigo
-        || `${planReciente}_${cantidadCompraReciente}`
-      ).trim();
-
-      const yaRegistrada = (guardado.comprasRegistradas || []).includes(ordenRef);
-      if (!yaRegistrada && (urlParams.get('plan') || planPedido.plan || datosEmpresa.plan)) {
-        guardado.totalCupos = (parseInt(guardado.totalCupos, 10) || 0) + cantidadCompraReciente;
-        if (!Array.isArray(guardado.planesComprados)) guardado.planesComprados = [];
-        if (!guardado.planesComprados.includes(planReciente)) {
-          guardado.planesComprados.push(planReciente);
-        }
-        if (!Array.isArray(guardado.comprasRegistradas)) guardado.comprasRegistradas = [];
-        guardado.comprasRegistradas.push(ordenRef);
-        localStorage.setItem(claveBolsa, JSON.stringify(guardado));
+      const idx = lista.findIndex((x) => x.orden === ordenActual);
+      if (idx >= 0) {
+        lista[idx] = { ...lista[idx], ...itemOrden };
+      } else {
+        lista.unshift(itemOrden);
       }
-
-      if ((guardado.totalCupos || 0) <= 0) {
-        guardado.totalCupos = cantidadCompraReciente;
-        guardado.planesComprados = [planReciente];
-        localStorage.setItem(claveBolsa, JSON.stringify(guardado));
-      }
-
-      return guardado;
+      localStorage.setItem(claveOrdenesEmpresa, JSON.stringify(lista));
+      return lista;
     }
 
-    const bolsaEmpresa = obtenerEstadoBolsa();
-    const totalCupos = bolsaEmpresa.totalCupos;
-    const planesComprados = Array.isArray(bolsaEmpresa.planesComprados) && bolsaEmpresa.planesComprados.length > 0
-      ? bolsaEmpresa.planesComprados
-      : [planReciente];
+    const listaOrdenesEmpresa = registrarOrdenEnHistorial();
 
     const sessionBase = urlParams.get('session')
-      || localStorage.getItem('sensometrika_session_activa')
-      || planPedido.sessionId
-      || datosEmpresa.sessionId
-      || `SESION_B2B_${Date.now()}`;
+      || `${ordenKey}_${Date.now()}`;
 
     let filtroNominaActual = 'TODOS';
     let ultimoEnlaceGenerado = '';
@@ -717,17 +743,18 @@
       return (rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
     }
 
-    function obtenerPlanSeleccionadoFormulario() {
-      const sel = document.getElementById('inTrabPlan');
-      return normalizarPlan(sel ? sel.value : planReciente);
-    }
+    window.cambiarConsolaPorOrden = function (urlDestino) {
+      if (urlDestino && urlDestino !== window.location.href) {
+        window.location.href = urlDestino;
+      }
+    };
 
     function construirUrlVerificacion(item) {
-      const planAplicado = normalizarPlan(item.plan || obtenerPlanSeleccionadoFormulario());
       const rutFormateado = formatearRutChileno(item.rut);
       const url = new URL('verificacion_trabajador.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
-      url.searchParams.set('plan', planAplicado);
+      url.searchParams.set('plan', planBase);
+      url.searchParams.set('orden', ordenActual);
       url.searchParams.set('nombre', item.nombre);
       url.searchParams.set('rut', rutFormateado);
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
@@ -741,11 +768,11 @@
     }
 
     function construirUrlInforme(item) {
-      const planAplicado = normalizarPlan(item.plan || obtenerPlanSeleccionadoFormulario());
       const rutFormateado = formatearRutChileno(item.rut);
       const url = new URL('informe_b2b_planes.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
-      url.searchParams.set('plan', planAplicado);
+      url.searchParams.set('plan', planBase);
+      url.searchParams.set('orden', ordenActual);
       url.searchParams.set('nombre', item.nombre);
       url.searchParams.set('rut', rutFormateado);
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
@@ -770,8 +797,7 @@
         return { ok: false, error: 'Correo del trabajador no válido o ausente' };
       }
 
-      const planAplicado = normalizarPlan(item.plan || obtenerPlanSeleccionadoFormulario());
-      const planLabel = etiquetaPlanLegible(planAplicado);
+      const planLabel = etiquetaPlanLegible(planBase);
       const rutFormateado = formatearRutChileno(item.rut);
       const asunto = `Evaluación SENSOMETRIKA · ${empresaNombre} (${item.nombre})`;
       const texto =
@@ -795,7 +821,8 @@
             nombreTrabajador: item.nombre,
             rutTrabajador: rutFormateado,
             cargo: item.cargo,
-            plan: planAplicado,
+            plan: planBase,
+            orden: ordenActual,
             empresa: empresaNombre,
             sessionId: item.session,
             enlace,
@@ -824,7 +851,8 @@
     function evaluarEstadoTrabajador(item) {
       const cRut = limpiarRut(item.rut);
       const sId = item.session;
-      const dictamenGuardado = localStorage.getItem(`sensometrika_dictamen_estado_${cRut}`);
+      const dictamenGuardado = localStorage.getItem(`sensometrika_dictamen_estado_${cRut}_${sId}`)
+        || localStorage.getItem(`sensometrika_dictamen_estado_${cRut}`);
 
       if (dictamenGuardado === 'APROBADO' || dictamenGuardado === 'NO_APTO' || dictamenGuardado === 'OBSERVADO') {
         return { categoria: 'EJECUTADO', label: 'EJECUTADO', cls: 'b-ok' };
@@ -832,7 +860,7 @@
 
       const modulos = ['reactimetro', 'palancas', 'punteo', 'audicion', 'vision', 'anticipacion', 'estereopsis', 'fatiga', 'memoria_trabajo'];
       const tieneAlgunaEv = modulos.some(
-        (mod) => localStorage.getItem(`sensometrika_${mod}_${cRut}_${sId}`) !== null || localStorage.getItem(`sensometrika_last_${mod}_${cRut}`) !== null
+        (mod) => localStorage.getItem(`sensometrika_${mod}_${cRut}_${sId}`) !== null
       );
 
       if (tieneAlgunaEv) {
@@ -853,32 +881,35 @@
       }
     }
 
-    function sincronizarSelectorPlanesCompradosUI() {
+    function sincronizarConsolaIndependienteUI() {
       const selPlan = document.getElementById('inTrabPlan');
       if (selPlan) {
-        selPlan.disabled = false;
-        Array.from(selPlan.options).forEach((opt) => {
-          const cod = normalizarPlan(opt.value);
-          const baseTxt = opt.textContent.replace(/\s*\(Comprado\)$/i, '');
-          opt.textContent = planesComprados.includes(cod) ? `${baseTxt} (Comprado)` : baseTxt;
-        });
-        if (!selPlan.dataset.userSelected) {
-          selPlan.value = planReciente;
-        }
-        selPlan.addEventListener('change', () => {
-          selPlan.dataset.userSelected = '1';
-        }, { once: true });
+        selPlan.value = planBase;
+        selPlan.disabled = true;
       }
 
-      const etiquetaBolsa = planesComprados.map(etiquetaPlanLegible).join(' + ');
       const pill = document.getElementById('pillPlanActivo');
       if (pill) {
-        pill.textContent = `Bolsa B2B Acumulada: ${etiquetaBolsa} (${totalCupos} cupos totales)${rutEmpresa ? ` • RUT ${formatearRutChileno(rutEmpresa)}` : ''}`;
+        pill.textContent = `Consola Independiente • Plan ${etiquetaPlanLegible(planBase)} • Orden ${ordenActual}${rutEmpresa ? ` • RUT ${formatearRutChileno(rutEmpresa)}` : ''}`;
+      }
+
+      const barraOrdenes = document.getElementById('barraOrdenesEmpresa');
+      const selOrden = document.getElementById('selOrdenConsola');
+      if (barraOrdenes && selOrden && listaOrdenesEmpresa.length > 1) {
+        barraOrdenes.style.display = 'flex';
+        selOrden.innerHTML = '';
+        listaOrdenesEmpresa.forEach((o) => {
+          const opt = document.createElement('option');
+          opt.value = o.url;
+          opt.textContent = `${o.orden} · Plan ${etiquetaPlanLegible(o.plan)} (${o.cupos} cupos)`;
+          if (o.orden === ordenActual) opt.selected = true;
+          selOrden.appendChild(opt);
+        });
       }
     }
 
     function renderizarConsola() {
-      sincronizarSelectorPlanesCompradosUI();
+      sincronizarConsolaIndependienteUI();
       const nomina = obtenerNomina();
       const usados = nomina.length;
       const disponibles = Math.max(0, totalCupos - usados);
@@ -902,7 +933,7 @@
         tbody.innerHTML = `
           <tr>
             <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 16px;">
-              Aún no hay trabajadores registrados en este filtro. Complete el formulario superior para generar el primer enlace.
+              Aún no hay trabajadores registrados en esta compra (${ordenActual}). Complete el formulario superior para generar el primer enlace.
             </td>
           </tr>
         `;
@@ -913,8 +944,7 @@
         const realIdx = nomina.findIndex((x) => x.session === item.session && limpiarRut(x.rut) === limpiarRut(item.rut));
         const est = evaluarEstadoTrabajador(item);
         const rutMostrado = formatearRutChileno(item.rut);
-        const planItem = normalizarPlan(item.plan || planReciente);
-        const enlace = construirUrlVerificacion({ ...item, rut: rutMostrado, plan: planItem });
+        const enlace = construirUrlVerificacion({ ...item, rut: rutMostrado });
         const waTel = (item.telefono || '').replace(/[^0-9]/g, '');
         const waMsg = encodeURIComponent(`Hola ${item.nombre}, tu enlace de evaluación SENSOMETRIKA (${empresaNombre}) es: ${enlace}`);
         const waHref = waTel ? `https://wa.me/${waTel}?text=${waMsg}` : `https://wa.me/?text=${waMsg}`;
@@ -924,7 +954,7 @@
         const correoOk = item.correoEnviado === true;
         const correoClase = correoOk ? 'mail-ok' : 'mail-pend';
         const correoTexto = item.canalCorreo || (correoOk ? 'Enviado (sensometrika.com)' : 'Pendiente / Reintentar');
-        const planMostrado = etiquetaPlanLegible(planItem);
+        const planMostrado = etiquetaPlanLegible(planBase);
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
@@ -954,7 +984,7 @@
             </div>
           </td>
           <td>
-            <a class="btn-informe" href="${construirUrlInforme({ ...item, rut: rutMostrado, plan: planItem })}">Ver Informe</a>
+            <a class="btn-informe" href="${construirUrlInforme({ ...item, rut: rutMostrado })}">Ver Informe</a>
           </td>
         `;
         tbody.appendChild(tr);
@@ -1011,7 +1041,7 @@
         alert('Este trabajador no tiene un correo electrónico válido registrado.');
         return;
       }
-      item.plan = normalizarPlan(item.plan || obtenerPlanSeleccionadoFormulario());
+      item.plan = planBase;
       item.rut = formatearRutChileno(item.rut);
       const enlace = construirUrlVerificacion(item);
       ultimoEnlaceGenerado = enlace;
@@ -1047,7 +1077,7 @@
     };
 
     window.registrarYGenerarEnlace = async function (irAhora) {
-      sincronizarSelectorPlanesCompradosUI();
+      sincronizarConsolaIndependienteUI();
       vincularAutoFormatoRutTrabajador();
 
       const btn = document.getElementById('btnEmitirEnlace');
@@ -1058,7 +1088,7 @@
       const cargo = document.getElementById('inTrabCargo').value.trim();
       const correo = document.getElementById('inTrabCorreo').value.trim();
       const telefono = document.getElementById('inTrabTelefono').value.trim();
-      const planElegido = obtenerPlanSeleccionadoFormulario();
+      const planElegido = planBase;
 
       if (!nombre || !rut || !cargo) {
         alert('Ingrese el Nombre Completo, RUT y Cargo / Perfil Operacional del trabajador.');
@@ -1078,7 +1108,7 @@
         : `${sessionBase}_${cRut || Date.now()}`;
 
       if (existenteIdx < 0 && nomina.length >= totalCupos) {
-        alert(`Ha alcanzado el límite de ${totalCupos} evaluaciones en la bolsa actual.`);
+        alert(`Ha alcanzado el límite de ${totalCupos} evaluaciones en esta orden (${ordenActual}).`);
         return;
       }
 
@@ -1091,6 +1121,7 @@
         correo,
         telefono,
         plan: planElegido,
+        orden: ordenActual,
         session: sesionTrab,
         correoEnviado: false,
         canalCorreo: correo ? 'Pendiente / Reintentar' : 'Sin correo',
@@ -1140,6 +1171,7 @@
           modality_code: `PLAN_${planElegido}`,
           metrics: {
             plan: planElegido,
+            orden: ordenActual,
             cargo: cargo,
             session_id: sesionTrab,
             correo_trabajador: correo || null,
@@ -1162,9 +1194,10 @@
 
     document.addEventListener('DOMContentLoaded', () => {
       vincularAutoFormatoRutTrabajador();
-      sincronizarSelectorPlanesCompradosUI();
+      sincronizarConsolaIndependienteUI();
       const qs = new URLSearchParams({
-        plan: planReciente,
+        plan: planBase,
+        orden: ordenActual,
         empresa: empresaNombre,
         rutEmpresa,
         cupos: String(totalCupos),
