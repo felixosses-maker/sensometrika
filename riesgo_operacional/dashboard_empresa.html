@@ -507,7 +507,6 @@
     const ENDPOINT_CORREO = '/api/enviar-correo';
     const REMITENTE_OFICIAL = 'Sensometrika <notificaciones@sensometrika.com>';
     const STORAGE_NOMINA_RO = 'smk_ro_nomina_enlaces_v1';
-    const STORAGE_ESTADO_CONSOLA_RO = 'smk_ro_consola_estado_v1';
 
     let filtroActualRO = 'TODOS';
     let empresaDataRO = {};
@@ -516,15 +515,6 @@
 
     function validarCorreoBasico(email) {
       return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
-    }
-
-    function parseSafeRO(raw, fallback) {
-      if (!raw) return fallback;
-      try {
-        return JSON.parse(raw) || fallback;
-      } catch (_e) {
-        return fallback;
-      }
     }
 
     async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
@@ -539,7 +529,6 @@
           metrics: {
             session_id: empresaDataRO.sessionId || null,
             token_empresa: empresaDataRO.codigo || null,
-            compras_aplicadas: Array.isArray(empresaDataRO.comprasAplicadasIds) ? empresaDataRO.comprasAplicadasIds.length : 0,
             ...metrics
           },
           integrity_hash: 'SHA256_CONSOLA_RO_OK',
@@ -548,106 +537,41 @@
       }
     }
 
-    function sumarCargosEnLista(listaDestino, nuevosCargos) {
-      if (!Array.isArray(nuevosCargos)) return;
-      nuevosCargos.forEach(c => {
-        if (!c || typeof c !== 'object') return;
-        const nombreCargo = String(c.cargo || c.nombre || '').trim();
-        const cant = Math.max(0, parseInt(c.comprados ?? c.cantidad ?? c.asignados ?? 0, 10) || 0);
-        if (!nombreCargo || cant <= 0) return;
-
-        const existente = listaDestino.find(item => item.cargo === nombreCargo);
-        if (existente) {
-          existente.comprados = (parseInt(existente.comprados, 10) || 0) + cant;
-        } else {
-          listaDestino.push({
-            id: c.id || nombreCargo.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
-            cargo: nombreCargo,
-            comprados: cant
-          });
-        }
-      });
-    }
-
     function obtenerDatosEmpresaRO() {
       const qp = new URLSearchParams(window.location.search);
-      const estadoGuardado = parseSafeRO(localStorage.getItem(STORAGE_ESTADO_CONSOLA_RO), null);
-      const guardada = parseSafeRO(localStorage.getItem('smk_ro_alcance_empresa') || localStorage.getItem('smk_ro_empresa'), {});
-      const empBase = parseSafeRO(localStorage.getItem('sensometrika_datos_empresa'), {});
+      let guardada = {};
+      let empBase = {};
+      try {
+        guardada = JSON.parse(localStorage.getItem('smk_ro_alcance_empresa') || localStorage.getItem('smk_ro_empresa') || '{}') || {};
+      } catch (_e) {}
+      try {
+        empBase = JSON.parse(localStorage.getItem('sensometrika_datos_empresa') || '{}') || {};
+      } catch (_e) {}
 
-      const base = estadoGuardado || {
-        empresa: qp.get('empresa') || guardada.empresa || empBase.empresa || 'Socadep Chillan SpA',
-        rutEmpresa: qp.get('rutEmpresa') || guardada.rutEmpresa || empBase.rutEmpresa || '75.151.701-3',
-        correoApr: qp.get('correo_apr') || guardada.correo || empBase.correo || 'felix.osses@gmail.com',
-        codigo: qp.get('token') || guardada.codigo || empBase.codigo || 'SENSE-RO-B2B',
-        sessionId: qp.get('session') || guardada.sessionId || `SESION_RO_${Date.now()}`,
-        comprados: [],
-        cuposTotal: 0,
-        comprasAplicadasIds: []
-      };
+      const empresa = qp.get('empresa') || guardada.empresa || empBase.empresa || 'Socadep Chillan SpA';
+      const rutEmpresa = qp.get('rutEmpresa') || guardada.rutEmpresa || empBase.rutEmpresa || '75.151.701-3';
+      const correoApr = qp.get('correo_apr') || guardada.correo || empBase.correo || 'felix.osses@gmail.com';
+      const codigo = qp.get('token') || guardada.codigo || empBase.codigo || 'SENSE-RO-B2B';
+      const sessionId = qp.get('session') || guardada.sessionId || `SESION_RO_${Date.now()}`;
 
-      if (!Array.isArray(base.comprados)) base.comprados = [];
-      if (!Array.isArray(base.comprasAplicadasIds)) base.comprasAplicadasIds = [];
+      const rawCargos = Array.isArray(guardada.cargos) && guardada.cargos.length
+        ? guardada.cargos
+        : (Array.isArray(empBase.cargos) ? empBase.cargos : []);
 
-      if (qp.get('empresa')) base.empresa = qp.get('empresa');
-      if (qp.get('rutEmpresa')) base.rutEmpresa = qp.get('rutEmpresa');
-      if (qp.get('correo_apr')) base.correoApr = qp.get('correo_apr');
-      if (qp.get('token')) base.codigo = qp.get('token');
-      if (qp.get('session')) base.sessionId = qp.get('session');
+      const comprados = rawCargos
+        .filter(c => c && typeof c === 'object' && Number(c.cantidad || 0) > 0)
+        .map(c => ({
+          id: c.id,
+          cargo: c.cargo,
+          comprados: Number(c.cantidad || 0)
+        }));
 
-      const fuentesCompra = [guardada, empBase].filter(f => f && typeof f === 'object');
-      fuentesCompra.forEach(fuente => {
-        const compraId =
-          fuente.compraId ||
-          fuente.ordenId ||
-          fuente.sessionId ||
-          fuente.codigo ||
-          fuente.timestamp ||
-          null;
+      const sumaComprados = comprados.reduce((acc, c) => acc + c.comprados, 0);
+      const cuposTotal = comprados.length > 0
+        ? sumaComprados
+        : Math.max(0, Number(guardada.cuposAsignados || 0));
 
-        const cargosFuente = Array.isArray(fuente.cargos) && fuente.cargos.length
-          ? fuente.cargos
-          : [];
-
-        const cuposDirectos = parseInt(
-          fuente.cuposAdicionales ?? fuente.nuevosCupos ?? fuente.cuposAsignados ?? fuente.cuposTotal ?? 0,
-          10
-        ) || 0;
-
-        if (!compraId && cargosFuente.length === 0 && cuposDirectos === 0) return;
-
-        const claveUnica = compraId
-          ? String(compraId)
-          : `RO_CMP_${JSON.stringify(cargosFuente)}_${cuposDirectos}`;
-
-        if (base.comprasAplicadasIds.includes(claveUnica)) return;
-
-        if (cargosFuente.length > 0) {
-          sumarCargosEnLista(base.comprados, cargosFuente);
-        } else if (cuposDirectos > 0) {
-          const cargoDefault = qp.get('cargo') || fuente.cargo || base.comprados[0]?.cargo || 'Cargo Operacional Contratado';
-          sumarCargosEnLista(base.comprados, [{ cargo: cargoDefault, cantidad: cuposDirectos }]);
-        }
-
-        base.comprasAplicadasIds.push(claveUnica);
-      });
-
-      const cuposUrl = parseInt(qp.get('cupos') || '', 10);
-      const compraUrlId = qp.get('compraId') || qp.get('ordenId') || qp.get('session');
-      if (Number.isFinite(cuposUrl) && cuposUrl > 0) {
-        const claveUrl = compraUrlId ? `URL_${compraUrlId}` : `URL_CUPOS_${cuposUrl}`;
-        if (!base.comprasAplicadasIds.includes(claveUrl)) {
-          const cargoUrl = qp.get('cargo') || base.comprados[0]?.cargo || 'Cargo Operacional Contratado';
-          sumarCargosEnLista(base.comprados, [{ cargo: cargoUrl, cantidad: cuposUrl }]);
-          base.comprasAplicadasIds.push(claveUrl);
-        }
-      }
-
-      const sumaComprados = base.comprados.reduce((acc, c) => acc + (parseInt(c.comprados, 10) || 0), 0);
-      base.cuposTotal = sumaComprados > 0 ? sumaComprados : Math.max(0, parseInt(base.cuposTotal || 0, 10) || 0);
-
-      localStorage.setItem(STORAGE_ESTADO_CONSOLA_RO, JSON.stringify(base));
-      return base;
+      return { empresa, rutEmpresa, correoApr, cuposTotal, codigo, sessionId, comprados };
     }
 
     function emitidosPorCargo(cargoNombre) {
@@ -662,7 +586,6 @@
 
     function cargarSelectCargosRO() {
       const sel = document.getElementById('selCargoRO');
-      const valorPrevio = sel.value;
       sel.innerHTML = '';
 
       if (!cargosCompradosRO.length) {
@@ -682,10 +605,6 @@
         opt.textContent = `${c.cargo} (${disp}/${c.comprados} disp.)`;
         sel.appendChild(opt);
       });
-
-      if (valorPrevio && Array.from(sel.options).some(o => o.value === valorPrevio)) {
-        sel.value = valorPrevio;
-      }
     }
 
     function renderizarChipsCargosComprados() {
@@ -1043,17 +962,16 @@
       }).join('');
     }
 
-    function refrescarEstadoConsolaRO() {
+    document.addEventListener('DOMContentLoaded', async () => {
       empresaDataRO = obtenerDatosEmpresaRO();
       cargosCompradosRO = empresaDataRO.comprados || [];
-      nominaRO = parseSafeRO(localStorage.getItem(STORAGE_NOMINA_RO), []);
+      try {
+        nominaRO = JSON.parse(localStorage.getItem(STORAGE_NOMINA_RO) || '[]');
+      } catch (_e) {
+        nominaRO = [];
+      }
       actualizarKpisRO();
       renderizarNominaRO();
-    }
-
-    document.addEventListener('DOMContentLoaded', async () => {
-      refrescarEstadoConsolaRO();
-      window.addEventListener('storage', refrescarEstadoConsolaRO);
 
       await enviarTelemetriaSupabase('RO_CONSOLA_EMPRESA_ABIERTA', {
         cupos_totales: empresaDataRO.cuposTotal || 0,
