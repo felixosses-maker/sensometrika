@@ -213,6 +213,14 @@
       width: 100%;
     }
 
+    .form-control:disabled {
+      background: #07101f;
+      color: #7dd3fc;
+      border-color: #17355c;
+      opacity: 1;
+      cursor: not-allowed;
+    }
+
     .form-control:focus {
       border-color: var(--accent-cyan);
     }
@@ -475,8 +483,8 @@
           <input type="text" id="inTrabTelefono" class="form-control" placeholder="Ej. +56987654321">
         </div>
         <div class="form-group">
-          <label for="inTrabPlan">Plan de Evaluación B2B</label>
-          <select id="inTrabPlan" class="form-control">
+          <label for="inTrabPlan">Plan de Evaluación B2B (Comprado)</label>
+          <select id="inTrabPlan" class="form-control" disabled title="Plan asignado según compra de la empresa">
             <option value="BASICO">Plan Básico Laboral</option>
             <option value="PLUS">Plan Plus Laboral</option>
             <option value="FULL">Plan Full Integral</option>
@@ -636,9 +644,10 @@
     }
 
     function construirUrlVerificacion(item) {
+      const planAplicado = planBase;
       const url = new URL('verificacion_trabajador.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
-      url.searchParams.set('plan', item.plan || planBase);
+      url.searchParams.set('plan', planAplicado);
       url.searchParams.set('nombre', item.nombre);
       url.searchParams.set('rut', item.rut);
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
@@ -652,9 +661,10 @@
     }
 
     function construirUrlInforme(item) {
+      const planAplicado = planBase;
       const url = new URL('informe_b2b_planes.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
-      url.searchParams.set('plan', item.plan || planBase);
+      url.searchParams.set('plan', planAplicado);
       url.searchParams.set('nombre', item.nombre);
       url.searchParams.set('rut', item.rut);
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
@@ -679,7 +689,8 @@
         return { ok: false, error: 'Correo del trabajador no válido o ausente' };
       }
 
-      const planLabel = item.plan === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : item.plan;
+      const planAplicado = planBase;
+      const planLabel = planAplicado === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planAplicado;
       const asunto = `Evaluación SENSOMETRIKA · ${empresaNombre} (${item.nombre})`;
       const texto =
         `Hola ${item.nombre},\n\n` +
@@ -702,7 +713,7 @@
             nombreTrabajador: item.nombre,
             rutTrabajador: item.rut,
             cargo: item.cargo,
-            plan: item.plan,
+            plan: planAplicado,
             empresa: empresaNombre,
             sessionId: item.session,
             enlace,
@@ -760,7 +771,21 @@
       }
     }
 
+    function sincronizarPlanCompradoUI() {
+      const selPlan = document.getElementById('inTrabPlan');
+      if (selPlan) {
+        selPlan.value = planBase;
+        selPlan.disabled = true;
+      }
+      const planLabel = planBase === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planBase;
+      const pill = document.getElementById('pillPlanActivo');
+      if (pill) {
+        pill.textContent = `Plan B2B Comprado y Activo: ${planLabel}${rutEmpresa ? ` • RUT ${rutEmpresa}` : ''}`;
+      }
+    }
+
     function renderizarConsola() {
+      sincronizarPlanCompradoUI();
       const nomina = obtenerNomina();
       const usados = nomina.length;
       const disponibles = Math.max(0, totalCupos - usados);
@@ -771,10 +796,6 @@
       document.getElementById('kpiEnlacesEmitidos').textContent = String(usados);
       document.getElementById('kpiEvaluacionesEjecutadas').textContent = String(ejecutadas);
       document.getElementById('lblCuposDisponiblesBadge').textContent = `${disponibles} CUPOS DISPONIBLES PARA EMITIR ENLACE`;
-
-      const planLabel = planBase === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planBase;
-      document.getElementById('pillPlanActivo').textContent =
-        `Plan B2B Activo: ${planLabel}${rutEmpresa ? ` • RUT ${rutEmpresa}` : ''}`;
 
       const tbody = document.getElementById('tbodyNominaEmpresa');
       tbody.innerHTML = '';
@@ -808,6 +829,7 @@
         const correoOk = item.correoEnviado === true;
         const correoClase = correoOk ? 'mail-ok' : 'mail-pend';
         const correoTexto = item.canalCorreo || (correoOk ? 'Enviado (sensometrika.com)' : 'Pendiente / Reintentar');
+        const planMostrado = planBase === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planBase;
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
@@ -817,7 +839,7 @@
           </td>
           <td>
             <div>${item.cargo}</div>
-            <span class="sub-muted">Plan: ${item.plan === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : item.plan}</span>
+            <span class="sub-muted">Plan: ${planMostrado}</span>
           </td>
           <td>
             <span class="${correoClase}" style="display:block; font-size:0.68rem;">${correoOk ? '✓' : '⚠'} ${correoTexto}</span>
@@ -894,6 +916,7 @@
         alert('Este trabajador no tiene un correo electrónico válido registrado.');
         return;
       }
+      item.plan = planBase;
       const enlace = construirUrlVerificacion(item);
       ultimoEnlaceGenerado = enlace;
       ultimoRegistroEmitido = item;
@@ -928,13 +951,14 @@
     };
 
     window.registrarYGenerarEnlace = async function (irAhora) {
+      sincronizarPlanCompradoUI();
       const btn = document.getElementById('btnEmitirEnlace');
       const nombre = document.getElementById('inTrabNombre').value.trim();
       const rut = document.getElementById('inTrabRut').value.trim();
       const cargo = document.getElementById('inTrabCargo').value.trim();
       const correo = document.getElementById('inTrabCorreo').value.trim();
       const telefono = document.getElementById('inTrabTelefono').value.trim();
-      const planElegido = document.getElementById('inTrabPlan').value || planBase;
+      const planElegido = planBase;
 
       if (!nombre || !rut || !cargo) {
         alert('Ingrese el Nombre Completo, RUT y Cargo / Perfil Operacional del trabajador.');
@@ -1037,7 +1061,7 @@
     };
 
     document.addEventListener('DOMContentLoaded', () => {
-      document.getElementById('inTrabPlan').value = planBase;
+      sincronizarPlanCompradoUI();
       const qs = new URLSearchParams({
         plan: planBase,
         empresa: empresaNombre,
