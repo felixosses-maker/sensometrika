@@ -232,6 +232,7 @@
             height: 100%;
             display: block;
             cursor: crosshair;
+            touch-action: none;
         }
 
         .distance-block-overlay {
@@ -335,7 +336,7 @@
                 <span class="brand-logo-mark"></span>
                 <span>SENSOMETRIKA</span>
             </div>
-            <span class="brand-subtitle" id="subtituloPunteo">PUNTEO TRANSPORTE (LAHY) • PLANES B2B</span>
+            <span class="brand-subtitle" id="subtituloPunteo">PUNTEO TRANSPORTE (LAHY) • RITMO VARIABLE • PLANES B2B</span>
         </header>
 
         <div class="eval-card">
@@ -371,7 +372,7 @@
             </div>
 
             <div class="instruction-text" id="instructionText">
-                Pulse las esferas únicamente cuando crucen la <b>Franja Dorada Central</b>.
+                Pulse las esferas a <b>ritmo variable</b> únicamente cuando crucen la <b>Franja Dorada Central</b>.
             </div>
 
             <button type="button" id="btnStartPunteo" class="btn-start" onclick="iniciarModuloPunteo()">INICIAR DEMO DE CALIBRACIÓN (15s)</button>
@@ -494,15 +495,20 @@
         let fasePrueba = 'DEMO';
         let simulacionActiva = false;
         let tiempoRestanteSec = 15;
+        let duracionTotalCiclo = 15;
         let timerInterval = null;
         let ultimoTickMs = 0;
 
         const FRANJA_DORADA = { y: 110, h: 50 };
         const CARRILES = [65, 140, 220, 295];
         let circulos = [];
+        let flashes = [];
         let ultimoSpawnMs = 0;
         let cadenciaSpawnMs = 700;
         let velocidadDescenso = 2.2;
+        let etiquetaRitmoActual = 'RITMO BASE';
+        let ultimoCarril = -1;
+        let ultimoToqueMs = 0;
 
         let aciertos = 0;
         let fallos = 0;
@@ -593,42 +599,87 @@
             }
         }
 
+        function actualizarPerfilRitmoVariable() {
+            const transcurrido = Math.max(0, duracionTotalCiclo - tiempoRestanteSec);
+            const segmento = Math.floor(transcurrido / 4.5) % 4;
+            const variacionAleatoria = (Math.random() - 0.5) * 140;
+
+            if (segmento === 0) {
+                etiquetaRitmoActual = 'RITMO BASE';
+                velocidadDescenso = 2.05;
+                cadenciaSpawnMs = Math.max(480, Math.min(860, 720 + variacionAleatoria));
+            } else if (segmento === 1) {
+                etiquetaRitmoActual = 'RITMO ACELERADO';
+                velocidadDescenso = 2.95;
+                cadenciaSpawnMs = Math.max(440, Math.min(720, 540 + variacionAleatoria));
+            } else if (segmento === 2) {
+                etiquetaRitmoActual = 'RITMO PAUSADO';
+                velocidadDescenso = 1.85;
+                cadenciaSpawnMs = Math.max(620, Math.min(960, 820 + variacionAleatoria));
+            } else {
+                etiquetaRitmoActual = 'RITMO VARIABLE';
+                velocidadDescenso = 2.45 + (Math.random() - 0.5) * 0.7;
+                cadenciaSpawnMs = Math.max(460, Math.min(880, 650 + variacionAleatoria));
+            }
+        }
+
+        function circuloTocaFranja(c) {
+            const margen = c.radio * 0.45;
+            return (c.y + margen) >= FRANJA_DORADA.y && (c.y - margen) <= (FRANJA_DORADA.y + FRANJA_DORADA.h);
+        }
+
         function procesarImpactoPunteo(clientX, clientY) {
             if (!simulacionActiva || estaBloqueadoPorDistancia) return;
 
+            const ahora = performance.now();
+            if (ahora - ultimoToqueMs < 80) return;
+            ultimoToqueMs = ahora;
+
             const rect = canvas.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+
             const tapX = (clientX - rect.left) * (canvas.width / rect.width);
             const tapY = (clientY - rect.top) * (canvas.height / rect.height);
 
-            let impactoLogrado = false;
+            let objetivoMasCercano = null;
+            let menorDistancia = Infinity;
 
-            circulos.forEach((c) => {
-                if (c.activo) {
-                    const dist = Math.hypot(tapX - c.x, tapY - c.y);
-                    if (dist <= c.radio + 8) {
-                        if (c.y >= FRANJA_DORADA.y && c.y <= (FRANJA_DORADA.y + FRANJA_DORADA.h)) {
-                            c.activo = false;
-                            c.impactado = true;
-                            aciertos++;
-                            impactoLogrado = true;
-                        }
-                    }
+            for (const c of circulos) {
+                if (!c.activo || c.impactado) continue;
+                const dist = Math.hypot(tapX - c.x, tapY - c.y);
+                const radioHit = c.radio + 12;
+                if (dist <= radioHit && circuloTocaFranja(c) && dist < menorDistancia) {
+                    menorDistancia = dist;
+                    objetivoMasCercano = c;
                 }
-            });
+            }
 
-            if (!impactoLogrado) {
+            if (objetivoMasCercano) {
+                objetivoMasCercano.activo = false;
+                objetivoMasCercano.impactado = true;
+                objetivoMasCercano.omitoContado = true;
+                aciertos++;
+                flashes.push({ x: objetivoMasCercano.x, y: objetivoMasCercano.y, ts: ahora, ok: true });
+            } else {
                 fallos++;
+                flashes.push({ x: tapX, y: tapY, ts: ahora, ok: false });
             }
 
             actualizarTableroMetricas();
         }
 
-        canvas.addEventListener('mousedown', (e) => procesarImpactoPunteo(e.clientX, e.clientY));
+        canvas.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            procesarImpactoPunteo(e.clientX, e.clientY);
+        });
+
         canvas.addEventListener('touchstart', (e) => {
+            if (e.cancelable) e.preventDefault();
             if (e.touches && e.touches.length > 0) {
-                procesarImpactoPunteo(e.touches[0].clientX, e.touches[0].clientY);
+                const t = e.touches[0];
+                procesarImpactoPunteo(t.clientX, t.clientY);
             }
-        }, { passive: true });
+        }, { passive: false });
 
         function iniciarModuloPunteo() {
             if (estaBloqueadoPorDistancia) return;
@@ -643,19 +694,23 @@
         function actualizarTextoBadgeTiempo() {
             const segMostrados = Math.max(0, Math.ceil(tiempoRestanteSec));
             if (fasePrueba === 'DEMO') {
-                badgeText.textContent = `Demo: ${segMostrados}s`;
+                badgeText.textContent = `Demo · ${etiquetaRitmoActual}: ${segMostrados}s`;
             } else if (fasePrueba === 'OFICIAL') {
-                badgeText.textContent = `Oficial: ${segMostrados}s`;
+                badgeText.textContent = `Oficial · ${etiquetaRitmoActual}: ${segMostrados}s`;
             }
         }
 
         function comenzarCiclo(fase, duracionSec) {
             fasePrueba = fase;
             simulacionActiva = true;
+            duracionTotalCiclo = duracionSec;
             tiempoRestanteSec = duracionSec;
             aciertos = 0;
             fallos = 0;
             circulos = [];
+            flashes = [];
+            ultimoCarril = -1;
+            actualizarPerfilRitmoVariable();
             ultimoSpawnMs = performance.now();
             ultimoTickMs = performance.now();
             btnStartPunteo.style.display = 'none';
@@ -672,6 +727,7 @@
 
                 if (!estaBloqueadoPorDistancia) {
                     tiempoRestanteSec = Math.max(0, tiempoRestanteSec - deltaSec);
+                    actualizarPerfilRitmoVariable();
                     actualizarTextoBadgeTiempo();
                     if (tiempoRestanteSec <= 0) {
                         completarCiclo();
@@ -686,9 +742,16 @@
             if (!simulacionActiva) return;
 
             actualizarTambor(timestamp);
-            renderizarTambor();
+            renderizarTambor(timestamp);
 
             requestAnimationFrame(loopSimulacionPunteo);
+        }
+
+        function elegirCarrilVariable() {
+            const candidatos = CARRILES.map((x, idx) => ({ x, idx })).filter((item) => item.idx !== ultimoCarril);
+            const elegido = candidatos[Math.floor(Math.random() * candidatos.length)] || { x: CARRILES[0], idx: 0 };
+            ultimoCarril = elegido.idx;
+            return elegido.x;
         }
 
         function actualizarTambor(timestamp) {
@@ -698,22 +761,26 @@
             }
 
             if (timestamp - ultimoSpawnMs > cadenciaSpawnMs) {
-                const carrilRandom = CARRILES[Math.floor(Math.random() * CARRILES.length)];
+                const carrilVariable = elegirCarrilVariable();
+                const velEsfera = Math.max(1.75, Math.min(3.35, velocidadDescenso + (Math.random() - 0.5) * 0.35));
                 circulos.push({
-                    x: carrilRandom,
+                    x: carrilVariable,
                     y: -15,
                     radio: 14,
+                    vel: velEsfera,
                     activo: true,
+                    impactado: false,
                     omitoContado: false
                 });
                 ultimoSpawnMs = timestamp;
+                actualizarPerfilRitmoVariable();
             }
 
             circulos.forEach((c) => {
                 if (c.activo) {
-                    c.y += velocidadDescenso;
+                    c.y += (c.vel || velocidadDescenso);
 
-                    if (c.y > (FRANJA_DORADA.y + FRANJA_DORADA.h + c.radio) && !c.omitoContado) {
+                    if (c.y > (FRANJA_DORADA.y + FRANJA_DORADA.h + c.radio + 4) && !c.omitoContado && !c.impactado) {
                         c.activo = false;
                         c.omitoContado = true;
                         fallos++;
@@ -721,9 +788,11 @@
                     }
                 }
             });
+
+            flashes = flashes.filter((f) => (timestamp - f.ts) < 220);
         }
 
-        function renderizarTambor() {
+        function renderizarTambor(timestamp = performance.now()) {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
             ctx.fillStyle = '#050a12';
@@ -749,11 +818,11 @@
 
             ctx.fillStyle = '#e5b324';
             ctx.font = 'bold 9px sans-serif';
-            ctx.fillText("ZONA REGLAMENTARIA DE PASO", 8, FRANJA_DORADA.y + 12);
+            ctx.fillText(`ZONA REGLAMENTARIA DE PASO • ${etiquetaRitmoActual}`, 8, FRANJA_DORADA.y + 12);
 
             circulos.forEach((c) => {
                 if (c.activo) {
-                    const estaEnZona = (c.y >= FRANJA_DORADA.y && c.y <= (FRANJA_DORADA.y + FRANJA_DORADA.h));
+                    const estaEnZona = circuloTocaFranja(c);
 
                     ctx.fillStyle = estaEnZona ? '#10b981' : '#38bdf8';
                     ctx.shadowColor = estaEnZona ? '#10b981' : '#38bdf8';
@@ -768,6 +837,15 @@
                     ctx.lineWidth = 1.5;
                     ctx.stroke();
                 }
+            });
+
+            flashes.forEach((f) => {
+                const alpha = Math.max(0, 1 - ((timestamp - f.ts) / 220));
+                ctx.strokeStyle = f.ok ? `rgba(16, 185, 129, ${alpha})` : `rgba(239, 68, 68, ${alpha})`;
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.arc(f.x, f.y, 18, 0, Math.PI * 2);
+                ctx.stroke();
             });
         }
 
@@ -796,7 +874,7 @@
 
                 mostrarModal(
                     "✓ DEMO FINALIZADA",
-                    `Calibración completada con éxito.<br>` +
+                    `Calibración de ritmo variable completada con éxito.<br>` +
                     `Aciertos: <b>${aciertos}</b> | Fallos: <b>${fallos}</b><br>` +
                     `Efectividad de Ensayo: <b>${efectividadPct}%</b><br><br>` +
                     `Presione el botón para iniciar la <b>Evaluación Oficial B2B de 30 segundos</b>.`
@@ -809,6 +887,7 @@
 
                 const registroData = {
                     modulo: 'punteo',
+                    ritmoVariable: true,
                     session: sessionId,
                     timestamp: new Date().toISOString(),
                     aciertos_count: aciertos,
@@ -841,11 +920,12 @@
                         evaluated_rut: rutEvaluado,
                         evaluated_name: urlParams.get('nombre') || datosUsuario.nombre || 'Operador Evaluado',
                         module_code: 'MOD_PUNTEO_LAHY',
-                        modality_code: 'DISCO_LAHY_30S',
+                        modality_code: 'DISCO_LAHY_RITMO_VARIABLE_30S',
                         metrics: {
                             aciertos: aciertos,
                             fallos: fallos,
                             efectividad_pct: efectividadPct,
+                            ritmo_variable: true,
                             latencia_compensada_ms: latenciaHardware,
                             approved: aprobado,
                             distance_avg_cm: distanciaMedidaCm
@@ -879,7 +959,7 @@
 
         document.getElementById('btnInfo').addEventListener('click', () => {
             mostrarModal("¿CÓMO FUNCIONA EL TEST DE PUNTEO?",
-                "Evalúa sincronización y ritmo motriz (Disco de Lahy):<br>1. Mantenga su rostro visible entre <b>45 cm y 65 cm</b> frente a la cámara.<br>2. Pulse las esferas únicamente dentro de la <b>Franja Dorada Central</b>.<br>3. Toques fuera de zona o esferas omitidas suman un fallo.");
+                "Evalúa sincronización y adaptación a <b>ritmo variable</b> (Disco de Lahy):<br>1. Mantenga su rostro visible entre <b>45 cm y 65 cm</b> frente a la cámara.<br>2. Pulse las esferas únicamente dentro de la <b>Franja Dorada Central</b> mientras cambia la cadencia.<br>3. Toques fuera de zona o esferas omitidas suman un fallo.");
         });
 
         document.addEventListener('DOMContentLoaded', () => {

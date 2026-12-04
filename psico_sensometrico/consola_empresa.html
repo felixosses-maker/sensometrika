@@ -373,6 +373,9 @@
       color: #34d399;
     }
 
+    .mail-ok { color: #34d399; font-weight: 700; }
+    .mail-pend { color: #fbbf24; font-weight: 700; }
+
     .row-actions {
       display: flex;
       gap: 6px;
@@ -423,7 +426,7 @@
 
     .modal-panel {
       width: 100%;
-      max-width: 430px;
+      max-width: 440px;
       background: var(--card-bg);
       border: 1px solid #1e3a5f;
       border-radius: 14px;
@@ -585,6 +588,8 @@
   <script>
     (function () {
       const urlParams = new URLSearchParams(window.location.search);
+      const ENDPOINT_CORREO = "/api/enviar-correo";
+      const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
 
       function escaparHtml(str) {
         const amp = String.fromCharCode(38) + "amp;";
@@ -814,6 +819,19 @@
         return `${base}informe.html?${params.toString()}`;
       }
 
+      function armarMailtoTrabajador(reg) {
+        const enlace = construirEnlaceTrabajador(reg);
+        const asunto = encodeURIComponent(`Evaluación Psicosensométrica · ${empresaData.razonSocial}`);
+        const cuerpo = encodeURIComponent(
+          `Hola ${reg.nombre},\n\n` +
+          `Sensometrika te ha asignado tu evaluación psicosensométrica para el cargo "${reg.cargo}" en ${empresaData.razonSocial}.\n\n` +
+          `Enlace único: ${enlace}\n` +
+          `Token: ${reg.token}\n\n` +
+          `Soporte: contacto@sensometrika.com`
+        );
+        return `mailto:${encodeURIComponent(reg.correo)}?subject=${asunto}&body=${cuerpo}`;
+      }
+
       function detectarEstadoReal(reg) {
         const cRut = limpiarRut(reg.rut);
         const sId = reg.sessionId;
@@ -848,31 +866,59 @@
       async function despacharCorreoTrabajador(reg) {
         const enlace = construirEnlaceTrabajador(reg);
         const asunto = `Evaluación Psicosensométrica · ${empresaData.razonSocial} (${reg.nombre})`;
+        const texto =
+          `Hola ${reg.nombre},\n\n` +
+          `${empresaData.razonSocial} te envía tu enlace único para la evaluación psicosensométrica (${reg.cargo}):\n` +
+          `${enlace}\n\n` +
+          `Token de acceso: ${reg.token}\n` +
+          `Remitente oficial: notificaciones@sensometrika.com`;
 
         try {
-          const resp = await fetch("/api/enviar-correo", {
+          const resp = await fetch(ENDPOINT_CORREO, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               tipo: "b2b_trabajador_link",
-              from: "Sensometrika <notificaciones@sensometrika.com>",
-              bcc: "contacto@sensometrika.com",
+              from: REMITENTE_OFICIAL,
+              bcc: empresaData.correoApr || "contacto@sensometrika.com",
+              replyTo: "contacto@sensometrika.com",
               to: reg.correo,
               emailDestino: reg.correo,
               nombreTrabajador: reg.nombre,
               rutTrabajador: reg.rut,
               cargo: reg.cargo,
               empresa: empresaData.razonSocial,
+              sessionId: reg.sessionId,
+              token: reg.token,
               enlace,
-              subject: asunto
+              subject: asunto,
+              text: texto
             })
           });
-          if (!resp.ok) throw new Error("Endpoint local no activo");
-          reg.canalCorreo = "Enviado vía sensometrika.com";
-        } catch (_err) {
-          reg.canalCorreo = "Enlace listo / Local";
+
+          let data = {};
+          try {
+            data = await resp.json();
+          } catch (_e) {
+            data = {};
+          }
+
+          if (!resp.ok || data.ok === false) {
+            throw new Error(data.error || data.message || `HTTP ${resp.status}`);
+          }
+
+          reg.correoEnviado = true;
+          reg.canalCorreo = "Enviado (sensometrika.com)";
+          reg.correoError = "";
+          guardarNomina();
+          return { ok: true, id: data.id || data.messageId || "OK" };
+        } catch (err) {
+          reg.correoEnviado = false;
+          reg.canalCorreo = "Pendiente / Reintentar";
+          reg.correoError = err && err.message ? err.message : "Servicio de correo no disponible";
+          guardarNomina();
+          return { ok: false, error: reg.correoError };
         }
-        guardarNomina();
       }
 
       async function dispararInformeAutomaticoSiCorresponde(reg) {
@@ -897,13 +943,14 @@
 
         const urlInforme = construirEnlaceInforme(reg);
         try {
-          await fetch("/api/enviar-correo", {
+          const resp = await fetch(ENDPOINT_CORREO, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               tipo: "b2b_dictamen_apr",
-              from: "Sensometrika <notificaciones@sensometrika.com>",
+              from: REMITENTE_OFICIAL,
               bcc: "contacto@sensometrika.com",
+              replyTo: "contacto@sensometrika.com",
               to: empresaData.correoApr,
               emailDestino: empresaData.correoApr,
               nombreTrabajador: reg.nombre,
@@ -914,6 +961,7 @@
               subject: `Informe Psicosensométrico · ${reg.nombre} (${reg.rut})`
             })
           });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         } catch (_err) {}
       }
 
@@ -1015,6 +1063,7 @@
           const urlInforme = construirEnlaceInforme(reg);
           const urlWa = armarUrlWhatsapp(reg);
           const urlSms = armarUrlSms(reg);
+          const urlMailto = armarMailtoTrabajador(reg);
 
           let badgeHtml = `<span class="badge-estado st-recibido">🟡 Recibido</span>`;
           if (reg.estado === "EN_EJECUCION") {
@@ -1022,6 +1071,10 @@
           } else if (reg.estado === "EJECUTADO") {
             badgeHtml = `<span class="badge-estado st-ejecutado">🟢 Ejecutado</span>`;
           }
+
+          const correoOk = reg.correoEnviado === true;
+          const correoClase = correoOk ? "mail-ok" : "mail-pend";
+          const correoTexto = reg.canalCorreo || (correoOk ? "Enviado (sensometrika.com)" : "Pendiente / Reintentar");
 
           const informeCellHtml = reg.estado === "EJECUTADO"
             ? `<a href="${escaparHtml(urlInforme)}" target="_blank" rel="noopener noreferrer" class="btn-xs informe">📄 Ver Informe</a>`
@@ -1037,15 +1090,17 @@
               <span style="color:var(--accent-cyan); font-weight:700;">${escaparHtml(reg.cargo)}</span>
             </td>
             <td>
-              <span style="display:block; font-size:0.72rem; color:#cbd5e1;">📧 ${escaparHtml(reg.canalCorreo || "sensometrika.com")}</span>
+              <span class="${correoClase}" style="display:block; font-size:0.70rem;">${correoOk ? "✓" : "⚠"} ${escaparHtml(correoTexto)}</span>
               <span style="font-size:0.65rem; color:var(--text-muted);">${escaparHtml(reg.fechaEmision)}</span>
             </td>
             <td>${badgeHtml}</td>
             <td>
               <div class="row-actions">
+                <button type="button" class="btn-xs" data-reenviar="${escaparHtml(reg.token)}">✉ Correo</button>
                 <button type="button" class="btn-xs" data-copy="${escaparHtml(urlTrabajador)}">📋 Copiar</button>
                 <a href="${escaparHtml(urlWa)}" target="_blank" rel="noopener noreferrer" class="btn-xs">💬 WA</a>
                 <a href="${escaparHtml(urlSms)}" target="_blank" rel="noopener noreferrer" class="btn-xs">📱 SMS</a>
+                <a href="${escaparHtml(urlMailto)}" class="btn-xs">📤 Mailto</a>
                 <a href="${escaparHtml(urlTrabajador)}" target="_blank" rel="noopener noreferrer" class="btn-xs">▶ Abrir</a>
               </div>
             </td>
@@ -1061,6 +1116,27 @@
               "Enlace Único Copiado 📋",
               "El enlace único del trabajador fue copiado al portapapeles."
             );
+          });
+        });
+
+        tbody.querySelectorAll("[data-reenviar]").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const tok = btn.getAttribute("data-reenviar");
+            const reg = nomina.find(r => r.token === tok);
+            if (!reg) return;
+            const res = await despacharCorreoTrabajador(reg);
+            renderizarTodo();
+            if (res.ok) {
+              mostrarModal(
+                "Correo Enviado 📧",
+                `Se envió el enlace único a <strong>${escaparHtml(reg.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
+              );
+            } else {
+              mostrarModal(
+                "Reenvío Pendiente ⚠",
+                `No se confirmó el envío automático a <strong>${escaparHtml(reg.correo)}</strong> (${escaparHtml(res.error)}). Puedes usar <strong>Mailto</strong>, <strong>WA</strong> o <strong>Copiar</strong>.`
+              );
+            }
           });
         });
       }
@@ -1106,11 +1182,12 @@
           correo,
           telefono,
           estado: "RECIBIDO",
-          canalCorreo: "sensometrika.com",
+          correoEnviado: false,
+          canalCorreo: "Pendiente / Reintentar",
           fechaEmision: new Date().toLocaleString("es-CL", { hour12: false })
         };
 
-        await despacharCorreoTrabajador(nuevoReg);
+        const resCorreo = await despacharCorreoTrabajador(nuevoReg);
         nomina.unshift(nuevoReg);
         guardarNomina();
 
@@ -1124,6 +1201,8 @@
             session_id: sessionId,
             cargo,
             correo_trabajador: correo,
+            correo_enviado: resCorreo.ok,
+            correo_error: resCorreo.error || null,
             cupos_emitidos: nomina.length,
             cupos_disponibles: Math.max(0, empresaData.cuposTotal - nomina.length)
           }
@@ -1133,10 +1212,17 @@
         renderizarTodo();
         document.getElementById("formEmitirTrabajador").reset();
 
-        mostrarModal(
-          "Enlace Único Emitido ✓",
-          `Se generó el enlace único para <strong>${escaparHtml(nombre)}</strong> (${escaparHtml(rut)}) y se descontó <strong>1 cupo</strong> de la bolsa de la empresa.`
-        );
+        if (resCorreo.ok) {
+          mostrarModal(
+            "Enlace Único Emitido y Enviado ✓",
+            `Se generó el enlace para <strong>${escaparHtml(nombre)}</strong> (${escaparHtml(rut)}) y se envió el correo a <strong>${escaparHtml(correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
+          );
+        } else {
+          mostrarModal(
+            "Enlace Generado · Correo Pendiente ⚠",
+            `Se generó el enlace para <strong>${escaparHtml(nombre)}</strong> y se descontó <strong>1 cupo</strong>, pero el correo automático no se confirmó (${escaparHtml(resCorreo.error)}). Puedes reenviarlo desde la nómina o usar <strong>Mailto / WA</strong>.`
+          );
+        }
       });
 
       document.getElementById("btnCopiarActual").addEventListener("click", () => {
@@ -1147,7 +1233,7 @@
 
       document.getElementById("btnReenviarCorreoActual").addEventListener("click", async () => {
         if (!ultimoRegistroActual) return;
-        await despacharCorreoTrabajador(ultimoRegistroActual);
+        const res = await despacharCorreoTrabajador(ultimoRegistroActual);
         await registrarTelemetriaConsola(
           "REENVIO_ENLACE_TRABAJADOR",
           ultimoRegistroActual.rut,
@@ -1156,14 +1242,23 @@
           {
             token: ultimoRegistroActual.token,
             session_id: ultimoRegistroActual.sessionId,
-            correo_trabajador: ultimoRegistroActual.correo
+            correo_trabajador: ultimoRegistroActual.correo,
+            correo_enviado: res.ok,
+            correo_error: res.error || null
           }
         );
         renderizarTodo();
-        mostrarModal(
-          "Correo Enviado 📧",
-          `Se envió el enlace único a <strong>${escaparHtml(ultimoRegistroActual.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
-        );
+        if (res.ok) {
+          mostrarModal(
+            "Correo Enviado 📧",
+            `Se envió el enlace único a <strong>${escaparHtml(ultimoRegistroActual.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
+          );
+        } else {
+          mostrarModal(
+            "Error al Enviar Correo ⚠",
+            `No se pudo enviar el correo a <strong>${escaparHtml(ultimoRegistroActual.correo)}</strong> (${escaparHtml(res.error)}).`
+          );
+        }
       });
 
       document.querySelectorAll(".pill-filter").forEach(pill => {

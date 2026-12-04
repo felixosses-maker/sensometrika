@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>SENSOMETRIKA | Estabilidad Emocional & Control de Impulsos (Go/No-Go)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../../invite-demo-guard.js" defer></script>
+  <script src="../../supabase-telemetry.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg-color: #040810;
+      --card-bg: #091120;
+      --card-border: #132238;
+      --accent-cyan: #00bfff;
+      --accent-cyan-glow: rgba(0, 191, 255, 0.35);
+      --accent-gold: #e5b324;
+      --accent-red: #ef4444;
+      --accent-green: #10b981;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      padding: 18px 12px 32px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .main-wrapper {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-header {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .logo-container {
+      background: #060d1d;
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 10px 22px;
+      box-shadow: 0 0 20px rgba(0, 191, 255, 0.2);
+    }
+
+    .brand-logo-img {
+      width: 160px;
+      height: auto;
+      display: block;
+      border-radius: 6px;
+      filter: drop-shadow(0 0 10px var(--accent-cyan-glow));
+    }
+
+    .subtitle-neon {
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: var(--accent-cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      text-align: center;
+    }
+
+    .main-card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 18px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+      position: relative;
+    }
+
+    .top-nav-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      margin-bottom: 2px;
+      gap: 8px;
+    }
+
+    .top-nav-bar button {
+      background: #0c182e;
+      border: 1px solid #1e3a6d;
+      color: var(--accent-cyan);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 6px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .top-nav-bar button:hover {
+      border-color: var(--accent-cyan);
+    }
+
+    .cam-preview-pip-header {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border: 1.5px solid var(--accent-cyan);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #030712;
+      flex-shrink: 0;
+    }
+
+    .cam-preview-pip-header video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      display: block;
+    }
+
+    .cam-tag-header {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(0, 191, 255, 0.9);
+      color: #000;
+      font-size: 0.42rem;
+      font-weight: 900;
+      text-align: center;
+      padding: 1px 0;
+      text-transform: uppercase;
+    }
+
+    .pill-mode {
+      background: rgba(0, 191, 255, 0.12);
+      border: 1px solid var(--accent-cyan);
+      color: var(--accent-cyan);
+      padding: 4px 14px;
+      border-radius: 20px;
+      font-size: 0.65rem;
+      font-weight: 800;
+      text-align: center;
+      margin: 0 auto;
+      text-transform: uppercase;
+    }
+
+    .distance-block-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(4, 8, 16, 0.94);
+      backdrop-filter: blur(5px);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      text-align: center;
+      gap: 8px;
+      border-radius: 12px;
+    }
+
+    .distance-block-overlay.active {
+      display: flex;
+    }
+
+    .stimulus-target-box {
+      width: 100%;
+      height: 176px;
+      background: #050a14;
+      border: 2px dashed var(--accent-cyan);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      transition: background 0.06s, border-color 0.06s;
+      padding: 12px;
+      text-align: center;
+    }
+
+    .stimulus-target-box:active {
+      background: #0c182e;
+    }
+
+    .stimulus-target-box.estimulo-go {
+      background: rgba(16, 185, 129, 0.24);
+      border: 2px solid var(--accent-green);
+      box-shadow: inset 0 0 24px rgba(16, 185, 129, 0.28);
+    }
+
+    .stimulus-target-box.estimulo-nogo {
+      background: rgba(239, 68, 68, 0.24);
+      border: 2px solid var(--accent-red);
+      box-shadow: inset 0 0 24px rgba(239, 68, 68, 0.28);
+    }
+
+    .btn-action-main {
+      background: var(--accent-cyan);
+      color: #000;
+      border: none;
+      padding: 13px;
+      border-radius: 9px;
+      font-weight: 900;
+      font-size: 0.83rem;
+      cursor: pointer;
+      text-transform: uppercase;
+      width: 100%;
+      box-shadow: 0 4px 16px var(--accent-cyan-glow);
+    }
+
+    .btn-action-main:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .telemetry-row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      background: #030712;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 10px 2px;
+      text-align: center;
+    }
+
+    .telemetry-col {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .telemetry-lbl {
+      font-size: 0.50rem;
+      color: var(--text-muted);
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .telemetry-val {
+      font-size: 0.80rem;
+      font-weight: 900;
+      color: #fff;
+    }
+
+    .resultado-box {
+      display: none;
+      background: #050c1a;
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      border-radius: 11px;
+      padding: 12px;
+      font-size: 0.76rem;
+      color: #cbd5e1;
+      line-height: 1.45;
+    }
+
+    .resultado-box.visible {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+
+  <video id="webcamInput" style="display:none;" playsinline></video>
+
+  <div class="main-wrapper">
+    <header class="brand-header">
+      <div class="logo-container">
+        <img id="logoEmocional" src="../sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
+      </div>
+      <div class="subtitle-neon">CONTROL DE IMPULSOS & ESTABILIDAD (GO / NO-GO)</div>
+    </header>
+
+    <div class="main-card">
+      <div class="top-nav-bar">
+        <button type="button" id="btnVolverTop" onclick="volverMenu()">← Menú Pruebas</button>
+        <div class="cam-preview-pip-header">
+          <video id="webcamVideo" autoplay playsinline muted></video>
+          <div class="cam-tag-header">Biometría</div>
+        </div>
+        <button type="button" id="btnAyudaTop" onclick="mostrarAyuda()">? Ayuda</button>
+      </div>
+
+      <div class="pill-mode" id="pillModo">• Inhibición Motora Cadencia Ágil · RO</div>
+
+      <div style="position: relative;">
+        <div id="boxBlockDistancia" class="distance-block-overlay">
+          <span style="color: var(--accent-red); font-weight: 900; font-size: 0.9rem;">⚠️ POSTURA FUERA DE RANGO</span>
+          <span style="font-size: 0.72rem; color: #cbd5e1;">
+            Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>
+            Actual: <b id="lblDistVal" style="color:var(--accent-red);">-- cm</b>
+          </span>
+        </div>
+
+        <div id="cajaAccion" class="stimulus-target-box" onclick="registrarToqueOperativo()">
+          <span id="txtIndicador" style="font-size: 0.85rem; font-weight: 800; color: var(--accent-cyan);">
+            Toque o pulse ESPACIO al instante cuando vea VERDE.<br>
+            NO reaccione si aparece ROJO.
+          </span>
+        </div>
+      </div>
+
+      <button type="button" id="btnIniciar" class="btn-action-main" onclick="iniciarTestGoNoGo()">INICIAR TEST DE IMPULSOS</button>
+
+      <div class="telemetry-row">
+        <div class="telemetry-col"><span class="telemetry-lbl">RITMO</span><span id="lblFase" class="telemetry-val" style="color: var(--accent-cyan);">LISTO</span></div>
+        <div class="telemetry-col"><span class="telemetry-lbl">ENSAYO</span><span id="lblEnsayo" class="telemetry-val" style="color: var(--accent-gold);">0/28</span></div>
+        <div class="telemetry-col"><span class="telemetry-lbl">ACIERTOS</span><span id="lblAciertos" class="telemetry-val" style="color: var(--accent-green);">0</span></div>
+        <div class="telemetry-col"><span class="telemetry-lbl">IMPULSOS</span><span id="lblImpulsos" class="telemetry-val" style="color: var(--accent-red);">0</span></div>
+        <div class="telemetry-col"><span class="telemetry-lbl">DISTANCIA</span><span id="m-distancia" class="telemetry-val" style="color: var(--accent-green);">-- cm</span></div>
+      </div>
+
+      <div id="boxResultadoFinal" class="resultado-box"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const TOTAL_ENSAYOS = 28;
+      const VENTANA_BASE_MS = 760;
+      const VENTANA_RAPIDA_MS = 600;
+      const PAUSA_BASE_MIN_MS = 380;
+      const PAUSA_BASE_VAR_MS = 320;
+      const PAUSA_RAPIDA_MIN_MS = 280;
+      const PAUSA_RAPIDA_VAR_MS = 220;
+      const DIST_MIN_CM = 45;
+      const DIST_MAX_CM = 65;
+
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
+
+      const sessionId = urlParams.get("session")
+        || urlParams.get("invite_id")
+        || trabGuardado.sessionId
+        || localStorage.getItem("smk_ro_session")
+        || `SESION_RO_${Date.now()}`;
+
+      const cargoSlug = urlParams.get("cargo")
+        || trabGuardado.cargo
+        || localStorage.getItem("smk_ro_cargo")
+        || "conductor_forestal";
+
+      const nombre = (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "")
+        || trabGuardado.nombre
+        || "Evaluado Operacional";
+
+      const rut = (urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "")
+        || trabGuardado.rut
+        || "--";
+
+      const empresa = (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "")
+        || trabGuardado.empresa
+        || "Empresa Mandante";
+
+      const correoApr = (
+        urlParams.get("correo_apr")
+        || trabGuardado.correoEncargado
+        || localStorage.getItem("smk_ro_correo_encargado")
+        || ""
+      ).trim();
+
+      const token = urlParams.get("token") || trabGuardado.token || "";
+      const modeParam = urlParams.get("mode") || trabGuardado.mode || "b2b";
+      const inviteIdParam = urlParams.get("invite_id") || trabGuardado.invite_id || "";
+      const blocksParam = urlParams.get("blocks") || trabGuardado.blocks || "";
+      const maxModParam = urlParams.get("max_mod") || trabGuardado.max_mod || "";
+
+      localStorage.setItem("smk_ro_session", sessionId);
+      localStorage.setItem("smk_ro_cargo", cargoSlug);
+      localStorage.setItem("smk_ro_trabajador", JSON.stringify({
+        ...trabGuardado,
+        nombre,
+        rut,
+        empresa,
+        cargo: cargoSlug,
+        sessionId,
+        token: token || trabGuardado.token || "",
+        mode: modeParam || trabGuardado.mode || "",
+        invite_id: inviteIdParam || trabGuardado.invite_id || "",
+        blocks: blocksParam || trabGuardado.blocks || "",
+        max_mod: maxModParam || trabGuardado.max_mod || "",
+        correoEncargado: correoApr || trabGuardado.correoEncargado || ""
+      }));
+
+      const logoImg = document.getElementById("logoEmocional");
+      const candidatosLogo = [
+        "../sensometrika.jpg",
+        "../sensometrica.jpg",
+        "../../sensometrika.jpg",
+        "../../sensometrica.jpg"
+      ];
+      let idxLogo = 0;
+      logoImg.addEventListener("error", () => {
+        idxLogo++;
+        if (idxLogo < candidatosLogo.length) logoImg.src = candidatosLogo[idxLogo];
+        else logoImg.style.display = "none";
+      });
+
+      let estado = {
+        enCurso: false,
+        ensayoActual: 0,
+        tipoEstimulo: null,
+        respondidoEnsayo: false,
+        tsInicioEstimulo: 0,
+        aciertos: 0,
+        impulsos: 0,
+        omisiones: 0,
+        tiemposReaccionMs: [],
+        distanciaCm: null,
+        bloqueadoPorDistancia: false,
+        timerEspera: null,
+        timerVentana: null
+      };
+
+      function esEtapaRapida(proximoNumeroEnsayo) {
+        return proximoNumeroEnsayo > Math.floor(TOTAL_ENSAYOS / 2);
+      }
+
+      function generarSecuenciaEstimulos(total) {
+        const noGoCount = Math.max(6, Math.round(total * 0.32));
+        const lista = [];
+        for (let i = 0; i < total; i++) {
+          lista.push(i < noGoCount ? "NOGO" : "GO");
+        }
+        for (let i = lista.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [lista[i], lista[j]] = [lista[j], lista[i]];
+        }
+        return lista;
+      }
+
+      let secuencia = [];
+
+      function actualizarUI() {
+        document.getElementById("lblEnsayo").textContent = `${estado.ensayoActual}/${TOTAL_ENSAYOS}`;
+        document.getElementById("lblAciertos").textContent = String(estado.aciertos);
+        document.getElementById("lblImpulsos").textContent = String(estado.impulsos);
+        document.getElementById("m-distancia").textContent = estado.distanciaCm ? `${estado.distanciaCm} cm` : "-- cm";
+        document.getElementById("lblDistVal").textContent = estado.distanciaCm ? `${estado.distanciaCm} cm` : "-- cm";
+
+        const overlayDist = document.getElementById("boxBlockDistancia");
+        if (estado.bloqueadoPorDistancia && estado.enCurso) {
+          overlayDist.classList.add("active");
+        } else {
+          overlayDist.classList.remove("active");
+        }
+      }
+
+      function limpiarTimers() {
+        if (estado.timerEspera) clearTimeout(estado.timerEspera);
+        if (estado.timerVentana) clearTimeout(estado.timerVentana);
+        estado.timerEspera = null;
+        estado.timerVentana = null;
+      }
+
+      function programarSiguienteEnsayo() {
+        limpiarTimers();
+        if (!estado.enCurso) return;
+
+        if (estado.ensayoActual >= TOTAL_ENSAYOS) {
+          finalizarTestGoNoGo();
+          return;
+        }
+
+        const proximoNum = estado.ensayoActual + 1;
+        const rapida = esEtapaRapida(proximoNum);
+
+        estado.tipoEstimulo = null;
+        estado.respondidoEnsayo = false;
+        const caja = document.getElementById("cajaAccion");
+        const txt = document.getElementById("txtIndicador");
+        caja.className = "stimulus-target-box";
+        const lblFase = document.getElementById("lblFase");
+        lblFase.textContent = rapida ? "RÁPIDO" : "ÁGIL";
+        lblFase.style.color = rapida ? "var(--accent-gold)" : "var(--accent-cyan)";
+        txt.style.color = "var(--text-muted)";
+        txt.innerHTML = rapida
+          ? "⚡ RITMO RÁPIDO — Respuesta inmediata<br><span style='font-size:0.72rem;'>VERDE = Tocar · ROJO = Frenar</span>"
+          : "Prepárese...<br><span style='font-size:0.72rem;'>VERDE = Tocar · ROJO = No tocar</span>";
+
+        const esperaMin = rapida ? PAUSA_RAPIDA_MIN_MS : PAUSA_BASE_MIN_MS;
+        const esperaVar = rapida ? PAUSA_RAPIDA_VAR_MS : PAUSA_BASE_VAR_MS;
+        const esperaMs = esperaMin + Math.floor(Math.random() * esperaVar);
+        const ventanaMs = rapida ? VENTANA_RAPIDA_MS : VENTANA_BASE_MS;
+
+        estado.timerEspera = setTimeout(() => {
+          if (!estado.enCurso) return;
+          if (estado.bloqueadoPorDistancia) {
+            programarSiguienteEnsayo();
+            return;
+          }
+
+          estado.ensayoActual++;
+          const tipo = secuencia[estado.ensayoActual - 1] || "GO";
+          estado.tipoEstimulo = tipo;
+          estado.respondidoEnsayo = false;
+          estado.tsInicioEstimulo = performance.now();
+
+          if (tipo === "GO") {
+            caja.classList.add("estimulo-go");
+            txt.style.color = "#34d399";
+            txt.innerHTML = "🟢 GO — ¡TOQUE YA!";
+          } else {
+            caja.classList.add("estimulo-nogo");
+            txt.style.color = "#fca5a5";
+            txt.innerHTML = "🔴 NO-GO — ¡NO TOQUE!";
+          }
+          actualizarUI();
+
+          estado.timerVentana = setTimeout(() => {
+            if (!estado.enCurso) return;
+            if (!estado.respondidoEnsayo) {
+              if (estado.tipoEstimulo === "GO") {
+                estado.omisiones++;
+              } else if (estado.tipoEstimulo === "NOGO") {
+                estado.aciertos++;
+              }
+              actualizarUI();
+            }
+            programarSiguienteEnsayo();
+          }, ventanaMs);
+        }, esperaMs);
+      }
+
+      window.iniciarTestGoNoGo = function () {
+        limpiarTimers();
+        secuencia = generarSecuenciaEstimulos(TOTAL_ENSAYOS);
+        estado = {
+          enCurso: true,
+          ensayoActual: 0,
+          tipoEstimulo: null,
+          respondidoEnsayo: false,
+          tsInicioEstimulo: 0,
+          aciertos: 0,
+          impulsos: 0,
+          omisiones: 0,
+          tiemposReaccionMs: [],
+          distanciaCm: estado.distanciaCm,
+          bloqueadoPorDistancia: estado.bloqueadoPorDistancia,
+          timerEspera: null,
+          timerVentana: null
+        };
+
+        document.getElementById("boxResultadoFinal").classList.remove("visible");
+        document.getElementById("btnIniciar").disabled = true;
+        document.getElementById("btnIniciar").textContent = "RITMO ACTIVO — EN CURSO...";
+        actualizarUI();
+        programarSiguienteEnsayo();
+      };
+
+      window.registrarToqueOperativo = function () {
+        if (!estado.enCurso || estado.bloqueadoPorDistancia) return;
+        if (!estado.tipoEstimulo || estado.respondidoEnsayo) return;
+
+        estado.respondidoEnsayo = true;
+        const rtMs = Math.round(performance.now() - estado.tsInicioEstimulo);
+
+        if (estado.tipoEstimulo === "GO") {
+          estado.aciertos++;
+          estado.tiemposReaccionMs.push(rtMs);
+        } else if (estado.tipoEstimulo === "NOGO") {
+          estado.impulsos++;
+        }
+        actualizarUI();
+      };
+
+      document.addEventListener("keydown", (e) => {
+        if (e.code === "Space") {
+          e.preventDefault();
+          window.registrarToqueOperativo();
+        }
+      });
+
+      async function finalizarTestGoNoGo() {
+        limpiarTimers();
+        estado.enCurso = false;
+
+        const caja = document.getElementById("cajaAccion");
+        const txt = document.getElementById("txtIndicador");
+        caja.className = "stimulus-target-box";
+        const lblFase = document.getElementById("lblFase");
+        lblFase.textContent = "FIN";
+        lblFase.style.color = "var(--accent-green)";
+        txt.style.color = "var(--accent-green)";
+        txt.innerHTML = "✓ Prueba de Control de Impulsos finalizada";
+
+        const rtPromedioMs = estado.tiemposReaccionMs.length
+          ? Math.round(estado.tiemposReaccionMs.reduce((a, b) => a + b, 0) / estado.tiemposReaccionMs.length)
+          : 0;
+        const precisionPct = Math.round((estado.aciertos / TOTAL_ENSAYOS) * 100);
+        const nivelControl = estado.impulsos === 0
+          ? "Óptimo"
+          : (estado.impulsos <= 2 ? "Moderado" : "Requiere atención");
+
+        const payloadModulo = {
+          completado: true,
+          estado: "completado",
+          modulo_id: "impulsos",
+          ensayos_totales: TOTAL_ENSAYOS,
+          aciertos: estado.aciertos,
+          impulsos: estado.impulsos,
+          omisiones: estado.omisiones,
+          rt_promedio_ms: rtPromedioMs,
+          precision_pct: precisionPct,
+          nivel_control_impulsos: nivelControl,
+          distancia_cm: estado.distanciaCm,
+          timestamp: new Date().toISOString()
+        };
+
+        localStorage.setItem(`smk_ro_${sessionId}_modulo_impulsos`, JSON.stringify(payloadModulo));
+
+        const resBox = document.getElementById("boxResultadoFinal");
+        resBox.innerHTML = `
+          <strong style="color:var(--accent-green);">Resultado registrado en sesión RO</strong><br>
+          Aciertos/Inhibiciones: <b>${estado.aciertos}/${TOTAL_ENSAYOS}</b> (${precisionPct}%) ·
+          Impulsos (falsas alarmas): <b style="color:${estado.impulsos > 0 ? "var(--accent-red)" : "var(--accent-green)"};">${estado.impulsos}</b> ·
+          RT promedio GO: <b>${rtPromedioMs || "--"} ms</b> · Control: <b>${nivelControl}</b>
+        `;
+        resBox.classList.add("visible");
+
+        const btnIniciar = document.getElementById("btnIniciar");
+        btnIniciar.disabled = false;
+        btnIniciar.textContent = "VOLVER AL MENÚ RO →";
+        btnIniciar.onclick = () => window.volverMenu();
+
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresa,
+            evaluator_id: "MODULO_IMPULSOS_RO",
+            evaluated_rut: rut,
+            evaluated_name: nombre,
+            module_code: "RO_IMPULSOS_GONOGO",
+            modality_code: "RIESGO_OPERACIONAL_B2B",
+            metrics: {
+              session_id: sessionId,
+              cargo_slug: cargoSlug,
+              token_trabajador: token || null,
+              invite_id: inviteIdParam || null,
+              ...payloadModulo
+            },
+            integrity_hash: "SHA256_RO_IMPULSOS_OK",
+            is_valid_test: true
+          });
+        }
+      }
+
+      window.mostrarAyuda = function () {
+        alert(
+          "Instrucciones Go / No-Go (Cadencia Ágil):\n" +
+          "1. Toque la caja central (o pulse ESPACIO) lo más rápido posible cuando aparezca VERDE (GO).\n" +
+          "2. NO toque ni pulse nada cuando aparezca ROJO (NO-GO), incluso en la segunda etapa más rápida.\n" +
+          "3. Mantenga su rostro a una distancia aproximada de 45 a 65 cm de la cámara."
+        );
+      };
+
+      window.volverMenu = function () {
+        limpiarTimers();
+        estado.enCurso = false;
+
+        const actualGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
+        const sesionFinal = sessionId || actualGuardado.sessionId || localStorage.getItem("smk_ro_session") || "";
+        const cargoFinal = cargoSlug || actualGuardado.cargo || localStorage.getItem("smk_ro_cargo") || "conductor_forestal";
+        const nombreFinal = nombre || actualGuardado.nombre || "Evaluado Operacional";
+        const rutFinal = rut || actualGuardado.rut || "--";
+        const empresaFinal = empresa || actualGuardado.empresa || "Empresa Mandante";
+
+        if (sesionFinal) localStorage.setItem("smk_ro_session", sesionFinal);
+        if (cargoFinal) localStorage.setItem("smk_ro_cargo", cargoFinal);
+
+        const q = new URLSearchParams({
+          session: sesionFinal,
+          cargo: cargoFinal,
+          nombre: nombreFinal,
+          rut: rutFinal,
+          empresa: empresaFinal,
+          env: "riesgo_operacional"
+        });
+
+        const correoFinal = correoApr || actualGuardado.correoEncargado || "";
+        const tokenFinal = token || actualGuardado.token || "";
+        const modeFinal = modeParam || actualGuardado.mode || "";
+        const inviteFinal = inviteIdParam || actualGuardado.invite_id || "";
+        const blocksFinal = blocksParam || actualGuardado.blocks || "";
+        const maxModFinal = maxModParam || actualGuardado.max_mod || "";
+
+        if (correoFinal) q.set("correo_apr", correoFinal);
+        if (tokenFinal) q.set("token", tokenFinal);
+        if (modeFinal) q.set("mode", modeFinal);
+        if (inviteFinal) q.set("invite_id", inviteFinal);
+        if (blocksFinal) q.set("blocks", blocksFinal);
+        if (maxModFinal) q.set("max_mod", maxModFinal);
+
+        window.location.href = `../ro_menu.html?${q.toString()}`;
+      };
+
+      async function iniciarCamaraDistancia() {
+        const videoEl = document.getElementById("webcamVideo");
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
+          return;
+        }
+        try {
+          const faceMesh = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+          });
+          faceMesh.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: false,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          });
+
+          faceMesh.onResults((results) => {
+            const lm = results.multiFaceLandmarks && results.multiFaceLandmarks[0];
+            if (!lm || !lm[234] || !lm[454]) return;
+            const dx = lm[454].x - lm[234].x;
+            const dy = lm[454].y - lm[234].y;
+            const faceWidthNorm = Math.hypot(dx, dy);
+            if (faceWidthNorm > 0.02) {
+              const distCm = Math.max(20, Math.min(120, Math.round(14.3 / faceWidthNorm)));
+              estado.distanciaCm = distCm;
+              estado.bloqueadoPorDistancia = (distCm < DIST_MIN_CM || distCm > DIST_MAX_CM);
+              actualizarUI();
+            }
+          });
+
+          const cam = new Camera(videoEl, {
+            onFrame: async () => {
+              await faceMesh.send({ image: videoEl });
+            },
+            width: 320,
+            height: 240
+          });
+          await cam.start();
+        } catch (_err) {
+          // Sin cámara no se bloquea la prueba
+        }
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        actualizarUI();
+        iniciarCamaraDistancia();
+      });
+    })();
+  </script>
+</body>
+</html>

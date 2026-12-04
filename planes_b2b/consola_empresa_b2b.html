@@ -232,8 +232,13 @@
       box-shadow: 0 6px 18px rgba(0, 191, 255, 0.25);
     }
 
-    .btn-emitir-full:hover {
+    .btn-emitir-full:hover:not(:disabled) {
       filter: brightness(1.06);
+    }
+
+    .btn-emitir-full:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
     }
 
     .actions-bar {
@@ -331,6 +336,9 @@
       color: var(--text-muted);
       margin-top: 2px;
     }
+
+    .mail-ok { color: #34d399; font-weight: 700; }
+    .mail-pend { color: #fbbf24; font-weight: 700; }
 
     .badge {
       padding: 3px 8px;
@@ -477,12 +485,13 @@
         </div>
       </div>
 
-      <button type="button" class="btn-emitir-full" onclick="registrarYGenerarEnlace(false)">
+      <button type="button" id="btnEmitirEnlace" class="btn-emitir-full" onclick="registrarYGenerarEnlace(false)">
         ✉ Generar Enlace Único y Enviar por Correo (SENSOMETRIKA.COM)
       </button>
 
       <div class="actions-bar">
         <button type="button" class="btn-secondary" onclick="copiarUltimoEnlace()">Copiar Enlace</button>
+        <button type="button" class="btn-secondary" onclick="reenviarCorreoUltimo()">✉ Reenviar Correo</button>
         <button type="button" class="btn-secondary" onclick="registrarYGenerarEnlace(true)">▶ Iniciar Evaluación Ahora</button>
       </div>
 
@@ -531,9 +540,16 @@
       });
     })();
 
+    const ENDPOINT_CORREO = '/api/enviar-correo';
+    const REMITENTE_OFICIAL = 'Sensometrika <notificaciones@sensometrika.com>';
+
     function parseJsonSafe(raw) {
       if (!raw) return null;
       try { return JSON.parse(raw); } catch (_e) { return null; }
+    }
+
+    function esCorreoValido(email) {
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
     }
 
     const urlParams = new URLSearchParams(window.location.search);
@@ -605,6 +621,7 @@
     const claveNomina = `sensometrika_b2b_nomina_${rutEmpresa.replace(/[^0-9Kk]/g, '').toUpperCase() || 'GENERAL'}`;
     let filtroNominaActual = 'TODOS';
     let ultimoEnlaceGenerado = '';
+    let ultimoRegistroEmitido = null;
 
     function obtenerNomina() {
       return parseJsonSafe(localStorage.getItem(claveNomina)) || [];
@@ -645,6 +662,70 @@
       url.searchParams.set('session', item.session);
       if (correoEmpresa) url.searchParams.set('correo_apr', correoEmpresa);
       return url.toString();
+    }
+
+    function armarMailtoTrabajador(item, enlace) {
+      const asunto = encodeURIComponent(`Acceso Evaluación SENSOMETRIKA • ${empresaNombre}`);
+      const cuerpo = encodeURIComponent(
+        `Hola ${item.nombre},\n\n` +
+        `Sensometrika te ha asignado tu enlace único de evaluación (${item.cargo}) para ${empresaNombre}:\n${enlace}\n\n` +
+        `Soporte: contacto@sensometrika.com`
+      );
+      return `mailto:${encodeURIComponent(item.correo)}?subject=${asunto}&body=${cuerpo}`;
+    }
+
+    async function despacharCorreoTrabajador(item, enlace) {
+      if (!esCorreoValido(item.correo)) {
+        return { ok: false, error: 'Correo del trabajador no válido o ausente' };
+      }
+
+      const planLabel = item.plan === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : item.plan;
+      const asunto = `Evaluación SENSOMETRIKA · ${empresaNombre} (${item.nombre})`;
+      const texto =
+        `Hola ${item.nombre},\n\n` +
+        `Sensometrika te ha enviado tu enlace único de evaluación (${planLabel} · ${item.cargo}) para ${empresaNombre}:\n` +
+        `${enlace}\n\n` +
+        `Remitente oficial: notificaciones@sensometrika.com\n` +
+        `Soporte: contacto@sensometrika.com`;
+
+      try {
+        const resp = await fetch(ENDPOINT_CORREO, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tipo: 'b2b_trabajador_link',
+            from: REMITENTE_OFICIAL,
+            to: item.correo,
+            emailDestino: item.correo,
+            bcc: correoEmpresa || 'contacto@sensometrika.com',
+            replyTo: 'contacto@sensometrika.com',
+            nombreTrabajador: item.nombre,
+            rutTrabajador: item.rut,
+            cargo: item.cargo,
+            plan: item.plan,
+            empresa: empresaNombre,
+            sessionId: item.session,
+            enlace,
+            subject: asunto,
+            text: texto
+          })
+        });
+
+        let data = {};
+        try {
+          data = await resp.json();
+        } catch (_e) {
+          data = {};
+        }
+
+        if (!resp.ok || data.ok === false) {
+          throw new Error(data.error || data.message || `HTTP ${resp.status}`);
+        }
+
+        return { ok: true, id: data.id || data.messageId || 'OK' };
+      } catch (err) {
+        return { ok: false, error: err && err.message ? err.message : 'Servicio de correo no disponible' };
+      }
     }
 
     function evaluarEstadoTrabajador(item) {
@@ -722,6 +803,11 @@
         const waMsg = encodeURIComponent(`Hola ${item.nombre}, tu enlace de evaluación SENSOMETRIKA (${empresaNombre}) es: ${enlace}`);
         const waHref = waTel ? `https://wa.me/${waTel}?text=${waMsg}` : `https://wa.me/?text=${waMsg}`;
         const smsHref = item.telefono ? `sms:${encodeURIComponent(item.telefono)}?body=${waMsg}` : `sms:?body=${waMsg}`;
+        const mailtoHref = item.correo ? armarMailtoTrabajador(item, enlace) : '';
+
+        const correoOk = item.correoEnviado === true;
+        const correoClase = correoOk ? 'mail-ok' : 'mail-pend';
+        const correoTexto = item.canalCorreo || (correoOk ? 'Enviado (sensometrika.com)' : 'Pendiente / Reintentar');
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
@@ -734,7 +820,7 @@
             <span class="sub-muted">Plan: ${item.plan === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : item.plan}</span>
           </td>
           <td>
-            <div style="color: #cbd5e1; font-weight: 700;">Enlace listo / Local</div>
+            <span class="${correoClase}" style="display:block; font-size:0.68rem;">${correoOk ? '✓' : '⚠'} ${correoTexto}</span>
             <span class="sub-muted">${formatearFechaCorta(item.fecha)}</span>
           </td>
           <td>
@@ -742,9 +828,11 @@
           </td>
           <td>
             <div class="action-stack">
+              <button type="button" class="btn-mini" onclick="reenviarCorreoFila(${realIdx})">✉ Correo</button>
               <button type="button" class="btn-mini" onclick="copiarEnlaceFila(${realIdx})">Copiar</button>
               <a class="btn-mini" href="${waHref}" target="_blank" rel="noopener">WA</a>
               <a class="btn-mini" href="${smsHref}">SMS</a>
+              ${mailtoHref ? `<a class="btn-mini" href="${mailtoHref}">Mailto</a>` : ''}
               <a class="btn-mini" href="${enlace}">▶ Abrir</a>
             </div>
           </td>
@@ -791,13 +879,56 @@
       if (!item) return;
       const url = construirUrlVerificacion(item);
       ultimoEnlaceGenerado = url;
+      ultimoRegistroEmitido = item;
       const ok = await copiarTexto(url);
       const box = document.getElementById('boxEnlaceGenerado');
       box.style.display = 'block';
       box.textContent = `${ok ? '✓ Enlace copiado al portapapeles: ' : 'Enlace generado: '}${url}`;
     };
 
+    window.reenviarCorreoFila = async function (idx) {
+      const nomina = obtenerNomina();
+      const item = nomina[idx];
+      if (!item) return;
+      if (!esCorreoValido(item.correo)) {
+        alert('Este trabajador no tiene un correo electrónico válido registrado.');
+        return;
+      }
+      const enlace = construirUrlVerificacion(item);
+      ultimoEnlaceGenerado = enlace;
+      ultimoRegistroEmitido = item;
+
+      const res = await despacharCorreoTrabajador(item, enlace);
+      item.correoEnviado = res.ok;
+      item.canalCorreo = res.ok ? 'Enviado (sensometrika.com)' : 'Pendiente / Reintentar';
+      item.correoError = res.ok ? '' : res.error;
+      item.fecha = new Date().toISOString();
+      nomina[idx] = item;
+      guardarNomina(nomina);
+      renderizarConsola();
+
+      const box = document.getElementById('boxEnlaceGenerado');
+      box.style.display = 'block';
+      if (res.ok) {
+        box.textContent = `✓ Correo reenviado desde notificaciones@sensometrika.com a ${item.correo} · Enlace: ${enlace}`;
+      } else {
+        box.textContent = `⚠ Reenvío pendiente (${res.error}). Enlace: ${enlace}`;
+      }
+    };
+
+    window.reenviarCorreoUltimo = async function () {
+      const nomina = obtenerNomina();
+      const targetItem = ultimoRegistroEmitido || nomina[0];
+      if (!targetItem) {
+        alert('Primero genere un enlace de trabajador.');
+        return;
+      }
+      const idx = nomina.findIndex((x) => x.session === targetItem.session && limpiarRut(x.rut) === limpiarRut(targetItem.rut));
+      if (idx >= 0) await window.reenviarCorreoFila(idx);
+    };
+
     window.registrarYGenerarEnlace = async function (irAhora) {
+      const btn = document.getElementById('btnEmitirEnlace');
       const nombre = document.getElementById('inTrabNombre').value.trim();
       const rut = document.getElementById('inTrabRut').value.trim();
       const cargo = document.getElementById('inTrabCargo').value.trim();
@@ -810,12 +941,24 @@
         return;
       }
 
+      if (correo && !esCorreoValido(correo)) {
+        alert('Ingrese un correo electrónico válido para el trabajador.');
+        return;
+      }
+
       const nomina = obtenerNomina();
       const cRut = limpiarRut(rut);
       const existenteIdx = nomina.findIndex((x) => limpiarRut(x.rut) === cRut);
       const sesionTrab = existenteIdx >= 0
         ? nomina[existenteIdx].session
         : `${sessionBase}_${cRut || Date.now()}`;
+
+      if (existenteIdx < 0 && nomina.length >= totalCupos) {
+        alert(`Ha alcanzado el límite de ${totalCupos} evaluaciones en la bolsa actual.`);
+        return;
+      }
+
+      if (btn) btn.disabled = true;
 
       const registro = {
         nombre,
@@ -825,28 +968,43 @@
         telefono,
         plan: planElegido,
         session: sesionTrab,
+        correoEnviado: false,
+        canalCorreo: correo ? 'Pendiente / Reintentar' : 'Sin correo',
+        correoError: '',
         fecha: new Date().toISOString()
       };
+
+      const enlace = construirUrlVerificacion(registro);
+      let resCorreo = { ok: false, error: 'Sin correo registrado' };
+      if (correo) {
+        resCorreo = await despacharCorreoTrabajador(registro, enlace);
+        registro.correoEnviado = resCorreo.ok;
+        registro.canalCorreo = resCorreo.ok ? 'Enviado (sensometrika.com)' : 'Pendiente / Reintentar';
+        registro.correoError = resCorreo.ok ? '' : resCorreo.error;
+      }
 
       if (existenteIdx >= 0) {
         nomina[existenteIdx] = registro;
       } else {
-        if (nomina.length >= totalCupos) {
-          alert(`Ha alcanzado el límite de ${totalCupos} evaluaciones en la bolsa actual.`);
-          return;
-        }
         nomina.unshift(registro);
       }
 
       guardarNomina(nomina);
       renderizarConsola();
 
-      const enlace = construirUrlVerificacion(registro);
       ultimoEnlaceGenerado = enlace;
+      ultimoRegistroEmitido = registro;
       const box = document.getElementById('boxEnlaceGenerado');
       box.style.display = 'block';
       const copiado = await copiarTexto(enlace);
-      box.textContent = `${copiado ? '✓ Enlace único generado y copiado: ' : 'Enlace único generado: '}${enlace}`;
+
+      if (correo && resCorreo.ok) {
+        box.textContent = `${copiado ? '✓ Enlace copiado · ' : ''}✓ Correo enviado desde notificaciones@sensometrika.com a ${correo}: ${enlace}`;
+      } else if (correo) {
+        box.textContent = `${copiado ? '✓ Enlace copiado · ' : ''}⚠ Correo pendiente (${resCorreo.error}): ${enlace}`;
+      } else {
+        box.textContent = `${copiado ? '✓ Enlace único generado y copiado: ' : 'Enlace único generado: '}${enlace}`;
+      }
 
       if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
         await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
@@ -860,6 +1018,9 @@
             plan: planElegido,
             cargo: cargo,
             session_id: sesionTrab,
+            correo_trabajador: correo || null,
+            correo_enviado: resCorreo.ok,
+            correo_error: resCorreo.error || null,
             cupos_totales: totalCupos,
             enlaces_emitidos: nomina.length
           },
@@ -868,13 +1029,7 @@
         });
       }
 
-      if (!irAhora && correo) {
-        const asunto = encodeURIComponent(`Acceso Evaluación SENSOMETRIKA • ${empresaNombre}`);
-        const cuerpo = encodeURIComponent(
-          `Hola ${nombre},\n\nTe enviamos tu enlace único de evaluación para ${empresaNombre}:\n${enlace}\n\nSENSOMETRIKA`
-        );
-        window.open(`mailto:${encodeURIComponent(correo)}?subject=${asunto}&body=${cuerpo}`, '_blank');
-      }
+      if (btn) btn.disabled = false;
 
       if (irAhora) {
         window.location.href = enlace;

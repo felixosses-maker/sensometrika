@@ -864,16 +864,17 @@
         }
       }
 
+      // Parrilla RO sincronizada con el módulo impulsos
       const CARGOS = {
-        conductor_forestal: { titulo: "1. Conductor Camión Forestal / Hauling", modulos: ["reactimetro", "anticipacion", "vigilancia_pvt", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
-        conductor_brigada: { titulo: "2. Conductor Camión Brigada (>2.000 L)", modulos: ["reactimetro", "anticipacion", "palancas", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
+        conductor_forestal: { titulo: "1. Conductor Camión Forestal / Hauling", modulos: ["reactimetro", "anticipacion", "vigilancia_pvt", "impulsos", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
+        conductor_brigada: { titulo: "2. Conductor Camión Brigada (>2.000 L)", modulos: ["reactimetro", "anticipacion", "impulsos", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
         conductor_transporte: { titulo: "3. Conductor Transporte Personal / Liviano", modulos: ["reactimetro", "vigilancia_pvt", "punteo", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
-        operador_cosecha: { titulo: "4. Operador Maquinaria Pesada / Cosecha", modulos: ["palancas", "estereopsis_3d", "punteo", "test"], pesoEjec: 0.75, pesoPreg: 0.25 },
-        operador_skidder: { titulo: "5. Operador Skidder / Maquinaria Incendio", modulos: ["palancas", "estereopsis_3d", "reactimetro", "test"], pesoEjec: 0.75, pesoPreg: 0.25 },
+        operador_cosecha: { titulo: "4. Operador Maquinaria Pesada / Cosecha", modulos: ["palancas", "estereopsis_3d", "impulsos", "test"], pesoEjec: 0.75, pesoPreg: 0.25 },
+        operador_skidder: { titulo: "5. Operador Skidder / Maquinaria Incendio", modulos: ["palancas", "estereopsis_3d", "impulsos", "test"], pesoEjec: 0.75, pesoPreg: 0.25 },
         supervisor_faena: { titulo: "6. Supervisor / Jefe de Faena", modulos: ["reactimetro", "vigilancia_pvt", "punteo", "test"], pesoEjec: 0.65, pesoPreg: 0.35 },
-        jefe_brigada: { titulo: "7. Supervisor Incendios / Jefe Brigada", modulos: ["vigilancia_pvt", "anticipacion", "reactimetro", "test"], pesoEjec: 0.65, pesoPreg: 0.35 },
-        brigadista: { titulo: "8. Brigadista Forestal", modulos: ["vigilancia_pvt", "reactimetro", "punteo", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
-        motosierrista: { titulo: "9. Motosierrista de Incendio", modulos: ["punteo", "palancas", "estereopsis_3d", "test"], pesoEjec: 0.70, pesoPreg: 0.30 }
+        jefe_brigada: { titulo: "7. Supervisor Incendios / Jefe Brigada", modulos: ["vigilancia_pvt", "anticipacion", "impulsos", "test"], pesoEjec: 0.65, pesoPreg: 0.35 },
+        brigadista: { titulo: "8. Brigadista Forestal", modulos: ["vigilancia_pvt", "reactimetro", "impulsos", "test"], pesoEjec: 0.70, pesoPreg: 0.30 },
+        motosierrista: { titulo: "9. Motosierrista de Incendio", modulos: ["punteo", "estereopsis_3d", "impulsos", "test"], pesoEjec: 0.70, pesoPreg: 0.30 }
       };
 
       const NOMBRES_MOD = {
@@ -882,7 +883,8 @@
         vigilancia_pvt: "Vigilancia y Fatiga (PVT)",
         palancas: "Palancas (Coordinación Bimanual)",
         punteo: "Punteo y Precisión Motora",
-        estereopsis_3d: "Estereopsis 3D"
+        estereopsis_3d: "Estereopsis 3D",
+        impulsos: "Control de Impulsos (Go/No-Go)"
       };
 
       function resolverCargoSlug(rawCargo) {
@@ -966,17 +968,62 @@
         }
       }
 
+      function normalizarModulo(modKey, rawObj) {
+        if (!rawObj || typeof rawObj !== "object") return null;
+        const completado = Boolean(
+          rawObj.completado === true
+          || rawObj.estado === "completado"
+          || rawObj.puntaje !== undefined
+          || rawObj.aciertos !== undefined
+        );
+        if (!completado) return null;
+
+        if (modKey === "impulsos") {
+          const ensayos = Number(rawObj.ensayos_totales) || 28;
+          const aciertos = Number(rawObj.aciertos) || 0;
+          const impulsos = Number(rawObj.impulsos) || 0;
+          const rtMs = Number(rawObj.rt_promedio_ms) || 0;
+          const precision = rawObj.precision_pct !== undefined
+            ? Number(rawObj.precision_pct)
+            : Math.round((aciertos / ensayos) * 100);
+          const puntajeDerivado = rawObj.puntaje !== undefined
+            ? Math.max(0, Math.min(100, Number(rawObj.puntaje) || 0))
+            : Math.max(0, Math.min(100, precision - impulsos * 8));
+          const nivelControl = rawObj.nivel_control_impulsos || (impulsos === 0 ? "Óptimo" : (impulsos <= 2 ? "Moderado" : "Requiere atención"));
+
+          return {
+            ...rawObj,
+            completado: true,
+            puntaje: puntajeDerivado,
+            impulsos,
+            nivelControl,
+            metrica: `${impulsos} impulso(s) · Precisión ${precision}%${rtMs ? ` · RT ${rtMs} ms` : ""} (${nivelControl})`
+          };
+        }
+
+        return {
+          ...rawObj,
+          completado: true,
+          puntaje: Math.max(0, Math.min(100, Number(rawObj.puntaje) || 0))
+        };
+      }
+
       function obtenerResultadoModulo(resultadosMap, modKey) {
-        if (resultadosMap && resultadosMap[modKey]) return resultadosMap[modKey];
         const aliasMap = { vigilancia_pvt: "vigilancia", test: "test_operacional" };
         const altKey = aliasMap[modKey];
-        if (altKey && resultadosMap && resultadosMap[altKey]) return resultadosMap[altKey];
-
         const keysToCheck = [modKey, altKey].filter(Boolean);
+
+        // Prioriza el registro directo por sesión y módulo (ej. smk_ro_<session>_modulo_impulsos)
         for (const k of keysToCheck) {
           const single = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_${k}`));
-          if (single && (single.completado === true || single.estado === "completado" || single.puntaje !== undefined)) {
-            return single;
+          const normSingle = normalizarModulo(modKey, single);
+          if (normSingle) return normSingle;
+        }
+
+        for (const k of keysToCheck) {
+          if (resultadosMap && resultadosMap[k]) {
+            const normMap = normalizarModulo(modKey, resultadosMap[k]);
+            if (normMap) return normMap;
           }
         }
         return null;
@@ -1178,11 +1225,11 @@
 
         const puntajesEjec = [];
         let modulosFaltantes = 0;
+        let totalImpulsosSesion = 0;
 
         modulosEjecucion.forEach((modKey) => {
           const r = obtenerResultadoModulo(resultados, modKey);
-          const completado = Boolean(r && (r.completado === true || r.estado === "completado" || r.puntaje !== undefined));
-          if (!completado) {
+          if (!r) {
             modulosFaltantes++;
             tbody.innerHTML += `
               <tr>
@@ -1196,6 +1243,9 @@
           }
           const pts = Math.max(0, Math.min(100, Number(r.puntaje) || 0));
           puntajesEjec.push(pts);
+          if (modKey === "impulsos") {
+            totalImpulsosSesion += Number(r.impulsos) || 0;
+          }
           const metrica = r.metrica || (r.rtMs ? `TR promedio: ${r.rtMs} ms` : "Registro de ejecución válido");
           const obs = pts >= 80 ? "Acorde a estándar" : (pts >= 60 ? "Observación moderada" : "Bajo estándar / Revisar");
           tbody.innerHTML += `
@@ -1209,7 +1259,7 @@
         });
 
         const testRes = obtenerResultadoModulo(resultados, "test");
-        const tieneTest = Boolean(testRes && (testRes.completado === true || testRes.estado === "completado" || testRes.puntaje !== undefined));
+        const tieneTest = Boolean(testRes);
         if (!tieneTest) modulosFaltantes++;
 
         const puntajeEjec = puntajesEjec.length
@@ -1250,7 +1300,7 @@
 
         if (puntajeEjec !== null && puntajePreg !== null) {
           const brecha = Math.abs(puntajeEjec - puntajePreg);
-          const sobreconfianza = (puntajePreg - puntajeEjec) >= 20;
+          const sobreconfianza = (puntajePreg - puntajeEjec) >= 20 || (totalImpulsosSesion >= 3 && puntajePreg >= 75);
           const brechaConductual = (puntajeEjec - puntajePreg) >= 20;
 
           let indiceIntegrado = Math.round((puntajeEjec * cargoCfg.pesoEjec) + (puntajePreg * cargoCfg.pesoPreg));
@@ -1264,19 +1314,23 @@
           document.getElementById("kpiIntegrado").textContent = `${indiceIntegrado} pts`;
           document.getElementById("kpiVigencia").textContent = estadoVeredicto === "APROBADO" ? `${VIGENCIA_DIAS} días` : "No vigente";
 
+          const notaImpulsos = cargoCfg.modulos.includes("impulsos")
+            ? ` · Control de impulsos: <strong>${totalImpulsosSesion} respuesta(s) impulsiva(s) en NO-GO</strong>`
+            : "";
+
           if (sobreconfianza) {
             detCruce.innerHTML = `
-              <div>Ejecución: <strong>${puntajeEjec} pts</strong> vs. Cuestionario: <strong>${puntajePreg} pts</strong> (brecha de ${brecha} pts).</div>
-              <div>Se observa <strong>mayor seguridad declarada en preguntas que desempeño efectivo en ejecución</strong>, lo que sugiere revisar percepción de riesgo en faena.</div>
+              <div>Ejecución: <strong>${puntajeEjec} pts</strong> vs. Cuestionario: <strong>${puntajePreg} pts</strong> (brecha de ${brecha} pts)${notaImpulsos}.</div>
+              <div>Se observa <strong>mayor seguridad declarada en preguntas que desempeño o inhibición efectiva en ejecución</strong>, lo que sugiere revisar control bajo presión en faena.</div>
             `;
           } else if (brechaConductual) {
             detCruce.innerHTML = `
-              <div>Ejecución: <strong>${puntajeEjec} pts</strong> vs. Cuestionario: <strong>${puntajePreg} pts</strong> (brecha de ${brecha} pts).</div>
+              <div>Ejecución: <strong>${puntajeEjec} pts</strong> vs. Cuestionario: <strong>${puntajePreg} pts</strong> (brecha de ${brecha} pts)${notaImpulsos}.</div>
               <div>Buen desempeño motor/atencional en ejecución, pero con <strong>brechas en respuestas de protocolo o criterio</strong>.</div>
             `;
           } else {
             detCruce.innerHTML = `
-              <div>Ejecución: <strong>${puntajeEjec} pts</strong> y Cuestionario: <strong>${puntajePreg} pts</strong> (brecha de ${brecha} pts).</div>
+              <div>Ejecución: <strong>${puntajeEjec} pts</strong> y Cuestionario: <strong>${puntajePreg} pts</strong> (brecha de ${brecha} pts)${notaImpulsos}.</div>
               <div>Existe <strong>coherencia razonable</strong> entre la respuesta en prueba de ejecución y el criterio declarado en el cuestionario.</div>
             `;
           }
@@ -1286,15 +1340,15 @@
           let resumen = "Desempeño con observaciones puntuales; se recomienda retroalimentación preventiva.";
           let rec = "Reforzar puntos observados en las pruebas y mantener seguimiento preventivo en faena.";
 
-          if (indiceIntegrado >= 80 && puntajeEjec >= 75 && !sobreconfianza && modulosFaltantes === 0) {
+          if (indiceIntegrado >= 80 && puntajeEjec >= 75 && totalImpulsosSesion <= 1 && !sobreconfianza && modulosFaltantes === 0) {
             nivel = "RIESGO OPERACIONAL BAJO";
             claseNivel = "nivel-bajo";
-            resumen = "Desempeño consistente en ejecución y criterio preventivo acorde al cargo.";
+            resumen = "Desempeño consistente en ejecución, inhibición motora y criterio preventivo acorde al cargo.";
             rec = "Mantener controles preventivos habituales, pausas activas y verificación previa al turno.";
-          } else if (indiceIntegrado < 60 || puntajeEjec < 50) {
+          } else if (indiceIntegrado < 60 || puntajeEjec < 50 || totalImpulsosSesion >= 4) {
             nivel = "RIESGO OPERACIONAL ALTO";
             claseNivel = "nivel-alto";
-            resumen = "Brecha relevante en desempeño o criterio; requiere intervención preventiva previa.";
+            resumen = "Brecha relevante en desempeño, control de impulsos o criterio; requiere intervención preventiva previa.";
             rec = "Realizar retroalimentación dirigida, reevaluación de los módulos con menor puntaje y supervisión preventiva antes de operación plena.";
           }
 
@@ -1310,7 +1364,8 @@
           if (modulosFaltantes > 0) alertas.push(`Sesión incompleta: ${modulosFaltantes} módulo(s) pendiente(s).`);
           if (etapasRegistradas < 3) alertas.push(`Continuidad biométrica parcial: ${etapasRegistradas} de 3 etapas (CP1/CP2/CP3) registradas.`);
           if (latenciaMs <= 0) alertas.push("Latencia de hardware no calibrada en la sesión.");
-          if (sobreconfianza) alertas.push(`Discrepancia relevante (${brecha} pts): puntaje en preguntas superior a ejecución.`);
+          if (totalImpulsosSesion >= 3) alertas.push(`Impulsividad observada en Go/No-Go: ${totalImpulsosSesion} falsas alarmas en NO-GO.`);
+          if (sobreconfianza) alertas.push(`Discrepancia relevante (${brecha} pts): criterio declarado superior a ejecución.`);
           if (puntajeEjec < 50) alertas.push("Desempeño en prueba de ejecución por debajo de 50 pts (tope compensatorio aplicado).");
 
           if (alertas.length) {
@@ -1379,6 +1434,7 @@
             puntajeEjecucion: puntajeEjec,
             puntajePreguntas: puntajePreg,
             indiceIntegrado: indiceIntegradoNum,
+            impulsosGoNoGo: totalImpulsosSesion,
             nivelRiesgo: nivelRiesgoTexto,
             veredicto: estadoVeredicto,
             biometriaEtapas: `${etapasRegistradas}/3`,
@@ -1394,6 +1450,7 @@
                 `- Cargo: ${cargoLabel}\n` +
                 `- Resultado: ${estadoVeredicto} (${nivelRiesgoTexto})\n` +
                 `- Índice Integrado: ${indiceIntegradoTexto}\n` +
+                `- Impulsos Go/No-Go: ${totalImpulsosSesion}\n` +
                 `- Vigencia: ${VIGENCIA_DIAS} días (Vence: ${fmtFechaCorta(fechaVence)})\n` +
                 `- Folio / Hash: ${sessionId} / ${hashCode}\n` +
                 `- Verificación QR: ${qrUrl.toString()}\n\nAtentamente,\nSENSOMETRIKA`
