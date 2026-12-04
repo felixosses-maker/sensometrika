@@ -547,7 +547,7 @@
                 <div id="indicadorSenal" class="pulse-indicator">ESPERA DE SEÑAL</div>
 
                 <div class="instruction-text" id="instructionText">
-                    Presione el botón correspondiente al oído donde perciba el tono sonoro.
+                    Presione el botón correspondiente al oído donde perciba el tono sonoro (orden y pausas aleatorios antimemorización).
                 </div>
 
                 <div class="binaural-grid">
@@ -705,17 +705,44 @@
         let tonoEsperandoRespuesta = false;
         let canalActivo = null;
         let timerTono = null;
+        let bateriaTonosActiva = [];
 
-        const BATERIA_TONOS = [
-            { canal: 'IZQ', freq: 500 },
-            { canal: 'DER', freq: 1000 },
-            { canal: 'IZQ', freq: 2000 },
-            { canal: 'DER', freq: 4000 },
-            { canal: 'DER', freq: 500 },
-            { canal: 'IZQ', freq: 1000 },
-            { canal: 'DER', freq: 2000 },
-            { canal: 'IZQ', freq: 4000 }
-        ];
+        const FRECUENCIAS_POOL = [500, 1000, 1500, 2000, 3000, 4000];
+
+        function barajarArreglo(arr) {
+            const copia = [...arr];
+            for (let i = copia.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copia[i], copia[j]] = [copia[j], copia[i]];
+            }
+            return copia;
+        }
+
+        function generarBateriaAntimemorizacion() {
+            const canalesBase = barajarArreglo(['IZQ', 'IZQ', 'IZQ', 'IZQ', 'DER', 'DER', 'DER', 'DER']);
+            const freqsBarajadas = barajarArreglo([...FRECUENCIAS_POOL, ...FRECUENCIAS_POOL]).slice(0, 8);
+
+            const secuencia = canalesBase.map((canal, idx) => ({
+                canal,
+                freq: freqsBarajadas[idx],
+                duracionMs: 320 + Math.round(Math.random() * 260),
+                pausaPreMs: 850 + Math.round(Math.random() * 2350)
+            }));
+
+            // Evita que queden 3 o más tonos consecutivos en el mismo oído si se puede separar
+            for (let i = 2; i < secuencia.length; i++) {
+                if (secuencia[i].canal === secuencia[i - 1].canal && secuencia[i].canal === secuencia[i - 2].canal) {
+                    const swapIdx = secuencia.findIndex((item, k) => k > i && item.canal !== secuencia[i].canal);
+                    if (swapIdx > -1) {
+                        const tempCanal = secuencia[i].canal;
+                        secuencia[i].canal = secuencia[swapIdx].canal;
+                        secuencia[swapIdx].canal = tempCanal;
+                    }
+                }
+            }
+
+            return secuencia;
+        }
 
         function validarGatekeeperAudifonos() {
             if (chkAudifonos.checked && !estaBloqueadoPorDistancia) {
@@ -824,7 +851,12 @@
             if (!audioCtx) {
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+            }
 
+            clearTimeout(timerTono);
+            bateriaTonosActiva = generarBateriaAntimemorizacion();
             simulacionActiva = true;
             pasoActual = 0;
             aciertosIzq = 0;
@@ -840,23 +872,22 @@
         }
 
         function programarSiguienteTono() {
-            if (pasoActual >= BATERIA_TONOS.length) {
+            if (pasoActual >= bateriaTonosActiva.length) {
                 finalizarPruebaAuditiva();
                 return;
             }
 
-            const item = BATERIA_TONOS[pasoActual];
-            metricaSenal.textContent = `${pasoActual + 1} / ${BATERIA_TONOS.length}`;
+            const item = bateriaTonosActiva[pasoActual];
+            metricaSenal.textContent = `${pasoActual + 1} / ${bateriaTonosActiva.length}`;
             metricaFrecuencia.textContent = `${item.freq} Hz`;
-            badgeText.textContent = `Auditivo: Tono ${pasoActual + 1} de ${BATERIA_TONOS.length}`;
-            barraProgresoAuditivo.style.width = `${Math.round((pasoActual / BATERIA_TONOS.length) * 100)}%`;
+            badgeText.textContent = `Auditivo Antimemorización: Tono ${pasoActual + 1} de ${bateriaTonosActiva.length}`;
+            barraProgresoAuditivo.style.width = `${Math.round((pasoActual / bateriaTonosActiva.length) * 100)}%`;
 
-            indicadorSenal.textContent = 'ESPERA DE SEÑAL';
+            indicadorSenal.textContent = 'PAUSA ALEATORIA • ESCUCHE';
             indicadorSenal.classList.remove('active-tone');
-            instructionText.innerHTML = "Escuchando... Seleccione el oído al percibir el tono.";
+            instructionText.innerHTML = "Atento... el tono aparecerá en intervalo y oído no predecibles.";
             tonoEsperandoRespuesta = false;
 
-            const esperaMs = 1500 + Math.random() * 1800;
             timerTono = setTimeout(() => {
                 if (!simulacionActiva) return;
                 if (estaBloqueadoPorDistancia) {
@@ -864,7 +895,7 @@
                     return;
                 }
 
-                emitirTonoStereo(item.freq, item.canal === 'IZQ' ? -1 : 1);
+                emitirTonoStereo(item.freq, item.canal === 'IZQ' ? -1 : 1, item.duracionMs / 1000);
                 canalActivo = item.canal;
                 tonoEsperandoRespuesta = true;
 
@@ -877,21 +908,23 @@
                         pasoActual++;
                         programarSiguienteTono();
                     }
-                }, 2500);
-            }, esperaMs);
+                }, 2400);
+            }, item.pausaPreMs);
         }
 
-        function emitirTonoStereo(frecuencia, panValue) {
+        function emitirTonoStereo(frecuencia, panValue, duracionSeg = 0.45) {
             if (!audioCtx) return;
 
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
+            const ahora = audioCtx.currentTime;
 
             osc.type = 'sine';
-            osc.frequency.setValueAtTime(frecuencia, audioCtx.currentTime);
+            osc.frequency.setValueAtTime(frecuencia, ahora);
 
-            gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.45);
+            gain.gain.setValueAtTime(0.0001, ahora);
+            gain.gain.linearRampToValueAtTime(0.12, ahora + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, ahora + duracionSeg);
 
             if (audioCtx.createStereoPanner) {
                 const panner = audioCtx.createStereoPanner();
@@ -904,8 +937,8 @@
                 gain.connect(audioCtx.destination);
             }
 
-            osc.start();
-            osc.stop(audioCtx.currentTime + 0.45);
+            osc.start(ahora);
+            osc.stop(ahora + duracionSeg + 0.02);
         }
 
         function registrarRespuestaBinaural(canalPulsado) {
@@ -921,12 +954,42 @@
 
             metricaAciertos.textContent = aciertosIzq + aciertosDer;
             pasoActual++;
-            barraProgresoAuditivo.style.width = `${Math.round((pasoActual / BATERIA_TONOS.length) * 100)}%`;
+            barraProgresoAuditivo.style.width = `${Math.round((pasoActual / bateriaTonosActiva.length) * 100)}%`;
 
             programarSiguienteTono();
         }
 
+        function persistirEjecucionAuditivaLocal(registroData) {
+            const serial = JSON.stringify(registroData);
+            const clavesResultado = [
+                `sensometrika_audicion_${cleanRut}_${sessionId}`,
+                `sensometrika_last_audicion_${cleanRut}_${sessionId}`,
+                `sensometrika_last_audicion_${cleanRut}`,
+                `sensometrika_b2b_audicion_${cleanRut}_${sessionId}`,
+                `sensometrika_modulo_audicion_${cleanRut}`,
+                'sensometrika_audicion'
+            ];
+            clavesResultado.forEach((k) => {
+                try { localStorage.setItem(k, serial); } catch (e) {}
+            });
+
+            const clavesRendidos = [
+                'sensometrika_modulos_rendidos',
+                `sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`,
+                `sensometrika_modulos_rendidos_${cleanRut}`
+            ];
+            clavesRendidos.forEach((rk) => {
+                try {
+                    const actual = JSON.parse(localStorage.getItem(rk) || '{}') || {};
+                    actual.audicion = true;
+                    actual.completado = true;
+                    localStorage.setItem(rk, JSON.stringify(actual));
+                } catch (e) {}
+            });
+        }
+
         async function finalizarPruebaAuditiva() {
+            clearTimeout(timerTono);
             simulacionActiva = false;
             btnOidoIzq.disabled = true;
             btnOidoDer.disabled = true;
@@ -934,57 +997,62 @@
             indicadorSenal.textContent = 'EVALUACIÓN COMPLETADA';
             indicadorSenal.classList.remove('active-tone');
 
+            const totalTonos = bateriaTonosActiva.length || 8;
             const totalAciertos = aciertosIzq + aciertosDer;
-            const pctAcierto = Math.round((totalAciertos / BATERIA_TONOS.length) * 100);
+            const pctAcierto = Math.round((totalAciertos / totalTonos) * 100);
             const aprobado = pctAcierto >= 75 && aciertosIzq >= 3 && aciertosDer >= 3;
 
             const registroData = {
                 modulo: 'audicion',
                 session: sessionId,
+                sessionId: sessionId,
+                rut: rutEvaluado,
+                cleanRut: cleanRut,
                 timestamp: new Date().toISOString(),
                 aciertos_izq: aciertosIzq,
                 aciertos_der: aciertosDer,
                 aciertos_totales: totalAciertos,
                 aciertos: totalAciertos,
-                total: BATERIA_TONOS.length,
+                total: totalTonos,
                 efectividad_pct: pctAcierto,
+                modo_antimemorizacion: true,
+                secuencia_tonos: bateriaTonosActiva.map((t) => ({ canal: t.canal, freq: t.freq })),
                 distanciaAvgCm: distanciaMedidaCm,
                 rostroDetectado: rostroDetectado,
                 go_no_go_flag: aprobado,
                 aprobado: aprobado,
+                ejecutado: true,
+                estado: 'EJECUTADO',
                 fecha: new Date().toISOString()
             };
 
-            localStorage.setItem(`sensometrika_audicion_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
-            localStorage.setItem(`sensometrika_last_audicion_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
-            localStorage.setItem(`sensometrika_last_audicion_${cleanRut}`, JSON.stringify(registroData));
-
-            try {
-                const rendidos = JSON.parse(localStorage.getItem('sensometrika_modulos_rendidos') || '{}');
-                rendidos.audicion = true;
-                localStorage.setItem('sensometrika_modulos_rendidos', JSON.stringify(rendidos));
-            } catch (e) {}
+            persistirEjecucionAuditivaLocal(registroData);
 
             if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
-                await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
-                    company_id: urlParams.get('empresa') || datosUsuario.empresa || 'B2B_PLANES',
-                    evaluator_id: 'SENSOMETRIKA_B2B',
-                    evaluated_rut: rutEvaluado,
-                    evaluated_name: urlParams.get('nombre') || datosUsuario.nombre || 'Operador Evaluado',
-                    module_code: 'MOD_AUDICION_BINAURAL',
-                    modality_code: 'STEREO_TONAL_8',
-                    metrics: {
-                        aciertos_izq: aciertosIzq,
-                        aciertos_der: aciertosDer,
-                        aciertos_totales: totalAciertos,
-                        total_tonos: BATERIA_TONOS.length,
-                        efectividad_pct: pctAcierto,
-                        approved: aprobado,
-                        distance_avg_cm: distanciaMedidaCm
-                    },
-                    integrity_hash: 'SHA256_AUDICION_OK',
-                    is_valid_test: true
-                });
+                try {
+                    await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
+                        company_id: urlParams.get('empresa') || datosUsuario.empresa || 'B2B_PLANES',
+                        evaluator_id: 'SENSOMETRIKA_B2B',
+                        evaluated_rut: rutEvaluado,
+                        evaluated_name: urlParams.get('nombre') || datosUsuario.nombre || 'Operador Evaluado',
+                        module_code: 'MOD_AUDICION_BINAURAL',
+                        modality_code: 'STEREO_TONAL_8_ANTIMEMORIA',
+                        metrics: {
+                            session_id: sessionId,
+                            aciertos_izq: aciertosIzq,
+                            aciertos_der: aciertosDer,
+                            aciertos_totales: totalAciertos,
+                            total_tonos: totalTonos,
+                            efectividad_pct: pctAcierto,
+                            anti_memorization: true,
+                            approved: aprobado,
+                            ejecutado: true,
+                            distance_avg_cm: distanciaMedidaCm
+                        },
+                        integrity_hash: 'SHA256_AUDICION_OK',
+                        is_valid_test: true
+                    });
+                } catch (e) {}
             }
 
             mostrarModal(
@@ -1010,7 +1078,7 @@
 
         document.getElementById('btnInfo').addEventListener('click', () => {
             mostrarModal("¿CÓMO FUNCIONA LA AUDIOMETRÍA TONAL?",
-                "Evalúa la capacidad de percepción y separación binaural en frecuencias ocupacionales (500 Hz – 4000 Hz):<br>" +
+                "Evalúa la percepción y separación binaural en frecuencias ocupacionales (500 Hz – 4000 Hz) con orden y pausas aleatorias antimemorización:<br>" +
                 "1. Confirme que utiliza <b>audífonos estéreo</b> conectados.<br>" +
                 "2. Presione <b>Oído Izquierdo</b> o <b>Oído Derecho</b> según el canal donde escuche el tono.<br>" +
                 "3. Mantenga su rostro visible entre <b>45 cm y 65 cm</b> frente a la cámara.");

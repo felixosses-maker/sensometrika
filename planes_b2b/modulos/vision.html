@@ -865,6 +865,35 @@
             cargarLaminaEstimulo();
         }
 
+        function persistirEjecucionVisualLocal(registroData) {
+            const serial = JSON.stringify(registroData);
+            const clavesResultado = [
+                `sensometrika_visual_${cleanRut}_${sessionId}`,
+                `sensometrika_last_visual_${cleanRut}_${sessionId}`,
+                `sensometrika_last_visual_${cleanRut}`,
+                `sensometrika_b2b_visual_${cleanRut}_${sessionId}`,
+                `sensometrika_modulo_visual_${cleanRut}`,
+                'sensometrika_visual'
+            ];
+            clavesResultado.forEach((k) => {
+                try { localStorage.setItem(k, serial); } catch (e) {}
+            });
+
+            const clavesRendidos = [
+                'sensometrika_modulos_rendidos',
+                `sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`,
+                `sensometrika_modulos_rendidos_${cleanRut}`
+            ];
+            clavesRendidos.forEach((rk) => {
+                try {
+                    const actual = JSON.parse(localStorage.getItem(rk) || '{}') || {};
+                    actual.visual = true;
+                    actual.completado = true;
+                    localStorage.setItem(rk, JSON.stringify(actual));
+                } catch (e) {}
+            });
+        }
+
         async function finalizarPruebaVisual() {
             detenerLoopEstimulo();
             simulacionActiva = false;
@@ -883,6 +912,9 @@
             const registroData = {
                 modulo: 'visual',
                 session: sessionId,
+                sessionId: sessionId,
+                rut: rutEvaluado,
+                cleanRut: cleanRut,
                 timestamp: new Date().toISOString(),
                 aciertos_cromatica: aciertosCromatica,
                 aciertos_agudeza: aciertosAgudeza,
@@ -897,41 +929,38 @@
                 rostroDetectado: rostroDetectado,
                 go_no_go_flag: aprobado,
                 aprobado: aprobado,
+                ejecutado: true,
+                estado: 'EJECUTADO',
                 fecha: new Date().toISOString()
             };
 
-            localStorage.setItem(`sensometrika_visual_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
-            localStorage.setItem(`sensometrika_last_visual_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
-            localStorage.setItem(`sensometrika_last_visual_${cleanRut}`, JSON.stringify(registroData));
-            localStorage.setItem('sensometrika_visual', JSON.stringify(registroData));
-
-            try {
-                const rendidos = JSON.parse(localStorage.getItem('sensometrika_modulos_rendidos') || '{}');
-                rendidos.visual = true;
-                localStorage.setItem('sensometrika_modulos_rendidos', JSON.stringify(rendidos));
-            } catch (e) {}
+            persistirEjecucionVisualLocal(registroData);
 
             if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
-                await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
-                    company_id: urlParams.get('empresa') || datosUsuario.empresa || 'B2B_PLANES',
-                    evaluator_id: 'SENSOMETRIKA_B2B',
-                    evaluated_rut: rutEvaluado,
-                    evaluated_name: urlParams.get('nombre') || datosUsuario.nombre || 'Operador Evaluado',
-                    module_code: 'MOD_TAMIZAJE_VISUAL',
-                    modality_code: 'ISHIHARA_SNELLEN_6L',
-                    metrics: {
-                        aciertos_cromatica: aciertosCromatica,
-                        aciertos_agudeza: aciertosAgudeza,
-                        aciertos_totales: totalAciertos,
-                        sin_respuesta: sinRespuestaCount,
-                        efectividad_pct: pctAcierto,
-                        tiempo_reaccion_promedio_ms: tiempoReaccionPromedioMs,
-                        approved: aprobado,
-                        distance_avg_cm: distanciaMedidaCm
-                    },
-                    integrity_hash: 'SHA256_TAMIZAJE_VISUAL_OK',
-                    is_valid_test: true
-                });
+                try {
+                    await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
+                        company_id: urlParams.get('empresa') || datosUsuario.empresa || 'B2B_PLANES',
+                        evaluator_id: 'SENSOMETRIKA_B2B',
+                        evaluated_rut: rutEvaluado,
+                        evaluated_name: urlParams.get('nombre') || datosUsuario.nombre || 'Operador Evaluado',
+                        module_code: 'MOD_TAMIZAJE_VISUAL',
+                        modality_code: 'ISHIHARA_SNELLEN_6L',
+                        metrics: {
+                            session_id: sessionId,
+                            aciertos_cromatica: aciertosCromatica,
+                            aciertos_agudeza: aciertosAgudeza,
+                            aciertos_totales: totalAciertos,
+                            sin_respuesta: sinRespuestaCount,
+                            efectividad_pct: pctAcierto,
+                            tiempo_reaccion_promedio_ms: tiempoReaccionPromedioMs,
+                            approved: aprobado,
+                            ejecutado: true,
+                            distance_avg_cm: distanciaMedidaCm
+                        },
+                        integrity_hash: 'SHA256_TAMIZAJE_VISUAL_OK',
+                        is_valid_test: true
+                    });
+                } catch (e) {}
             }
 
             mostrarModal(

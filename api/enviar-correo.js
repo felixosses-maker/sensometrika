@@ -17,6 +17,20 @@ function normalizarListaModulos(modulosRaw, fallbackTexto) {
   return fallbackTexto ? [String(fallbackTexto).trim()] : ['Solución a medida'];
 }
 
+function describirPlanB2B(planRaw) {
+  const p = String(planRaw || 'BASICO').toUpperCase();
+  if (p.includes('ALTO') || p.includes('COMPLEJIDAD')) {
+    return { codigo: 'ALTO_DESEMPENO', etiqueta: 'Plan Alto Desempeño (Evaluación Sensométrica B2B)' };
+  }
+  if (p.includes('FULL')) {
+    return { codigo: 'FULL', etiqueta: 'Plan Full Integral (Evaluación Sensométrica B2B)' };
+  }
+  if (p.includes('PLUS')) {
+    return { codigo: 'PLUS', etiqueta: 'Plan Plus Laboral (Evaluación Sensométrica B2B)' };
+  }
+  return { codigo: 'BASICO', etiqueta: 'Plan Básico Laboral (Evaluación Sensométrica B2B)' };
+}
+
 function renderizarHtmlTicketB2B({
   ticketId,
   razonSocial,
@@ -155,6 +169,8 @@ module.exports = async (req, res) => {
       rut,
       rutTrabajador,
       rutEmpresa,
+      cargo,
+      plan,
       empresa,
       planNombre,
       cupos,
@@ -186,7 +202,7 @@ module.exports = async (req, res) => {
       nombre ||
       (tipo === 'b2b' || tipo === 'b2b_apr_acceso' || tipo === 'b2b_acceso' || tipo === 'consola_empresa'
         ? 'Supervisión Técnica'
-        : 'Postulante');
+        : 'Evaluado');
     const rutFinal = rutTrabajador || rut || (detalles && detalles.rutTrabajador) || 'N/A';
 
     const esFlujoB2B =
@@ -281,6 +297,57 @@ module.exports = async (req, res) => {
         modalidadReunion,
         horarioReunion
       });
+    } else if (tipo === 'b2b_trabajador_link') {
+      const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa Mandante';
+      const cargoTexto = cargo || (detalles && detalles.cargo) || 'Operador / Conductor';
+      const planInfo = describirPlanB2B(plan || planNombre || (detalles && detalles.plan));
+      const vigenciaTexto = vigencia || '72 horas o según vigencia de sesión B2B';
+
+      asunto = customSubject || `Evaluación Sensométrica B2B · ${razonSocial} (${destinatarioNombre})`;
+      htmlContent = `
+        <!DOCTYPE html>
+        <html>
+        <head><meta charset="utf-8"></head>
+        <body style="background-color: #040810; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #f8fafc; padding: 30px 15px; margin:0;">
+          <div style="max-width: 580px; margin: 0 auto; background: #091120; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.65);">
+            <div style="padding: 24px; text-align: center; border-bottom: 1px solid #15263e; background: #060d19;">
+              <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #38bdf8; font-size: 14px;">B2B</span></h1>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">Evaluación Sensométrica Corporativa • Planes B2B</p>
+            </div>
+            <div style="padding: 28px 24px;">
+              <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 20px; color: #38bdf8; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-bottom: 14px;">
+                Enlace de Evaluación Sensométrica
+              </span>
+
+              <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">¡Hola, ${destinatarioNombre}!</h2>
+              <p style="font-size: 13px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px 0;">
+                La empresa <strong style="color: #ffffff;">${razonSocial}</strong> ha habilitado tu enlace único para rendir tu <strong style="color: #38bdf8;">Evaluación Sensométrica</strong> bajo el <strong style="color: #ffffff;">${planInfo.etiqueta}</strong> (${vigenciaTexto}).
+              </p>
+
+              <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: left; font-size: 12.5px; line-height: 1.6;">
+                <div><span style="color: #94a3b8;">Empresa Mandante:</span> <strong style="color: #ffffff;">${razonSocial}</strong></div>
+                <div><span style="color: #94a3b8;">RUT Evaluado:</span> <strong style="color: #ffffff;">${rutFinal}</strong></div>
+                <div><span style="color: #94a3b8;">Cargo / Perfil:</span> <strong style="color: #e2e8f0;">${cargoTexto}</strong></div>
+                <div><span style="color: #94a3b8;">Plan Asignado:</span> <strong style="color: #34d399;">${planInfo.codigo}</strong></div>
+              </div>
+
+              <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
+                <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #0284c7; color: #ffffff; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px; box-shadow: 0 4px 15px rgba(2, 132, 199, 0.35);">
+                  Iniciar Evaluación Sensométrica →
+                </a>
+                <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
+                  Si el botón no abre, haz clic directo en este enlace seguro:<br>
+                  <a href="${enlaceFinal}" target="_blank" style="color: #38bdf8; text-decoration: underline;">${enlaceFinal}</a>
+                </p>
+              </div>
+            </div>
+            <div style="padding: 16px; text-align: center; border-top: 1px solid #15263e; background: #060d19; font-size: 10px; color: #64748b;">
+              Sensometrika SpA • Evaluación Sensométrica Laboral • Chile • contacto@sensometrika.com
+            </div>
+          </div>
+        </body>
+        </html>
+      `;
     } else if (tipo === 'consola_empresa') {
       const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
@@ -346,7 +413,7 @@ module.exports = async (req, res) => {
           <div style="max-width: 580px; margin: 0 auto; background: #0f172a; border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.6);">
             <div style="padding: 24px; text-align: center; border-bottom: 1px solid #1e293b; background: #070d18;">
               <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #10b981; font-size: 14px;">B2B</span></h1>
-              <p style="margin: 4px 0 0 0; font-size: 10px; color: #94a3b8; letter-spacing: 1.5px; text-transform: uppercase;">Consola Empresa B2B • D.S. Nº 170 MTT</p>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #94a3b8; letter-spacing: 1.5px; text-transform: uppercase;">Consola Empresa B2B • Evaluación Sensométrica</p>
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 20px; color: #34d399; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 14px;">
@@ -385,7 +452,7 @@ module.exports = async (req, res) => {
               </div>
             </div>
             <div style="padding: 16px; text-align: center; border-top: 1px solid #1e293b; background: #070d18; font-size: 10px; color: #64748b;">
-              Sensometrika SpA • Plataforma de Calibración & Gestión Psicosensométrica • Chile • contacto@sensometrika.com
+              Sensometrika SpA • Plataforma de Calibración & Gestión Sensométrica • Chile • contacto@sensometrika.com
             </div>
           </div>
         </body>
