@@ -19,6 +19,9 @@ function normalizarListaModulos(modulosRaw, fallbackTexto) {
 
 function describirPlanB2B(planRaw) {
   const p = String(planRaw || 'BASICO').toUpperCase();
+  if (p.includes('PSICO') || p.includes('SENSOMETRICO')) {
+    return { codigo: 'PSICOSENSOMETRICO', etiqueta: 'Evaluación Psicosensométrica por Perfil (B2B)' };
+  }
   if (p.includes('ALTO') || p.includes('COMPLEJIDAD')) {
     return { codigo: 'ALTO_DESEMPENO', etiqueta: 'Plan Alto Desempeño (Evaluación Sensométrica B2B)' };
   }
@@ -262,10 +265,19 @@ module.exports = async (req, res) => {
         }
       }
 
-      if (tipo === 'consola_empresa') {
-        enlaceFinal = `${cleanDomain}/psico_sensometrico/consola_empresa.html?token=${generatedToken}`;
-      } else if (tipoToken === 'b2b') {
-        enlaceFinal = `${cleanDomain}/planes_b2b/consola_empresa_b2b.html?token=${generatedToken}&mode=b2b`;
+      if (tipoToken === 'b2b') {
+        const qsConsola = new URLSearchParams({
+          token: generatedToken,
+          mode: 'b2b',
+          ...(empresa ? { empresa: String(empresa) } : {}),
+          ...(rutEmpresa ? { rut: String(rutEmpresa) } : {}),
+          ...(destinatarioNombre ? { apr: String(destinatarioNombre) } : {}),
+          ...(correoFinal ? { correo: correoFinal } : {}),
+          ...(plan || planNombre ? { plan: String(plan || planNombre) } : {}),
+          ...(cupos ? { cupos: String(cupos) } : {}),
+          ...(codigoEmpresa || codigo ? { orden: String(codigoEmpresa || codigo) } : {})
+        });
+        enlaceFinal = `${cleanDomain}/planes_b2b/consola_empresa_b2b.html?${qsConsola.toString()}`;
       } else {
         enlaceFinal = `${cleanDomain}/b2c/menu_b2c.html?token=${generatedToken}&rut=${encodeURIComponent(rutFinal)}`;
       }
@@ -348,58 +360,10 @@ module.exports = async (req, res) => {
         </body>
         </html>
       `;
-    } else if (tipo === 'consola_empresa') {
+    } else if (tipo === 'b2b' || tipo === 'b2b_apr_acceso' || tipo === 'b2b_acceso' || tipo === 'consola_empresa') {
       const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
-      const cuposTexto = cupos || (detalles && detalles.cupos) || '10';
-      const codigoFinal = codigo || codigoEmpresa || 'SENSE-B2B-ACTIVO';
-
-      asunto = customSubject || `Enlace Consola Empresa Habilitado · ${razonSocial} (${cuposTexto} cupos)`;
-      htmlContent = `
-        <!DOCTYPE html>
-        <html>
-        <head><meta charset="utf-8"></head>
-        <body style="background-color: #0b0f19; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #ffffff; padding: 30px 15px; margin:0;">
-          <div style="max-width: 580px; margin: 0 auto; background: #0f172a; border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.6);">
-            <div style="padding: 24px; text-align: center; border-bottom: 1px solid #1e293b; background: #070d18;">
-              <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #10b981; font-size: 14px;">B2B</span></h1>
-              <p style="margin: 4px 0 0 0; font-size: 10px; color: #94a3b8; letter-spacing: 1.5px; text-transform: uppercase;">Consola de Empresa • Evaluación Psicosensométrica</p>
-            </div>
-            <div style="padding: 28px 24px;">
-              <span style="display: inline-block; padding: 4px 12px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 20px; color: #34d399; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 14px;">
-                Consola Habilitada
-              </span>
-              <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Estimado(a) ${destinatarioNombre}:</h2>
-              <p style="font-size: 13px; line-height: 1.6; color: #94a3b8; margin: 0 0 18px 0;">
-                Se ha habilitado la <strong style="color: #ffffff;">Consola de Empresa</strong> para <strong style="color: #ffffff;">${razonSocial}</strong> (RUT: ${rutEmpFinal}) con <strong style="color: #34d399;">${cuposTexto} cupo(s)</strong> disponibles para emitir enlaces únicos a trabajadores.
-              </p>
-
-              <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 14px; margin-bottom: 20px; font-size: 12px; color: #cbd5e1;">
-                <div><strong>Código de Orden / Empresa:</strong> <span style="color: #34d399; font-weight: 800;">${codigoFinal}</span></div>
-                <div style="margin-top: 4px;"><strong>Cupos Contratados:</strong> ${cuposTexto} evaluaciones</div>
-              </div>
-
-              <div style="background: #131b2e; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
-                <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #10b981; color: #000000; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px;">
-                  Abrir Consola de Empresa →
-                </a>
-                <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
-                  Enlace directo:<br>
-                  <a href="${enlaceFinal}" target="_blank" style="color: #34d399; text-decoration: underline;">${enlaceFinal}</a>
-                </p>
-              </div>
-            </div>
-            <div style="padding: 16px; text-align: center; border-top: 1px solid #1e293b; background: #070d18; font-size: 10px; color: #64748b;">
-              Sensometrika SpA • Chile • contacto@sensometrika.com
-            </div>
-          </div>
-        </body>
-        </html>
-      `;
-    } else if (tipo === 'b2b' || tipo === 'b2b_apr_acceso' || tipo === 'b2b_acceso') {
-      const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
-      const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
-      const planTexto = planNombre || 'Bolsa Corporativa B2B';
+      const planTexto = planNombre || describirPlanB2B(plan).etiqueta;
       const codigoFinal = codigoEmpresa || codigo || 'SENSE-B2B-ACTIVO';
       const docSiiTexto = tipoDocumento === 'BOLETA' ? 'Boleta Electrónica (DTE 39)' : 'Factura Electrónica (DTE 33)';
       const totalTexto = montoTotal || monto || 'Confirmado';
