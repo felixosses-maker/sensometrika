@@ -526,7 +526,7 @@
     </header>
 
     <div id="bannerReingreso" class="banner-reingreso" style="display: none;">
-      <strong>🔐 EVALUACIÓN EN CURSO — IDENTIFICADOR BIOMÉTRICO OBLIGATORIO:</strong> Esta sesión ya fue iniciada. Debe realizar una captura biométrica de reingreso para avanzar sin alterar datos del informe, latencia ni firma.
+      <strong>🔐 EVALUACIÓN EN CURSO — IDENTIFICADOR BIOMÉTRICO OBLIGATORIO:</strong> Ya completó su registro inicial en esta sesión. Debe realizar una captura biométrica de reingreso para avanzar sin alterar datos del informe, latencia ni firma.
     </div>
 
     <section class="card">
@@ -644,14 +644,13 @@
       const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
       const bioGuardada = parseJsonSafe(localStorage.getItem("smk_ro_biometria")) || {};
 
-      const tokenParam = urlParams.get("token") || trabGuardado.token || "";
+      const tokenParam = urlParams.get("token") || "";
       const cargoParam = urlParams.get("cargo")
-        || trabGuardado.cargo
         || localStorage.getItem("smk_ro_cargo")
         || empresaGuardada.cargo
         || "Conductor Camión Forestal / Hauling";
 
-      const rutParam = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : (trabGuardado.rut || "");
+      const rutParam = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
       const cleanRutParam = rutParam.replace(/[^0-9Kk]/g, "").toUpperCase();
 
       const sessionId = urlParams.get("session")
@@ -659,34 +658,35 @@
         || empresaGuardada.sessionId
         || `SESION_RO_${cleanRutParam || "EVAL"}_${Date.now()}`;
 
-      function verificarEnlaceYaIniciado() {
-        const claves = ["smk_ro_nomina_enlaces_v1", `smk_ro_nomina_${sessionId}`];
-        for (const clave of claves) {
-          const lista = parseJsonSafe(localStorage.getItem(clave));
-          if (!Array.isArray(lista)) continue;
-          const match = lista.find((item) => {
-            const sameToken = tokenParam && item.token === tokenParam;
-            const sameRut = cleanRutParam && (item.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() === cleanRutParam;
-            return sameToken || sameRut;
-          });
-          if (match && (match.estado === "EN_EJECUCION" || match.estado === "EJECUTADO")) {
-            return true;
-          }
+      function coincideConSesionActual(registro) {
+        if (!registro || (!registro.registroCompletado && !registro.consentimiento && !registro.timestamp)) {
+          return false;
+        }
+        const regSession = registro.sessionId || "";
+        const regRut = (registro.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+        const regToken = registro.token || "";
+
+        if (tokenParam && regToken && regToken === tokenParam) return true;
+        if (regSession && regSession === sessionId) {
+          return !cleanRutParam || !regRut || regRut === cleanRutParam;
+        }
+        if (cleanRutParam && regRut && regRut === cleanRutParam) {
+          return !regSession || regSession === sessionId;
         }
         return false;
       }
 
-      const evaluacionYaIniciada = Boolean(
-        verificarEnlaceYaIniciado()
-        || (trabGuardado && trabGuardado.consentimiento && trabGuardado.sessionId === sessionId)
-        || (bioGuardada && bioGuardada.timestamp && bioGuardada.sessionId === sessionId)
-      );
+      const registroPrevio = coincideConSesionActual(trabGuardado)
+        ? trabGuardado
+        : (coincideConSesionActual(bioGuardada) ? bioGuardada : null);
+
+      const evaluacionYaIniciada = Boolean(registroPrevio);
 
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           const empresaActual = (document.getElementById("inpEmpresa")?.value || "").trim() || empresaGuardada.empresa || "EMPRESA_RO_B2B";
-          const nombreActual = (document.getElementById("inpNombre")?.value || "").trim() || trabGuardado.nombre || "Trabajador";
-          const rutActual = (document.getElementById("inpRut")?.value || "").trim() || rutParam || "SIN_RUT";
+          const nombreActual = (document.getElementById("inpNombre")?.value || "").trim() || (registroPrevio && registroPrevio.nombre) || "Trabajador";
+          const rutActual = (document.getElementById("inpRut")?.value || "").trim() || (registroPrevio && registroPrevio.rut) || rutParam || "SIN_RUT";
           await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
             company_id: empresaActual,
             evaluator_id: evaluacionYaIniciada ? "BIOMETRIA_REINGRESO_RO" : "VERIFICACION_IDENTIDAD_RO",
@@ -732,16 +732,21 @@
       const lblAviso = document.getElementById("lblAvisoValidacion");
       const chkConsentimiento = document.getElementById("chkConsentimiento");
 
-      const nombreInicial = urlParams.get("trabajador")
-        ? decodeURIComponent(urlParams.get("trabajador"))
-        : (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : (trabGuardado.nombre || ""));
-      const rutInicial = rutParam;
-      const cargoInicial = urlParams.get("cargo")
-        ? decodeURIComponent(urlParams.get("cargo"))
-        : (trabGuardado.cargoEtiqueta || trabGuardado.cargo || cargoParam || "");
-      const empresaInicial = urlParams.get("empresa")
-        ? decodeURIComponent(urlParams.get("empresa"))
-        : (trabGuardado.empresa || empresaGuardada.empresa || "");
+      const nombreInicial = (registroPrevio && registroPrevio.nombre)
+        || (urlParams.get("trabajador") ? decodeURIComponent(urlParams.get("trabajador")) : "")
+        || (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "")
+        || "";
+      const rutInicial = (registroPrevio && registroPrevio.rut)
+        || rutParam
+        || "";
+      const cargoInicial = (registroPrevio && (registroPrevio.cargoEtiqueta || registroPrevio.cargo))
+        || (urlParams.get("cargo") ? decodeURIComponent(urlParams.get("cargo")) : "")
+        || cargoParam
+        || "";
+      const empresaInicial = (registroPrevio && registroPrevio.empresa)
+        || (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "")
+        || empresaGuardada.empresa
+        || "";
 
       if (nombreInicial) inpNombre.value = nombreInicial;
       if (rutInicial) inpRut.value = rutInicial;
@@ -784,10 +789,14 @@
       const stripToquesLatencia = document.getElementById("stripToquesLatencia");
 
       const claveLatencia = `smk_ro_${cleanRutParam || "SINRUT"}_${sessionId}_latencia_ms`;
-      let latenciaEquipoMs = parseInt(
-        trabGuardado.latenciaEquipoMs || bioGuardada.latenciaEquipoMs || localStorage.getItem(claveLatencia) || "0",
-        10
-      ) || 0;
+      let latenciaEquipoMs = evaluacionYaIniciada
+        ? (parseInt(
+            (registroPrevio && registroPrevio.latenciaEquipoMs)
+            || localStorage.getItem(claveLatencia)
+            || "0",
+            10
+          ) || 0)
+        : 0;
 
       let muestreoActivo = false;
       let medicionBloqueada = false;
@@ -1019,7 +1028,7 @@
       const canvasFirma = document.getElementById("canvasFirma");
       const ctxFirma = canvasFirma.getContext("2d");
       const btnLimpiarFirma = document.getElementById("btnLimpiarFirma");
-      const firmaPrevia = bioGuardada.firma || trabGuardado.firma || "";
+      const firmaPrevia = evaluacionYaIniciada && registroPrevio ? (registroPrevio.firma || "") : "";
       let dibujando = false;
       let tieneFirma = Boolean(firmaPrevia);
 
@@ -1119,17 +1128,17 @@
       }
 
       document.getElementById("btnValidarContinuar").addEventListener("click", async () => {
-        const nombre = evaluacionYaIniciada && trabGuardado.nombre
-          ? trabGuardado.nombre
+        const nombre = evaluacionYaIniciada && registroPrevio && registroPrevio.nombre
+          ? registroPrevio.nombre
           : inpNombre.value.trim();
-        const rut = evaluacionYaIniciada && trabGuardado.rut
-          ? trabGuardado.rut
+        const rut = evaluacionYaIniciada && registroPrevio && registroPrevio.rut
+          ? registroPrevio.rut
           : inpRut.value.trim();
-        const cargoTexto = evaluacionYaIniciada && (trabGuardado.cargoEtiqueta || trabGuardado.cargo)
-          ? (trabGuardado.cargoEtiqueta || trabGuardado.cargo)
+        const cargoTexto = evaluacionYaIniciada && registroPrevio && (registroPrevio.cargoEtiqueta || registroPrevio.cargo)
+          ? (registroPrevio.cargoEtiqueta || registroPrevio.cargo)
           : (inpCargo.value.trim() || cargoParam);
-        const empresa = evaluacionYaIniciada && trabGuardado.empresa
-          ? trabGuardado.empresa
+        const empresa = evaluacionYaIniciada && registroPrevio && registroPrevio.empresa
+          ? registroPrevio.empresa
           : (inpEmpresa.value.trim() || empresaGuardada.empresa || "Empresa Mandante");
         const acepto = evaluacionYaIniciada ? true : chkConsentimiento.checked;
 
@@ -1156,13 +1165,13 @@
         clearTimeout(timerEstimulo);
         muestreoActivo = false;
 
-        const fotoFinalInforme = (evaluacionYaIniciada && (bioGuardada.foto || trabGuardado.foto))
-          ? (bioGuardada.foto || trabGuardado.foto)
+        const fotoFinalInforme = (evaluacionYaIniciada && registroPrevio && registroPrevio.foto)
+          ? registroPrevio.foto
           : fotoCapturadaEnPaso;
 
-        const firmaUrl = (evaluacionYaIniciada && firmaPrevia)
-          ? firmaPrevia
-          : (tieneFirma ? canvasFirma.toDataURL("image/png") : firmaPrevia);
+        const firmaUrl = (evaluacionYaIniciada && registroPrevio && registroPrevio.firma)
+          ? registroPrevio.firma
+          : (tieneFirma ? canvasFirma.toDataURL("image/png") : "");
 
         const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
         const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
@@ -1182,7 +1191,8 @@
           ultimaBiometriaReingreso: evaluacionYaIniciada ? fotoCapturadaEnPaso : "",
           firma: firmaUrl,
           consentimiento: true,
-          fechaRegistro: (evaluacionYaIniciada && trabGuardado.fechaRegistro) || nowTs,
+          registroCompletado: true,
+          fechaRegistro: (registroPrevio && registroPrevio.fechaRegistro) || nowTs,
           ultimoReingresoBiometrico: evaluacionYaIniciada ? nowTs : ""
         };
 
@@ -1195,7 +1205,8 @@
           foto: fotoFinalInforme,
           ultimaBiometriaReingreso: evaluacionYaIniciada ? fotoCapturadaEnPaso : "",
           firma: firmaUrl,
-          timestamp: (evaluacionYaIniciada && bioGuardada.timestamp) || nowTs
+          registroCompletado: true,
+          timestamp: (registroPrevio && registroPrevio.timestamp) || nowTs
         };
 
         localStorage.setItem("smk_ro_session", sessionId);

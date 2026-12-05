@@ -528,7 +528,7 @@
     </header>
 
     <div id="bannerReingreso" class="banner-reingreso" style="display: none;">
-      <strong>🔐 EVALUACIÓN EN CURSO — IDENTIFICADOR BIOMÉTRICO OBLIGATORIO:</strong> Esta sesión ya fue iniciada. Debe realizar una captura biométrica de reingreso para avanzar sin alterar datos del informe, latencia ni firma.
+      <strong>🔐 EVALUACIÓN EN CURSO — IDENTIFICADOR BIOMÉTRICO OBLIGATORIO:</strong> Ya completó su registro inicial en esta sesión. Debe realizar una captura biométrica de reingreso para avanzar sin alterar datos del informe, latencia ni firma.
     </div>
 
     <section class="card">
@@ -705,28 +705,48 @@
         || localStorage.getItem("sensometrika_folios")
         || "10";
 
-      const rutParam = urlParams.get("rut") || "";
-      const cleanRutBase = rutParam.replace(/[^0-9Kk]/g, "").toUpperCase();
-      const sessionId = urlParams.get("session")
-        || localStorage.getItem("sensometrika_session_activa")
+      const rutParam = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
+      const cleanRutParam = rutParam.replace(/[^0-9Kk]/g, "").toUpperCase();
+
+      const sessionBaseParam = urlParams.get("session")
         || planPedido.sessionId
         || datosEmpresa.sessionId
         || sesionGuardada.session
-        || `SESION_B2B_${cleanRutBase || Date.now()}`;
+        || localStorage.getItem("sensometrika_session_activa")
+        || `SESION_B2B_${cleanRutParam || Date.now()}`;
 
-      const usrPrevio = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
-      const cleanRutEfectivo = (rutParam || usrPrevio.rut || localStorage.getItem("sensometrika_rut_activo") || "")
-        .replace(/[^0-9Kk]/g, "").toUpperCase();
-      const claveIdentidadSesion = `smk_psicosensometrico_${cleanRutEfectivo || "SINRUT"}_${sessionId}_identidad`;
-      const identidadGuardada = parseJsonSafe(localStorage.getItem(claveIdentidadSesion))
-        || (usrPrevio.session === sessionId ? usrPrevio : null);
+      const sesionCandidata = (cleanRutParam && !sessionBaseParam.includes(cleanRutParam))
+        ? `${sessionBaseParam}_${cleanRutParam}`
+        : sessionBaseParam;
 
-      const evaluacionYaIniciada = Boolean(
-        identidadGuardada
-        || localStorage.getItem(`smk_psicosensometrico_${cleanRutEfectivo || "SINRUT"}_${sessionId}_verificado`) === "true"
-        || localStorage.getItem(`sensometrika_ts_inicio_${cleanRutEfectivo || "SINRUT"}_${sessionId}`)
-        || localStorage.getItem("sensometrika_modulos_rendidos")
-      );
+      function buscarIdentidadYaRegistrada() {
+        const candidatosClaves = [];
+        if (cleanRutParam) {
+          candidatosClaves.push(`smk_psicosensometrico_${cleanRutParam}_${sesionCandidata}_identidad`);
+          if (sessionBaseParam !== sesionCandidata) {
+            candidatosClaves.push(`smk_psicosensometrico_${cleanRutParam}_${sessionBaseParam}_identidad`);
+          }
+        }
+        for (const clave of candidatosClaves) {
+          const data = parseJsonSafe(localStorage.getItem(clave));
+          if (data && data.verificado && data.registroCompletado) {
+            return data;
+          }
+        }
+        const usrGlobal = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"));
+        if (usrGlobal && usrGlobal.verificado && usrGlobal.registroCompletado) {
+          const cleanUsrRut = (usrGlobal.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+          const mismaSesion = usrGlobal.session === sesionCandidata || usrGlobal.session === sessionBaseParam;
+          const mismoRut = !cleanRutParam || cleanUsrRut === cleanRutParam;
+          if (mismaSesion && mismoRut) {
+            return usrGlobal;
+          }
+        }
+        return null;
+      }
+
+      const registroPrevio = buscarIdentidadYaRegistrada();
+      const evaluacionYaIniciada = Boolean(registroPrevio);
 
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
@@ -753,29 +773,21 @@
       const inpEmpresa = document.getElementById("inpEmpresa");
       const chkConsentimiento = document.getElementById("chkConsentimiento");
 
-      const nombreInicial = (identidadGuardada && identidadGuardada.nombre)
+      const nombreInicial = (registroPrevio && registroPrevio.nombre)
         || (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "")
-        || usrPrevio.nombre
-        || localStorage.getItem("sensometrika_nombre_activo")
         || "";
-      const rutInicial = (identidadGuardada && identidadGuardada.rut)
-        || (urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "")
-        || usrPrevio.rut
-        || localStorage.getItem("sensometrika_rut_activo")
+      const rutInicial = (registroPrevio && registroPrevio.rut)
+        || rutParam
         || "";
-      const cargoInicial = (identidadGuardada && identidadGuardada.cargo)
+      const cargoInicial = (registroPrevio && registroPrevio.cargo)
         || (urlParams.get("cargo") ? decodeURIComponent(urlParams.get("cargo")) : "")
-        || usrPrevio.cargo
-        || localStorage.getItem("sensometrika_cargo_activo")
         || localStorage.getItem("sensometrika_cargo")
         || "";
-      const empresaInicial = (identidadGuardada && identidadGuardada.empresa)
+      const empresaInicial = (registroPrevio && registroPrevio.empresa)
         || (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "")
-        || usrPrevio.empresa
-        || localStorage.getItem("sensometrika_empresa_activo")
-        || localStorage.getItem("sensometrika_b2b_empresa")
         || planPedido.empresa
         || datosEmpresa.empresa
+        || localStorage.getItem("sensometrika_b2b_empresa")
         || "";
 
       if (nombreInicial) inpNombre.value = nombreInicial;
@@ -818,15 +830,17 @@
       const stripToquesLatencia = document.getElementById("stripToquesLatencia");
 
       function obtenerClaveLatencia(rutStr) {
-        const clean = (rutStr || cleanRutBase || "SINRUT").replace(/[^0-9Kk]/g, "").toUpperCase() || "SINRUT";
-        return `smk_psicosensometrico_${clean}_${sessionId}_latencia_ms`;
+        const clean = (rutStr || cleanRutParam || "SINRUT").replace(/[^0-9Kk]/g, "").toUpperCase() || "SINRUT";
+        const ses = (clean && !sessionBaseParam.includes(clean)) ? `${sessionBaseParam}_${clean}` : sessionBaseParam;
+        return `smk_psicosensometrico_${clean}_${ses}_latencia_ms`;
       }
 
       function leerLatenciaDeSesionActual(rutStr) {
+        if (evaluacionYaIniciada && registroPrevio && registroPrevio.latenciaEquipoMs) {
+          return Number(registroPrevio.latenciaEquipoMs);
+        }
         const val = parseInt(localStorage.getItem(obtenerClaveLatencia(rutStr)) || "0", 10);
-        if (val > 0) return val;
-        if (identidadGuardada && identidadGuardada.latenciaEquipoMs) return Number(identidadGuardada.latenciaEquipoMs);
-        return 0;
+        return val > 0 ? val : 0;
       }
 
       let latenciaEquipoMs = leerLatenciaDeSesionActual(rutInicial);
@@ -879,6 +893,7 @@
         estimuloListo = false;
         muestrasToque = [];
         latenciaEquipoMs = 0;
+        btnMedirLatencia.disabled = false;
         boxLatencia.classList.remove("esperando", "estimulo", "bloqueado");
         establecerEstadoBotonLatencia("normal", "⚡ Medir Latencia");
         lblLatenciaValor.textContent = "Sin medir (5 toques)";
@@ -981,7 +996,6 @@
         latenciaEquipoMs = promedioValidos;
 
         localStorage.setItem(obtenerClaveLatencia(inpRut.value), String(latenciaEquipoMs));
-        localStorage.setItem("sensometrika_latencia_ms", String(latenciaEquipoMs));
         pintarLatenciaBloqueada(latenciaEquipoMs, muestrasToque);
       }
 
@@ -1089,8 +1103,9 @@
       const canvasFirma = document.getElementById("canvasFirma");
       const ctxFirma = canvasFirma.getContext("2d");
       const btnLimpiarFirma = document.getElementById("btnLimpiarFirma");
+      const firmaPrevia = evaluacionYaIniciada && registroPrevio ? (registroPrevio.firma || "") : "";
       let dibujando = false;
-      let tieneFirma = Boolean(identidadGuardada && identidadGuardada.firma);
+      let tieneFirma = Boolean(firmaPrevia);
 
       function ajustarCanvasFirma() {
         const rect = canvasFirma.getBoundingClientRect();
@@ -1100,12 +1115,12 @@
         ctxFirma.lineWidth = 2.6;
         ctxFirma.lineCap = "round";
         ctxFirma.lineJoin = "round";
-        if (identidadGuardada && identidadGuardada.firma) {
+        if (firmaPrevia) {
           const imgFirma = new Image();
           imgFirma.onload = () => {
             ctxFirma.drawImage(imgFirma, 0, 0, canvasFirma.width, canvasFirma.height);
           };
-          imgFirma.src = identidadGuardada.firma;
+          imgFirma.src = firmaPrevia;
         }
       }
       ajustarCanvasFirma();
@@ -1159,17 +1174,17 @@
       });
 
       document.getElementById("btnValidarContinuar").addEventListener("click", async () => {
-        const nombre = evaluacionYaIniciada && identidadGuardada && identidadGuardada.nombre
-          ? identidadGuardada.nombre
+        const nombre = evaluacionYaIniciada && registroPrevio && registroPrevio.nombre
+          ? registroPrevio.nombre
           : inpNombre.value.trim();
-        const rut = evaluacionYaIniciada && identidadGuardada && identidadGuardada.rut
-          ? identidadGuardada.rut
+        const rut = evaluacionYaIniciada && registroPrevio && registroPrevio.rut
+          ? registroPrevio.rut
           : inpRut.value.trim();
-        const cargo = evaluacionYaIniciada && identidadGuardada && identidadGuardada.cargo
-          ? identidadGuardada.cargo
+        const cargo = evaluacionYaIniciada && registroPrevio && registroPrevio.cargo
+          ? registroPrevio.cargo
           : (inpCargo.value.trim() || "Conductor Forestal");
-        const empresa = evaluacionYaIniciada && identidadGuardada && identidadGuardada.empresa
-          ? identidadGuardada.empresa
+        const empresa = evaluacionYaIniciada && registroPrevio && registroPrevio.empresa
+          ? registroPrevio.empresa
           : (inpEmpresa.value.trim() || "Empresa Mandante");
         const acepto = evaluacionYaIniciada ? true : chkConsentimiento.checked;
 
@@ -1207,20 +1222,20 @@
         clearTimeout(timerEstimulo);
         muestreoActivo = false;
 
-        const fotoFinalInforme = (evaluacionYaIniciada && identidadGuardada && identidadGuardada.foto)
-          ? identidadGuardada.foto
+        const fotoFinalInforme = (evaluacionYaIniciada && registroPrevio && registroPrevio.foto)
+          ? registroPrevio.foto
           : fotoCapturadaEnPaso;
 
-        const firmaUrl = (evaluacionYaIniciada && identidadGuardada && identidadGuardada.firma)
-          ? identidadGuardada.firma
+        const firmaUrl = (evaluacionYaIniciada && registroPrevio && registroPrevio.firma)
+          ? registroPrevio.firma
           : (tieneFirma ? canvasFirma.toDataURL("image/png") : "");
 
         const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
 
         const cleanNuevoRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
-        const sesionFinal = sessionId.includes(cleanNuevoRut) || !cleanNuevoRut
-          ? sessionId
-          : `${sessionId}_${cleanNuevoRut}`;
+        const sesionFinal = (cleanNuevoRut && !sessionBaseParam.includes(cleanNuevoRut))
+          ? `${sessionBaseParam}_${cleanNuevoRut}`
+          : sessionBaseParam;
 
         const baseClaveSesion = `smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionFinal}`;
 
@@ -1229,12 +1244,12 @@
           rut,
           cargo,
           empresa,
-          plan: (identidadGuardada && identidadGuardada.plan) || planActivo,
-          rutEmpresa: (identidadGuardada && identidadGuardada.rutEmpresa) || rutEmpresaParam,
-          correo_apr: (identidadGuardada && identidadGuardada.correo_apr) || correoAprParam,
-          token: (identidadGuardada && identidadGuardada.token) || tokenParam,
-          perfilCargo: (identidadGuardada && identidadGuardada.perfilCargo) || perfilCargoParam,
-          cupos: (identidadGuardada && identidadGuardada.cupos) || cuposParam,
+          plan: (registroPrevio && registroPrevio.plan) || planActivo,
+          rutEmpresa: (registroPrevio && registroPrevio.rutEmpresa) || rutEmpresaParam,
+          correo_apr: (registroPrevio && registroPrevio.correo_apr) || correoAprParam,
+          token: (registroPrevio && registroPrevio.token) || tokenParam,
+          perfilCargo: (registroPrevio && registroPrevio.perfilCargo) || perfilCargoParam,
+          cupos: (registroPrevio && registroPrevio.cupos) || cuposParam,
           session: sesionFinal,
           entorno: "PLANES_B2B",
           latenciaEquipoMs,
@@ -1244,7 +1259,8 @@
           firma: firmaUrl,
           consentimiento: true,
           verificado: true,
-          fechaRegistro: (identidadGuardada && identidadGuardada.fechaRegistro) || nowTs,
+          registroCompletado: true,
+          fechaRegistro: (registroPrevio && registroPrevio.fechaRegistro) || nowTs,
           ultimoReingresoBiometrico: evaluacionYaIniciada ? nowTs : ""
         };
 

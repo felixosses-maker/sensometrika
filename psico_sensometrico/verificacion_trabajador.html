@@ -527,7 +527,7 @@
     </header>
 
     <div id="bannerReingreso" class="banner-reingreso" style="display: none;">
-      <strong>🔐 EVALUACIÓN EN CURSO — IDENTIFICADOR BIOMÉTRICO OBLIGATORIO:</strong> Esta sesión ya fue iniciada. Debe realizar una captura biométrica de reingreso para avanzar sin alterar datos del informe, latencia ni firma.
+      <strong>🔐 EVALUACIÓN EN CURSO — IDENTIFICADOR BIOMÉTRICO OBLIGATORIO:</strong> Ya completó su registro inicial en esta sesión. Debe realizar una captura biométrica de reingreso para avanzar sin alterar datos del informe, latencia ni firma.
     </div>
 
     <section class="card">
@@ -691,34 +691,35 @@
         || localStorage.getItem("sensometrika_b2b_cupos")
         || "";
 
+      const rutUrlParam = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
+      const cleanRutUrl = rutUrlParam.replace(/[^0-9Kk]/g, "").toUpperCase();
+      const sessionUrlParam = urlParams.get("session") || "";
+
       function crearEnvFallback() {
-        const rutParam = urlParams.get("rut") || "";
-        const cleanRut = rutParam.replace(/[^0-9Kk]/g, "").toUpperCase();
-        const sessionId = urlParams.get("session")
+        const sessionId = sessionUrlParam
           || sesionGuardada.session
           || localStorage.getItem("smk_psicosensometrico_session_activa")
-          || `SESION_PSICO_${cleanRut || "EVAL"}_LOCAL`;
-        const usr = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
+          || `SESION_PSICO_${cleanRutUrl || "EVAL"}_${Date.now()}`;
         return {
           sessionId,
-          nombre: usr.nombre || sesionGuardada.nombre || "Evaluado",
-          rut: usr.rut || rutParam || "--",
-          cargo: usr.cargo || sesionGuardada.cargo || localStorage.getItem("sensometrika_cargo") || "Operador",
-          empresa: usr.empresa || sesionGuardada.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "Empresa Mandante",
-          latenciaEquipoMs: usr.latenciaEquipoMs || 0,
+          nombre: "",
+          rut: rutUrlParam || "",
+          cargo: sesionGuardada.cargo || localStorage.getItem("sensometrika_cargo") || "",
+          empresa: sesionGuardada.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "",
+          latenciaEquipoMs: 0,
           obtenerIdentidad() {
             return {
-              nombre: usr.nombre || "",
-              rut: usr.rut || rutParam || "",
-              cargo: usr.cargo || sesionGuardada.cargo || localStorage.getItem("sensometrika_cargo") || "",
-              empresa: usr.empresa || sesionGuardada.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "",
-              foto: usr.foto || "",
-              firma: usr.firma || "",
-              latenciaEquipoMs: usr.latenciaEquipoMs || 0
+              nombre: "",
+              rut: rutUrlParam || "",
+              cargo: sesionGuardada.cargo || localStorage.getItem("sensometrika_cargo") || "",
+              empresa: sesionGuardada.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "",
+              foto: "",
+              firma: "",
+              latenciaEquipoMs: 0
             };
           },
           claveSesion(sufijo) {
-            return `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_${sufijo}`;
+            return `smk_psicosensometrico_${cleanRutUrl || "SINRUT"}_${sessionId}_${sufijo}`;
           }
         };
       }
@@ -727,25 +728,40 @@
         ? window.SMKEnv.crearEntorno("psicosensometrico")
         : crearEnvFallback();
 
-      const usrPrevio = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
-      const identidadPrevia = typeof env.obtenerIdentidad === "function" ? env.obtenerIdentidad() : {};
-      const cleanRutEfectivo = (
-        urlParams.get("rut")
-        || identidadPrevia.rut
-        || usrPrevio.rut
-        || ""
-      ).replace(/[^0-9Kk]/g, "").toUpperCase();
-      const sesionBaseEfectiva = env.sessionId || usrPrevio.session || "";
-      const claveIdentidadSesion = `smk_psicosensometrico_${cleanRutEfectivo || "SINRUT"}_${sesionBaseEfectiva}_identidad`;
-      const identidadGuardada = parseJsonSafe(localStorage.getItem(claveIdentidadSesion))
-        || (usrPrevio.session === sesionBaseEfectiva && usrPrevio.verificado ? usrPrevio : null);
+      const sesionBaseEfectiva = sessionUrlParam || env.sessionId || "";
+      const usrGlobalPrevio = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"));
 
-      const evaluacionYaIniciada = Boolean(
-        identidadGuardada
-        || localStorage.getItem(`smk_psicosensometrico_${cleanRutEfectivo || "SINRUT"}_${sesionBaseEfectiva}_verificado`) === "true"
-        || localStorage.getItem(`sensometrika_ts_inicio_${cleanRutEfectivo || "SINRUT"}_${sesionBaseEfectiva}`)
-        || localStorage.getItem("sensometrika_modulos_rendidos")
-      );
+      function buscarIdentidadYaRegistrada() {
+        const rutsCandidatos = [];
+        if (cleanRutUrl) rutsCandidatos.push(cleanRutUrl);
+        if (usrGlobalPrevio && usrGlobalPrevio.rut) {
+          const cleanUsr = usrGlobalPrevio.rut.replace(/[^0-9Kk]/g, "").toUpperCase();
+          if (cleanUsr && !rutsCandidatos.includes(cleanUsr)) rutsCandidatos.push(cleanUsr);
+        }
+
+        for (const rClean of rutsCandidatos) {
+          const claveId = `smk_psicosensometrico_${rClean}_${sesionBaseEfectiva}_identidad`;
+          const dataId = parseJsonSafe(localStorage.getItem(claveId));
+          const verifFlag = localStorage.getItem(`smk_psicosensometrico_${rClean}_${sesionBaseEfectiva}_verificado`) === "true";
+          if (dataId && (dataId.registroCompletado || (verifFlag && dataId.verificado))) {
+            return dataId;
+          }
+        }
+
+        if (usrGlobalPrevio && (usrGlobalPrevio.registroCompletado || usrGlobalPrevio.verificado)) {
+          const cleanUsr = (usrGlobalPrevio.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+          const mismaSesion = !sesionBaseEfectiva || usrGlobalPrevio.session === sesionBaseEfectiva;
+          const mismoRut = !cleanRutUrl || cleanUsr === cleanRutUrl;
+          if (mismaSesion && mismoRut) {
+            return usrGlobalPrevio;
+          }
+        }
+        return null;
+      }
+
+      const identidadGuardada = buscarIdentidadYaRegistrada();
+      const evaluacionYaIniciada = Boolean(identidadGuardada);
+      const identidadPrevia = evaluacionYaIniciada ? identidadGuardada : {};
 
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
@@ -773,20 +789,20 @@
 
       const nombreInicial = (identidadGuardada && identidadGuardada.nombre)
         || (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "")
-        || (identidadPrevia.nombre && identidadPrevia.nombre !== "Evaluado" ? identidadPrevia.nombre : "");
+        || "";
       const rutInicial = (identidadGuardada && identidadGuardada.rut)
-        || (urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "")
-        || (identidadPrevia.rut && identidadPrevia.rut !== "--" ? identidadPrevia.rut : "");
+        || rutUrlParam
+        || "";
       const cargoInicial = (identidadGuardada && identidadGuardada.cargo)
         || (urlParams.get("cargo") ? decodeURIComponent(urlParams.get("cargo")) : "")
-        || (identidadPrevia.cargo && identidadPrevia.cargo !== "Operador"
-          ? identidadPrevia.cargo
-          : (sesionGuardada.cargo || localStorage.getItem("sensometrika_cargo") || ""));
+        || sesionGuardada.cargo
+        || localStorage.getItem("sensometrika_cargo")
+        || "";
       const empresaInicial = (identidadGuardada && identidadGuardada.empresa)
         || (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "")
-        || (identidadPrevia.empresa && identidadPrevia.empresa !== "Empresa Mandante"
-          ? identidadPrevia.empresa
-          : (sesionGuardada.empresa || localStorage.getItem("sensometrika_b2b_empresa") || ""));
+        || sesionGuardada.empresa
+        || localStorage.getItem("sensometrika_b2b_empresa")
+        || "";
 
       if (nombreInicial) inpNombre.value = nombreInicial;
       if (rutInicial) inpRut.value = rutInicial;
@@ -827,17 +843,19 @@
       const btnMedirLatencia = document.getElementById("btnMedirLatencia");
       const stripToquesLatencia = document.getElementById("stripToquesLatencia");
 
-      const claveLatencia = typeof env.claveSesion === "function"
-        ? env.claveSesion("latencia_ms")
-        : `smk_psicosensometrico_${(rutInicial || "SINRUT").replace(/[^0-9Kk]/g, "").toUpperCase()}_${env.sessionId}_latencia_ms`;
+      function obtenerClaveLatencia(rutStr) {
+        const clean = (rutStr || cleanRutUrl || "SINRUT").replace(/[^0-9Kk]/g, "").toUpperCase() || "SINRUT";
+        return `smk_psicosensometrico_${clean}_${sesionBaseEfectiva}_latencia_ms`;
+      }
 
-      let latenciaEquipoMs = parseInt(
-        (identidadGuardada && identidadGuardada.latenciaEquipoMs)
-        || identidadPrevia.latenciaEquipoMs
-        || localStorage.getItem(claveLatencia)
-        || "0",
-        10
-      ) || 0;
+      let latenciaEquipoMs = evaluacionYaIniciada
+        ? (parseInt(
+            (identidadGuardada && identidadGuardada.latenciaEquipoMs)
+            || localStorage.getItem(obtenerClaveLatencia(rutInicial))
+            || "0",
+            10
+          ) || 0)
+        : 0;
 
       let muestreoActivo = false;
       let medicionBloqueada = false;
@@ -973,7 +991,7 @@
         const promedioValidos = Math.round(validos.reduce((a, b) => a + b, 0) / validos.length);
         latenciaEquipoMs = promedioValidos;
 
-        localStorage.setItem(claveLatencia, String(latenciaEquipoMs));
+        localStorage.setItem(obtenerClaveLatencia(inpRut.value), String(latenciaEquipoMs));
         pintarLatenciaBloqueada(latenciaEquipoMs, muestrasToque);
       }
 
@@ -1068,7 +1086,7 @@
       const canvasFirma = document.getElementById("canvasFirma");
       const ctxFirma = canvasFirma.getContext("2d");
       const btnLimpiarFirma = document.getElementById("btnLimpiarFirma");
-      const firmaPrevia = (identidadGuardada && identidadGuardada.firma) || identidadPrevia.firma || "";
+      const firmaPrevia = evaluacionYaIniciada && identidadGuardada ? (identidadGuardada.firma || "") : "";
       let dibujando = false;
       let tieneFirma = Boolean(firmaPrevia);
 
@@ -1193,13 +1211,13 @@
 
         const firmaUrl = (evaluacionYaIniciada && identidadGuardada && identidadGuardada.firma)
           ? identidadGuardada.firma
-          : (tieneFirma ? canvasFirma.toDataURL("image/png") : firmaPrevia);
+          : (tieneFirma ? canvasFirma.toDataURL("image/png") : (identidadPrevia.firma || ""));
 
         const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
 
         const cleanNuevoRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
-        const sesionId = (env.sessionId && env.sessionId.includes(cleanNuevoRut))
-          ? env.sessionId
+        const sesionId = (sesionBaseEfectiva && sesionBaseEfectiva.includes(cleanNuevoRut))
+          ? sesionBaseEfectiva
           : `SESION_PSICO_${cleanNuevoRut || "EVAL"}_${Date.now()}`;
 
         const baseClaveSesion = `smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionId}`;
@@ -1223,6 +1241,7 @@
           firma: firmaUrl,
           consentimiento: true,
           verificado: true,
+          registroCompletado: true,
           fechaRegistro: (identidadGuardada && identidadGuardada.fechaRegistro) || nowTs,
           ultimoReingresoBiometrico: evaluacionYaIniciada ? nowTs : ""
         };
