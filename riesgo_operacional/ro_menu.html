@@ -429,7 +429,7 @@
     <div class="guia-modal">
       <div>
         <div class="guia-kicker" id="guiaROKicker">INDUCCIÓN OPERATIVA • RIESGO OPERACIONAL (RO)</div>
-        <div class="guia-titulo" id="guiaROTítulo">Cómo ejecutar las pruebas de su cargo</div>
+        <div class="guia-titulo" id="guiaROTitulo">Cómo ejecutar las pruebas de su cargo</div>
         <div class="guia-sub" id="guiaROSub">
           Estas pruebas evalúan competencias críticas para prevenir incidentes en faena, conducción y operación según su cargo asignado.
         </div>
@@ -627,63 +627,79 @@
 
       const params = new URLSearchParams(window.location.search);
       const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
+      const bioGuardada = parseJsonSafe(localStorage.getItem("smk_ro_biometria")) || {};
       const empresaGuardada = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || {};
       const alcanceGuardado = parseJsonSafe(localStorage.getItem("smk_ro_alcance_empresa")) || {};
 
+      const rutUrl = params.get("rut") ? decodeURIComponent(params.get("rut")) : "";
+      const cleanRutUrl = rutUrl.replace(/[^0-9Kk]/g, "").toUpperCase();
+      const sessionUrl = (params.get("session") || "").trim();
+
+      const trabValido = Boolean(
+        trabGuardado
+        && (!sessionUrl || !trabGuardado.sessionId || trabGuardado.sessionId === sessionUrl)
+        && (!cleanRutUrl || !(trabGuardado.rut || "").trim() || (trabGuardado.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() === cleanRutUrl)
+      );
+
       const nombre = (params.get("nombre") ? decodeURIComponent(params.get("nombre")) : "")
-        || trabGuardado.nombre
+        || (trabValido ? trabGuardado.nombre : "")
         || "Evaluado Operacional";
-      const rut = (params.get("rut") ? decodeURIComponent(params.get("rut")) : "")
-        || trabGuardado.rut
+      const rut = rutUrl
+        || (trabValido ? trabGuardado.rut : "")
         || "--";
+      const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
       const empresa = (params.get("empresa") ? decodeURIComponent(params.get("empresa")) : "")
-        || trabGuardado.empresa
+        || (trabValido ? trabGuardado.empresa : "")
         || empresaGuardada.empresa
         || alcanceGuardado.empresa
         || "Empresa Mandante";
       const correoApr = (
         params.get("correo_apr")
-        || trabGuardado.correoEncargado
+        || (trabValido ? trabGuardado.correoEncargado : "")
         || alcanceGuardado.correo
         || localStorage.getItem("smk_ro_correo_encargado")
         || ""
       ).trim();
-      const token = params.get("token") || trabGuardado.token || "";
-      const modeParam = params.get("mode") || trabGuardado.mode || "";
-      const inviteIdParam = params.get("invite_id") || trabGuardado.invite_id || "";
-      const blocksParam = params.get("blocks") || trabGuardado.blocks || "";
-      const maxModParam = params.get("max_mod") || trabGuardado.max_mod || "";
+      const token = params.get("token") || (trabValido ? trabGuardado.token : "") || "";
+      const modeParam = params.get("mode") || (trabValido ? trabGuardado.mode : "") || "";
+      const inviteIdParam = params.get("invite_id") || (trabValido ? trabGuardado.invite_id : "") || "";
+      const blocksParam = params.get("blocks") || (trabValido ? trabGuardado.blocks : "") || "";
+      const maxModParam = params.get("max_mod") || (trabValido ? trabGuardado.max_mod : "") || "";
 
-      const sessionId = params.get("session")
+      const sessionId = sessionUrl
         || inviteIdParam
-        || trabGuardado.sessionId
+        || (trabValido ? trabGuardado.sessionId : "")
         || localStorage.getItem("smk_ro_session")
-        || `SESION_RO_${Date.now()}`;
+        || `SESION_RO_${cleanRut || Date.now()}`;
 
       const rawCargoEntrada = params.get("cargo")
-        || trabGuardado.cargo
+        || (trabValido ? trabGuardado.cargo : "")
         || localStorage.getItem("smk_ro_cargo")
         || "conductor_forestal";
 
       const cargoSlug = resolverCargoSlug(rawCargoEntrada) || "conductor_forestal";
       const cfgCargo = CATALOGO_CARGOS[cargoSlug] || CATALOGO_CARGOS.conductor_forestal;
 
-      // Sincroniza estado canónico en localStorage para todo el circuito RO
+      const fotoSesion = (trabValido && trabGuardado.foto)
+        || (trabValido && trabGuardado.fotoBase64)
+        || ((bioGuardada && (!bioGuardada.sessionId || bioGuardada.sessionId === sessionId) && (!cleanRut || !(bioGuardada.rut || "").trim() || (bioGuardada.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() === cleanRut)) ? (bioGuardada.foto || "") : "");
+
       localStorage.setItem("smk_ro_session", sessionId);
       localStorage.setItem("smk_ro_cargo", cargoSlug);
       localStorage.setItem("smk_ro_trabajador", JSON.stringify({
-        ...trabGuardado,
+        ...(trabValido ? trabGuardado : {}),
         nombre,
         rut,
         empresa,
         cargo: cargoSlug,
         sessionId,
-        token: token || trabGuardado.token || "",
-        mode: modeParam || trabGuardado.mode || "",
-        invite_id: inviteIdParam || trabGuardado.invite_id || "",
-        blocks: blocksParam || trabGuardado.blocks || "",
-        max_mod: maxModParam || trabGuardado.max_mod || "",
-        correoEncargado: correoApr || trabGuardado.correoEncargado || ""
+        foto: fotoSesion,
+        token: token || (trabValido ? trabGuardado.token : "") || "",
+        mode: modeParam || (trabValido ? trabGuardado.mode : "") || "",
+        invite_id: inviteIdParam || (trabValido ? trabGuardado.invite_id : "") || "",
+        blocks: blocksParam || (trabValido ? trabGuardado.blocks : "") || "",
+        max_mod: maxModParam || (trabValido ? trabGuardado.max_mod : "") || "",
+        correoEncargado: correoApr || (trabValido ? trabGuardado.correoEncargado : "") || ""
       }));
 
       function construirParamsBase() {
@@ -712,7 +728,7 @@
         return `?${q.toString()}`;
       }
 
-      const keyGuiaRO = `smk_ro_guia_${sessionId}`;
+      const keyGuiaRO = `smk_ro_guia_${cleanRut || "SINRUT"}_${sessionId}`;
 
       window.toggleBotonGuiaRO = function () {
         const chk = document.getElementById("chkConfirmaGuiaRO");
@@ -723,7 +739,7 @@
       window.abrirGuiaRO = function (forzar = false) {
         if (!forzar && localStorage.getItem(keyGuiaRO) === "true") return;
         document.getElementById("guiaROKicker").textContent = `${String(empresa).toUpperCase()} • ${cfgCargo.corto.toUpperCase()}`;
-        document.getElementById("guiaROTítulo").textContent = `Hola ${String(nombre).toUpperCase()}, guía para su cargo`;
+        document.getElementById("guiaROTitulo").textContent = `Hola ${String(nombre).toUpperCase()}, guía para su cargo`;
         document.getElementById("guiaROSub").textContent =
           `Su perfil (${cfgCargo.titulo}) contempla ${cfgCargo.modulos.length} módulos enfocados en la prevención de riesgos operacionales.`;
         document.getElementById("guiaROModulos").textContent =
@@ -783,9 +799,8 @@
       });
 
       const avatarBox = document.getElementById("avatarBox");
-      const foto = trabGuardado.foto || trabGuardado.fotoBase64 || localStorage.getItem("sensometrika_foto_trabajador") || "";
-      if (foto && foto.startsWith("data:image")) {
-        avatarBox.innerHTML = `<img src="${foto}" alt="${nombre}">`;
+      if (fotoSesion && fotoSesion.startsWith("data:image")) {
+        avatarBox.innerHTML = `<img src="${fotoSesion}" alt="${nombre}">`;
       } else {
         const iniciales = nombre.split(/\s+/).slice(0, 2).map((p) => p[0] || "").join("").toUpperCase() || "RO";
         avatarBox.textContent = iniciales;
@@ -806,7 +821,10 @@
 
       function estaCompletado(modId) {
         const obj = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_${modId}`));
-        return Boolean(obj && (obj.completado === true || obj.estado === "completado"));
+        if (!obj || (!obj.completado && obj.estado !== "completado")) return false;
+        if (obj.sessionId && obj.sessionId !== sessionId) return false;
+        if (cleanRut && obj.rut && String(obj.rut).replace(/[^0-9Kk]/g, "").toUpperCase() !== cleanRut) return false;
+        return true;
       }
 
       function renderModulos() {

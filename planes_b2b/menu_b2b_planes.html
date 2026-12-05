@@ -295,12 +295,21 @@
             overflow-y: auto;
         }
 
+        .guia-modal.aviso-modal {
+            max-width: 390px;
+            border-color: rgba(245, 158, 11, 0.55);
+        }
+
         .guia-kicker {
             font-size: 0.68rem;
             font-weight: 800;
             text-transform: uppercase;
             letter-spacing: 1px;
             color: var(--azul-destacado);
+        }
+
+        .guia-modal.aviso-modal .guia-kicker {
+            color: #fbbf24;
         }
 
         .guia-titulo {
@@ -389,6 +398,17 @@
 </head>
 <body>
 
+    <div id="avisoSimuladorMenu" class="guia-overlay" aria-modal="true" role="dialog">
+        <div class="guia-modal aviso-modal">
+            <div>
+                <div class="guia-kicker">AVISO DEL SIMULADOR</div>
+                <div class="guia-titulo" style="margin-top: 4px;">Módulos Pendientes</div>
+            </div>
+            <p id="txtAvisoSimuladorMenu" class="guia-sub"></p>
+            <button type="button" class="btn-continuar-guia" onclick="cerrarAvisoMenu()">ENTENDIDO</button>
+        </div>
+    </div>
+
     <div id="guiaPreviaTrabajador" class="guia-overlay" aria-modal="true" role="dialog">
         <div class="guia-modal">
             <div>
@@ -471,6 +491,18 @@
             });
         })();
 
+        function mostrarAvisoMenu(mensaje) {
+            const modal = document.getElementById('avisoSimuladorMenu');
+            const txt = document.getElementById('txtAvisoSimuladorMenu');
+            if (txt) txt.textContent = mensaje;
+            if (modal) modal.classList.add('visible');
+        }
+
+        function cerrarAvisoMenu() {
+            const modal = document.getElementById('avisoSimuladorMenu');
+            if (modal) modal.classList.remove('visible');
+        }
+
         const urlParams = new URLSearchParams(window.location.search);
         localStorage.removeItem('sensometrika_b2c_mode');
 
@@ -514,7 +546,6 @@
         const rutEvaluado = urlParams.get('rut') || usrPsico.rut || datosUsuario.rut || localStorage.getItem('sensometrika_rut_activo') || '12345678-K';
         const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase();
 
-        // Cada enlace enviado o intento nuevo genera una sesión independiente (incluso si se repite el RUT)
         const sessionEnUrl = (urlParams.get('session') || '').trim();
         const forzarNuevaSesion = urlParams.has('nueva') || urlParams.has('reeval') || urlParams.has('nuevo_intento');
         const firmaEnlace = `${cleanRut}|${planActivo}|${tokenB2B}`;
@@ -524,13 +555,10 @@
 
         let sessionId = '';
         if (sessionEnUrl && !forzarNuevaSesion) {
-            // Regreso desde un módulo dentro de la evaluación actual
             sessionId = sessionEnUrl;
         } else if (!forzarNuevaSesion && tabSessionGuardada && tabFirmaGuardada === firmaEnlace && (!tokenB2B || tokenB2B === ultimoTokenUsado)) {
-            // Recarga de la misma pestaña en curso
             sessionId = tabSessionGuardada;
         } else {
-            // Nuevo enlace enviado o nueva evaluación: sesión limpia e independiente
             sessionId = `SESION_B2B_${cleanRut}_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
             localStorage.removeItem('sensometrika_modulos_rendidos');
         }
@@ -580,11 +608,8 @@
         document.getElementById('lblRutCargo').textContent = `RUT: ${rutEvaluado} | Cargo: ${cargoLimpio}`;
         document.getElementById('lblPlanBadge').textContent = `EVALUACIÓN B2B • PLAN ${planActivo === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planActivo}`;
 
-        const fotoGuardada = usrPsico.foto
-            || localStorage.getItem(`sensometrika_foto_${cleanRut}_${sessionId}`)
-            || localStorage.getItem(`sensometrika_foto_${cleanRut}`)
-            || localStorage.getItem('sensometrika_cp1_img')
-            || localStorage.getItem('sensometrika_foto_identidad');
+        const fotoGuardada = localStorage.getItem(`sensometrika_foto_${cleanRut}_${sessionId}`)
+            || (usrPsico && usrPsico.session === sessionId && (usrPsico.rut || '').replace(/[^0-9Kk]/g, '').toUpperCase() === cleanRut ? usrPsico.foto : '');
         if (fotoGuardada && fotoGuardada.length > 50) {
             document.getElementById('imgAvatar').src = fotoGuardada;
         }
@@ -662,37 +687,15 @@
                 const raw = localStorage.getItem(key);
                 if (raw !== null) {
                     try {
-                        return JSON.parse(raw);
+                        const parsed = JSON.parse(raw);
+                        if (parsed && (!parsed.session || parsed.session === sessionId)) {
+                            return parsed;
+                        }
                     } catch (e) {
                         return { ejecutado: true };
                     }
                 }
             }
-
-            const clavesGenericas = [
-                `sensometrika_${nombreModulo}_${cleanRut}`,
-                `sensometrika_last_${nombreModulo}_${cleanRut}`,
-                `sensometrika_${nombreModulo}`
-            ];
-
-            for (const key of clavesGenericas) {
-                const raw = localStorage.getItem(key);
-                if (raw !== null) {
-                    try {
-                        const parsed = JSON.parse(raw);
-                        if (parsed && parsed.session === sessionId) {
-                            return parsed;
-                        }
-                    } catch (e) {}
-                }
-            }
-
-            try {
-                const rendidos = JSON.parse(localStorage.getItem('sensometrika_modulos_rendidos') || '{}');
-                if (rendidos && rendidos[nombreModulo] === true) {
-                    return { ejecutado: true };
-                }
-            } catch (e) {}
 
             return null;
         }
@@ -789,7 +792,7 @@
         async function navegarAInforme() {
             if (obligatoriosCompletados < obligatoriosTotal) {
                 const etiquetaPlan = planActivo === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planActivo;
-                alert(`Aún faltan ${obligatoriosTotal - obligatoriosCompletados} módulo(s) obligatorio(s) del Plan ${etiquetaPlan} por completar antes de emitir el certificado pericial.`);
+                mostrarAvisoMenu(`Aún faltan ${obligatoriosTotal - obligatoriosCompletados} módulo(s) obligatorio(s) del Plan ${etiquetaPlan} por completar antes de emitir el certificado pericial.`);
                 return;
             }
             localStorage.removeItem('sensometrika_b2c_mode');
