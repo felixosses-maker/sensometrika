@@ -19,6 +19,9 @@ function normalizarListaModulos(modulosRaw, fallbackTexto) {
 
 function describirPlanB2B(planRaw) {
   const p = String(planRaw || 'BASICO').toUpperCase();
+  if (p.includes('RIESGO')) {
+    return { codigo: 'RIESGO_OPERACIONAL', etiqueta: 'Evaluación de Riesgo Operacional (B2B)' };
+  }
   if (p.includes('PSICO') || p.includes('SENSOMETRICO')) {
     return { codigo: 'PSICOSENSOMETRICO', etiqueta: 'Evaluación Psicosensométrica por Perfil (B2B)' };
   }
@@ -32,6 +35,23 @@ function describirPlanB2B(planRaw) {
     return { codigo: 'PLUS', etiqueta: 'Plan Plus Laboral (Evaluación Sensométrica B2B)' };
   }
   return { codigo: 'BASICO', etiqueta: 'Plan Básico Laboral (Evaluación Sensométrica B2B)' };
+}
+
+function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
+  if (tipo === 'riesgo_operacional' || tipo === 'dashboard_riesgo_operacional') return true;
+  const combinado = [
+    plan,
+    planNombre,
+    detalles && detalles.plan,
+    detalles && detalles.planId,
+    detalles && detalles.nombrePlan,
+    detalles && detalles.env,
+    enlaceEntrante
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toUpperCase();
+  return combinado.includes('RIESGO_OPERACIONAL') || combinado.includes('RIESGO OPERACIONAL') || combinado.includes('RIESGO');
 }
 
 function esContextoPsicosensometrico({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
@@ -219,12 +239,12 @@ module.exports = async (req, res) => {
       nombreApr ||
       nombreTrabajador ||
       nombre ||
-      (tipo === 'b2b' || tipo === 'b2b_apr_acceso' || tipo === 'b2b_acceso' || tipo === 'consola_empresa'
+      (tipo === 'b2b' || tipo === 'b2b_apr_acceso' || tipo === 'b2b_acceso' || tipo === 'consola_empresa' || tipo === 'riesgo_operacional'
         ? 'Supervisión Técnica'
         : 'Evaluado');
     const rutFinal = rutTrabajador || rut || (detalles && detalles.rutTrabajador) || 'N/A';
 
-    const esFlujoPsico = esContextoPsicosensometrico({
+    const esFlujoRiesgo = esContextoRiesgoOperacional({
       tipo,
       plan,
       planNombre,
@@ -232,7 +252,18 @@ module.exports = async (req, res) => {
       enlaceEntrante
     });
 
+    const esFlujoPsico =
+      !esFlujoRiesgo &&
+      esContextoPsicosensometrico({
+        tipo,
+        plan,
+        planNombre,
+        detalles,
+        enlaceEntrante
+      });
+
     const esFlujoB2B =
+      esFlujoRiesgo ||
       tipo === 'b2b' ||
       tipo === 'b2b_apr_acceso' ||
       tipo === 'b2b_acceso' ||
@@ -290,7 +321,19 @@ module.exports = async (req, res) => {
       }
 
       if (tipoToken === 'b2b') {
-        if (esFlujoPsico) {
+        if (esFlujoRiesgo) {
+          const qsRiesgo = new URLSearchParams({
+            token: generatedToken,
+            ...(empresa ? { empresa: String(empresa) } : {}),
+            ...(rutEmpresa ? { rut: String(rutEmpresa) } : {}),
+            ...(destinatarioNombre ? { apr: String(destinatarioNombre) } : {}),
+            ...(correoFinal ? { correo: correoFinal } : {}),
+            ...(plan || planNombre ? { plan: String(plan || planNombre) } : {}),
+            ...(cupos ? { cupos: String(cupos) } : {}),
+            ...(codigoEmpresa || codigo ? { orden: String(codigoEmpresa || codigo) } : {})
+          });
+          enlaceFinal = `${cleanDomain}/riesgo_operacional/dashboard_empresa.html?${qsRiesgo.toString()}`;
+        } else if (esFlujoPsico) {
           const qsPsico = new URLSearchParams({
             token: generatedToken,
             ...(empresa ? { empresa: String(empresa) } : {}),
@@ -398,14 +441,22 @@ module.exports = async (req, res) => {
         </body>
         </html>
       `;
-    } else if (tipo === 'b2b' || tipo === 'b2b_apr_acceso' || tipo === 'b2b_acceso' || tipo === 'consola_empresa') {
+    } else if (
+      esFlujoRiesgo ||
+      tipo === 'b2b' ||
+      tipo === 'b2b_apr_acceso' ||
+      tipo === 'b2b_acceso' ||
+      tipo === 'consola_empresa'
+    ) {
       const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
       const planTexto = planNombre || describirPlanB2B(plan).etiqueta;
       const codigoFinal = codigoEmpresa || codigo || 'SENSE-B2B-ACTIVO';
       const docSiiTexto = tipoDocumento === 'BOLETA' ? 'Boleta Electrónica (DTE 39)' : 'Factura Electrónica (DTE 33)';
       const totalTexto = montoTotal || monto || 'Confirmado';
-      const nombreConsola = esFlujoPsico ? 'Consola de Evaluación Psicosensométrica de Empresa' : 'Consola Empresa B2B';
+      const nombreConsola = esFlujoRiesgo
+        ? 'Dashboard de Empresa (Riesgo Operacional)'
+        : (esFlujoPsico ? 'Consola de Evaluación Psicosensométrica de Empresa' : 'Consola Empresa B2B');
 
       asunto = customSubject || `${nombreConsola} Activada: ${razonSocial} (${codigoFinal}) — Sensometrika`;
       htmlContent = `
