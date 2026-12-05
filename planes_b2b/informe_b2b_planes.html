@@ -138,13 +138,44 @@
             overflow: hidden;
             border: 1px solid #cbd5e1;
             background-color: #0f172a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
 
         .biometric-img {
             width: 100%;
             height: 100%;
             object-fit: cover;
-            display: block;
+            display: none;
+        }
+
+        .biometric-placeholder {
+            width: 100%;
+            height: 100%;
+            padding: 10px 8px 22px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            gap: 5px;
+            background: linear-gradient(180deg, #f1f5f9 0%, #e2e8f0 100%);
+            color: #475569;
+        }
+
+        .biometric-placeholder-icon {
+            font-size: 1.25rem;
+            line-height: 1;
+            opacity: 0.75;
+        }
+
+        .biometric-placeholder-text {
+            font-size: 0.48rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            line-height: 1.25;
+            color: #475569;
         }
 
         .biometric-tag {
@@ -157,6 +188,10 @@
             text-align: center;
             padding: 2px 0;
             text-transform: uppercase;
+        }
+
+        .biometric-tag.tag-pend {
+            background: rgba(100, 116, 139, 0.92);
         }
 
         .sensor-telemetry-box {
@@ -255,6 +290,7 @@
         .firma-box { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
         .firma-graphic-box { height: 40px; display: flex; align-items: center; justify-content: center; width: 100%; }
         .firma-graphic-img { max-height: 38px; width: auto; object-fit: contain; }
+        .firma-pendiente-txt { font-size: 0.48rem; color: #94a3b8; font-style: italic; font-weight: 600; }
         .linea-firma { width: 85%; border-top: 1px solid #0f172a; margin-top: 2px; }
         .firma-label { font-size: 0.55rem; font-weight: 800; color: #0f172a; margin-top: 2px; }
         .firma-sub { font-size: 0.50rem; color: #64748b; }
@@ -340,7 +376,7 @@
                 <div style="display: flex; justify-content: space-between;" class="mt-1">
                     <div class="ficha-item">
                         <span class="ficha-label">INICIO SESIÓN</span>
-                        <span class="ficha-val text-sky-600" id="lblFechaInicio">--</span>
+                        <span class="ficha-val text-sky-600" id="lblFechaInicio">Pendiente de ingreso</span>
                     </div>
                     <div class="ficha-item">
                         <span class="ficha-label">TÉRMINO SESIÓN</span>
@@ -349,9 +385,13 @@
                 </div>
             </div>
 
-            <div class="biometric-box">
-                <img id="imgBiometrica" src="../sensometrika.jpg" alt="Biometría" class="biometric-img">
-                <div class="biometric-tag">VALIDACIÓN FACIAL</div>
+            <div class="biometric-box" id="boxBiometria">
+                <img id="imgBiometrica" alt="Biometría" class="biometric-img">
+                <div id="placeholderBiometria" class="biometric-placeholder">
+                    <span class="biometric-placeholder-icon">🪪</span>
+                    <span class="biometric-placeholder-text">Sin ingreso / Validación facial pendiente</span>
+                </div>
+                <div class="biometric-tag tag-pend" id="tagBiometria">VALIDACIÓN PENDIENTE</div>
             </div>
         </div>
 
@@ -396,8 +436,9 @@
 
         <div class="firmas-container">
             <div class="firma-box">
-                <div class="firma-graphic-box">
-                    <img id="imgFirmaTrabajador" src="" alt="Firma" class="firma-graphic-img">
+                <div class="firma-graphic-box" id="boxFirmaTrabajador">
+                    <img id="imgFirmaTrabajador" alt="Firma" class="firma-graphic-img" style="display: none;">
+                    <span id="lblFirmaPendiente" class="firma-pendiente-txt">Pendiente de ingreso</span>
                 </div>
                 <div class="linea-firma"></div>
                 <div class="firma-label" id="lblFirmaNombre">NOMBRE TRABAJADOR</div>
@@ -442,6 +483,9 @@
         const rawEmpresa = urlParams.get('empresa') || usrPsico.empresa || datosUsuario.empresa || localStorage.getItem('sensometrika_empresa_activo') || localStorage.getItem('sensometrika_b2b_empresa') || 'EMPRESA MANDANTE';
         const cleanRut = rawRut.replace(/[^0-9Kk]/g, '').toUpperCase();
         const sessionId = urlParams.get('session') || inviteIdParam || localStorage.getItem('sensometrika_session_activa') || `SESION_B2B_${cleanRut}_${Date.now()}`;
+
+        const usrPsicoRut = String(usrPsico.rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+        const usrPsicoCoincide = Boolean(cleanRut) && usrPsicoRut === cleanRut && (!usrPsico.session || usrPsico.session === sessionId);
 
         const correoEncargadoAPR = (
             urlParams.get('correo_apr') ||
@@ -593,7 +637,7 @@
                         const parsed = JSON.parse(raw);
                         if (parsed && typeof parsed === 'object') {
                             const item = Array.isArray(parsed) ? parsed[parsed.length - 1] : parsed;
-                            if (item && (esModoInvite || !item.session || item.session === sessionId)) {
+                            if (item && (esModoInvite || item.session === sessionId)) {
                                 return item;
                             }
                         }
@@ -873,8 +917,8 @@
             document.getElementById('lblFirmaNombre').textContent = decodeURIComponent(rawNombre).toUpperCase();
 
             const latenciaMedida = urlParams.get('latenciaMs')
-                || usrPsico.latenciaEquipoMs
-                || localStorage.getItem('sensometrika_latencia_ms')
+                || (usrPsicoCoincide ? usrPsico.latenciaEquipoMs : null)
+                || localStorage.getItem(`sensometrika_latencia_ms_${cleanRut}_${sessionId}`)
                 || localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_latencia_ms`);
             if (latenciaMedida) {
                 document.getElementById('lblLatencia').textContent = `${latenciaMedida} ms (Calibrada)`;
@@ -889,52 +933,6 @@
                     if (parsedSensor.precision) document.getElementById('lblPrecisionSensor').textContent = parsedSensor.precision;
                 } catch (e) {}
             }
-
-            const keyTsInicio = `sensometrika_ts_inicio_${cleanRut}_${sessionId}`;
-            const keyTsTermino = `sensometrika_ts_termino_${cleanRut}_${sessionId}`;
-
-            let tsInicio = localStorage.getItem(keyTsInicio);
-            if (!tsInicio) {
-                tsInicio = Date.now().toString();
-                localStorage.setItem(keyTsInicio, tsInicio);
-            }
-            let tsTermino = localStorage.getItem(keyTsTermino) || localStorage.getItem(`sensometrika_ts_fin_${cleanRut}_${sessionId}`);
-
-            const formatFecha = (ts) => {
-                if (!ts) return '--';
-                const d = new Date(parseInt(ts, 10));
-                return `${d.getDate().toString().padStart(2, '0')}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getFullYear()} ${d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}`;
-            };
-
-            document.getElementById('lblFechaInicio').textContent = formatFecha(tsInicio);
-
-            const keyFolio = `sensometrika_folio_${cleanRut}_${sessionId}`;
-            let folioCert = localStorage.getItem(keyFolio);
-            if (!folioCert) {
-                folioCert = `SMK-B2B-${planActivo}-${cleanRut.substring(0, 6)}-${Math.floor(Math.random() * 899 + 100)}`;
-                localStorage.setItem(keyFolio, folioCert);
-            }
-
-            const imgBio = document.getElementById('imgBiometrica');
-            const fotoGuardada = usrPsico.foto
-                || localStorage.getItem(`sensometrika_foto_${cleanRut}_${sessionId}`)
-                || localStorage.getItem(`sensometrika_foto_${cleanRut}`)
-                || localStorage.getItem('sensometrika_cp1_img')
-                || localStorage.getItem('sensometrika_foto_identidad');
-            if (fotoGuardada && fotoGuardada.length > 50) {
-                imgBio.src = fotoGuardada;
-            } else {
-                imgBio.onerror = () => {
-                    if (imgBio.src.includes('../sensometrika.jpg')) imgBio.src = 'sensometrika.jpg';
-                    else imgBio.style.display = 'none';
-                };
-            }
-
-            const firmaGuardada = usrPsico.firma
-                || localStorage.getItem(`sensometrika_firma_${cleanRut}_${sessionId}`)
-                || localStorage.getItem(`sensometrika_firma_${cleanRut}`);
-            const svgFirmaRespaldo = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60"><path d="M 15 35 Q 35 15, 65 30 T 105 18 T 155 38 Q 175 48, 185 25" fill="none" stroke="%230f172a" stroke-width="2" stroke-linecap="round"/></svg>`;
-            document.getElementById('imgFirmaTrabajador').src = (firmaGuardada && firmaGuardada.startsWith('data:image')) ? firmaGuardada : svgFirmaRespaldo;
 
             const modulosParrilla = [
                 { key: 'reactimetro', title: '1. Reactímetro Simple ⚡', est: 'Reacción ≤ 400ms', minPlan: 'BASICO' },
@@ -1011,6 +1009,90 @@
                 tbody.appendChild(tr);
             });
 
+            const fotoGuardada = (usrPsicoCoincide ? usrPsico.foto : null)
+                || localStorage.getItem(`sensometrika_foto_${cleanRut}_${sessionId}`)
+                || (evaluadosObligatorios > 0 ? localStorage.getItem(`sensometrika_foto_${cleanRut}`) : null);
+
+            const firmaGuardada = (usrPsicoCoincide ? usrPsico.firma : null)
+                || localStorage.getItem(`sensometrika_firma_${cleanRut}_${sessionId}`)
+                || (evaluadosObligatorios > 0 ? localStorage.getItem(`sensometrika_firma_${cleanRut}`) : null);
+
+            const keyTsInicio = `sensometrika_ts_inicio_${cleanRut}_${sessionId}`;
+            const keyTsTermino = `sensometrika_ts_termino_${cleanRut}_${sessionId}`;
+            const tsInicioGuardado = localStorage.getItem(keyTsInicio);
+            const tieneIngresoConfirmado = Boolean(tsInicioGuardado) || Boolean(fotoGuardada && fotoGuardada.length > 50) || evaluadosObligatorios > 0 || esModoInvite;
+
+            let tsInicio = tsInicioGuardado;
+            if (!tsInicio && tieneIngresoConfirmado) {
+                tsInicio = Date.now().toString();
+                localStorage.setItem(keyTsInicio, tsInicio);
+            }
+            let tsTermino = localStorage.getItem(keyTsTermino) || localStorage.getItem(`sensometrika_ts_fin_${cleanRut}_${sessionId}`);
+
+            const formatFecha = (ts) => {
+                if (!ts) return 'Pendiente de ingreso';
+                const d = new Date(parseInt(ts, 10));
+                if (isNaN(d.getTime())) return 'Pendiente de ingreso';
+                return `${d.getDate().toString().padStart(2, '0')}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getFullYear()} ${d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}`;
+            };
+
+            document.getElementById('lblFechaInicio').textContent = tieneIngresoConfirmado ? formatFecha(tsInicio) : 'Pendiente de ingreso';
+
+            const keyFolio = `sensometrika_folio_${cleanRut}_${sessionId}`;
+            let folioCert = localStorage.getItem(keyFolio);
+            if (!folioCert) {
+                folioCert = `SMK-B2B-${planActivo}-${cleanRut.substring(0, 6)}-${Math.floor(Math.random() * 899 + 100)}`;
+                localStorage.setItem(keyFolio, folioCert);
+            }
+
+            const imgBio = document.getElementById('imgBiometrica');
+            const placeholderBio = document.getElementById('placeholderBiometria');
+            const tagBio = document.getElementById('tagBiometria');
+
+            if (tieneIngresoConfirmado && fotoGuardada && fotoGuardada.length > 50) {
+                imgBio.src = fotoGuardada;
+                imgBio.style.display = 'block';
+                if (placeholderBio) placeholderBio.style.display = 'none';
+                if (tagBio) {
+                    tagBio.textContent = 'VALIDACIÓN FACIAL';
+                    tagBio.classList.remove('tag-pend');
+                }
+                imgBio.onerror = () => {
+                    imgBio.style.display = 'none';
+                    if (placeholderBio) placeholderBio.style.display = 'flex';
+                    if (tagBio) {
+                        tagBio.textContent = 'VALIDACIÓN PENDIENTE';
+                        tagBio.classList.add('tag-pend');
+                    }
+                };
+            } else {
+                imgBio.removeAttribute('src');
+                imgBio.style.display = 'none';
+                if (placeholderBio) placeholderBio.style.display = 'flex';
+                if (tagBio) {
+                    tagBio.textContent = 'VALIDACIÓN PENDIENTE';
+                    tagBio.classList.add('tag-pend');
+                }
+            }
+
+            const imgFirma = document.getElementById('imgFirmaTrabajador');
+            const lblFirmaPend = document.getElementById('lblFirmaPendiente');
+            const svgFirmaRespaldo = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60"><path d="M 15 35 Q 35 15, 65 30 T 105 18 T 155 38 Q 175 48, 185 25" fill="none" stroke="%230f172a" stroke-width="2" stroke-linecap="round"/></svg>`;
+
+            if (firmaGuardada && firmaGuardada.startsWith('data:image')) {
+                imgFirma.src = firmaGuardada;
+                imgFirma.style.display = 'block';
+                if (lblFirmaPend) lblFirmaPend.style.display = 'none';
+            } else if (tieneIngresoConfirmado) {
+                imgFirma.src = svgFirmaRespaldo;
+                imgFirma.style.display = 'block';
+                if (lblFirmaPend) lblFirmaPend.style.display = 'none';
+            } else {
+                imgFirma.removeAttribute('src');
+                imgFirma.style.display = 'none';
+                if (lblFirmaPend) lblFirmaPend.style.display = 'inline';
+            }
+
             const boxDictamen = document.getElementById('boxDictamen');
             const lblEstadoVigencia = document.getElementById('lblEstadoVigencia');
             const cargoFormateado = decodeURIComponent(rawCargo).toUpperCase();
@@ -1037,6 +1119,18 @@
                 `;
                 lblEstadoVigencia.textContent = "DEMO INTERACTIVA B2B";
                 lblEstadoVigencia.className = "vigencia-green";
+            } else if (!tieneIngresoConfirmado && evaluadosObligatorios === 0) {
+                estadoGlobalQr = 'PENDIENTE_INGRESO';
+                boxDictamen.className = "banner-dictamen dictamen-pendiente";
+                boxDictamen.innerHTML = `
+                    ⏳ ESTADO: PENDIENTE DE INGRESO DEL TRABAJADOR
+                    <div style="font-size: 0.52rem; font-weight: 600; margin-top: 2px;">
+                        El trabajador aún no ha iniciado su sesión ni completado su validación facial (${totalObligatoriosPlan} módulos por rendir).
+                    </div>
+                `;
+                lblEstadoVigencia.textContent = "PENDIENTE DE INGRESO";
+                lblEstadoVigencia.className = "vigencia-orange";
+                document.getElementById('lblFechaTermino').textContent = "--";
             } else if (modulosReprobados.length > 0 && sesionCompleta) {
                 if (!tsTermino) {
                     tsTermino = Date.now().toString();
