@@ -164,6 +164,11 @@
             transition: all 0.2s;
         }
 
+        .modulo-item.ejecutado {
+            background: linear-gradient(90deg, rgba(16, 185, 129, 0.08) 0%, #070d18 100%);
+            border-color: rgba(16, 185, 129, 0.45);
+        }
+
         .modulo-item.lock {
             opacity: 0.45;
             filter: grayscale(0.6);
@@ -205,7 +210,7 @@
         }
 
         .btn-status-ejecutado {
-            background-color: rgba(16, 185, 129, 0.15);
+            background-color: rgba(16, 185, 129, 0.18);
             border: 1px solid var(--verde-destacado);
             color: #34d399;
             padding: 8px 14px;
@@ -483,7 +488,7 @@
         let rawCargo = urlParams.get('cargo') || usrPsico.cargo || datosUsuario.cargo || localStorage.getItem('sensometrika_cargo_activo') || localStorage.getItem('sensometrika_cargo') || 'OPERADOR';
         let rawEmpresa = urlParams.get('empresa') || usrPsico.empresa || datosUsuario.empresa || localStorage.getItem('sensometrika_empresa_activo') || localStorage.getItem('sensometrika_b2b_empresa') || 'EMPRESA MANDANTE';
         const correoApr = (urlParams.get('correo_apr') || urlParams.get('correoEncargado') || usrPsico.correo_apr || datosUsuario.correoEncargado || localStorage.getItem('sensometrika_b2b_correo') || '').trim();
-        const tokenB2B = urlParams.get('token') || usrPsico.token || '';
+        const tokenB2B = (urlParams.get('token') || '').trim();
 
         if (rawCargo.toUpperCase().includes('B2C')) rawCargo = 'OPERADOR';
         if (rawEmpresa.toUpperCase().includes('B2C')) rawEmpresa = 'EMPRESA MANDANTE';
@@ -509,12 +514,33 @@
         const rutEvaluado = urlParams.get('rut') || usrPsico.rut || datosUsuario.rut || localStorage.getItem('sensometrika_rut_activo') || '12345678-K';
         const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase();
 
-        let sessionId = urlParams.get('session')
-            || localStorage.getItem('sensometrika_session_activa')
-            || localStorage.getItem(`sensometrika_active_session_${cleanRut}`);
-        if (!sessionId || sessionId.trim() === '') {
-            sessionId = `SESION_B2B_${cleanRut}_${Date.now()}`;
+        // Cada enlace enviado o intento nuevo genera una sesión independiente (incluso si se repite el RUT)
+        const sessionEnUrl = (urlParams.get('session') || '').trim();
+        const forzarNuevaSesion = urlParams.has('nueva') || urlParams.has('reeval') || urlParams.has('nuevo_intento');
+        const firmaEnlace = `${cleanRut}|${planActivo}|${tokenB2B}`;
+        const tabSessionGuardada = sessionStorage.getItem('sensometrika_b2b_tab_session') || '';
+        const tabFirmaGuardada = sessionStorage.getItem('sensometrika_b2b_tab_firma') || '';
+        const ultimoTokenUsado = localStorage.getItem('sensometrika_b2b_ultimo_token') || '';
+
+        let sessionId = '';
+        if (sessionEnUrl && !forzarNuevaSesion) {
+            // Regreso desde un módulo dentro de la evaluación actual
+            sessionId = sessionEnUrl;
+        } else if (!forzarNuevaSesion && tabSessionGuardada && tabFirmaGuardada === firmaEnlace && (!tokenB2B || tokenB2B === ultimoTokenUsado)) {
+            // Recarga de la misma pestaña en curso
+            sessionId = tabSessionGuardada;
+        } else {
+            // Nuevo enlace enviado o nueva evaluación: sesión limpia e independiente
+            sessionId = `SESION_B2B_${cleanRut}_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+            localStorage.removeItem('sensometrika_modulos_rendidos');
         }
+
+        sessionStorage.setItem('sensometrika_b2b_tab_session', sessionId);
+        sessionStorage.setItem('sensometrika_b2b_tab_firma', firmaEnlace);
+        if (tokenB2B) {
+            localStorage.setItem('sensometrika_b2b_ultimo_token', tokenB2B);
+        }
+
         localStorage.setItem(`sensometrika_active_session_${cleanRut}`, sessionId);
         localStorage.setItem('sensometrika_session_activa', sessionId);
         localStorage.setItem('sensometrika_plan_activo', planActivo);
@@ -533,7 +559,8 @@
             empresa: rawEmpresa,
             correoEncargado: correoApr,
             plan: planActivo,
-            session: sessionId
+            session: sessionId,
+            token: tokenB2B
         };
         localStorage.setItem('sensometrika_datos_usuario', JSON.stringify(usuarioActualizado));
         localStorage.setItem('sensometrika_rut', rutEvaluado);
@@ -623,24 +650,55 @@
             document.getElementById('guiaPreviaTrabajador').classList.remove('visible');
         }
 
-        function moduloFueEjecutado(nombreModulo) {
-            if (!cleanRut || !sessionId) return false;
-            const porSesion = (
-                localStorage.getItem(`sensometrika_${nombreModulo}_${cleanRut}_${sessionId}`) !== null ||
-                localStorage.getItem(`sensometrika_last_${nombreModulo}_${cleanRut}_${sessionId}`) !== null
-            );
-            if (porSesion) return true;
+        function obtenerRegistroModuloEnSesion(nombreModulo) {
+            if (!cleanRut || !sessionId) return null;
 
-            const rawGenerico = localStorage.getItem(`sensometrika_${nombreModulo}_${cleanRut}`);
-            if (rawGenerico !== null) {
-                try {
-                    const parsed = JSON.parse(rawGenerico);
-                    if (!parsed.session || parsed.session === sessionId) return true;
-                } catch (e) {
-                    return true;
+            const clavesSesion = [
+                `sensometrika_${nombreModulo}_${cleanRut}_${sessionId}`,
+                `sensometrika_last_${nombreModulo}_${cleanRut}_${sessionId}`
+            ];
+
+            for (const key of clavesSesion) {
+                const raw = localStorage.getItem(key);
+                if (raw !== null) {
+                    try {
+                        return JSON.parse(raw);
+                    } catch (e) {
+                        return { ejecutado: true };
+                    }
                 }
             }
-            return false;
+
+            const clavesGenericas = [
+                `sensometrika_${nombreModulo}_${cleanRut}`,
+                `sensometrika_last_${nombreModulo}_${cleanRut}`,
+                `sensometrika_${nombreModulo}`
+            ];
+
+            for (const key of clavesGenericas) {
+                const raw = localStorage.getItem(key);
+                if (raw !== null) {
+                    try {
+                        const parsed = JSON.parse(raw);
+                        if (parsed && parsed.session === sessionId) {
+                            return parsed;
+                        }
+                    } catch (e) {}
+                }
+            }
+
+            try {
+                const rendidos = JSON.parse(localStorage.getItem('sensometrika_modulos_rendidos') || '{}');
+                if (rendidos && rendidos[nombreModulo] === true) {
+                    return { ejecutado: true };
+                }
+            } catch (e) {}
+
+            return null;
+        }
+
+        function moduloFueEjecutado(nombreModulo) {
+            return obtenerRegistroModuloEnSesion(nombreModulo) !== null;
         }
 
         let obligatoriosTotal = 0;
@@ -654,7 +712,8 @@
 
             matrizModulos.forEach(mod => {
                 const permitido = tieneAccesoPlan(mod.minPlan);
-                const ejecutado = moduloFueEjecutado(mod.key);
+                const registroModulo = obtenerRegistroModuloEnSesion(mod.key);
+                const ejecutado = registroModulo !== null;
 
                 if (permitido) {
                     obligatoriosTotal++;
@@ -662,7 +721,7 @@
                 }
 
                 const itemDiv = document.createElement('div');
-                itemDiv.className = `modulo-item ${permitido ? '' : 'lock'}`;
+                itemDiv.className = `modulo-item ${permitido ? (ejecutado ? 'ejecutado' : '') : 'lock'}`;
 
                 let slotHtml = '';
                 const etiquetaPlan = planActivo === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : planActivo;
@@ -670,15 +729,15 @@
                 if (!permitido) {
                     slotHtml = `<div><span class="btn-status-lock">🔒 NO INCLUIDO EN PLAN ${etiquetaPlan}</span></div>`;
                 } else if (ejecutado) {
-                    slotHtml = `<div><div class="btn-status-ejecutado">✓ EJECUTADO (1/1)</div></div>`;
+                    slotHtml = `<div><div class="btn-status-ejecutado">✓ EJECUTADO</div></div>`;
                 } else {
-                    slotHtml = `<div><button class="btn-status-iniciar" onclick="navegarAModulo('${mod.archivo}')">INICIAR →</button></div>`;
+                    slotHtml = `<div><button type="button" class="btn-status-iniciar" onclick="navegarAModulo('${mod.archivo}')">INICIAR →</button></div>`;
                 }
 
                 itemDiv.innerHTML = `
                     <div class="modulo-info">
                         <span class="modulo-titulo">${mod.title}</span>
-                        <span class="modulo-desc">${ejecutado ? 'Evaluación B2B finalizada correctamente.' : mod.desc}</span>
+                        <span class="modulo-desc">${ejecutado ? 'Evaluación registrada en esta sesión.' : mod.desc}</span>
                     </div>
                     ${slotHtml}
                 `;
@@ -721,8 +780,9 @@
 
         function navegarAModulo(archivoModulo) {
             localStorage.removeItem('sensometrika_b2c_mode');
+            const urlRetorno = `../menu_b2b_planes.html?${construirParamsSesion().toString()}`;
             const params = construirParamsSesion();
-            params.set('returnUrl', encodeURIComponent(`../menu_b2b_planes.html?${construirParamsSesion().toString()}`));
+            params.set('returnUrl', urlRetorno);
             window.location.href = `modulos/${archivoModulo}?${params.toString()}`;
         }
 
@@ -747,6 +807,7 @@
                     metrics: {
                         plan: planActivo,
                         session_id: sessionId,
+                        token: tokenB2B || null,
                         modulos_completados: obligatoriosCompletados,
                         modulos_totales: obligatoriosTotal
                     },
@@ -761,6 +822,14 @@
         document.addEventListener('DOMContentLoaded', () => {
             renderizarParrillaDinamica();
             abrirGuiaTrabajador(false);
+        });
+
+        window.addEventListener('pageshow', () => {
+            renderizarParrillaDinamica();
+        });
+
+        window.addEventListener('focus', () => {
+            renderizarParrillaDinamica();
         });
     </script>
 </body>
