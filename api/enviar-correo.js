@@ -38,7 +38,9 @@ function describirPlanB2B(planRaw) {
 }
 
 function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
-  if (tipo === 'riesgo_operacional' || tipo === 'dashboard_riesgo_operacional') return true;
+  if (tipo === 'riesgo_operacional' || tipo === 'dashboard_riesgo_operacional' || tipo === 'dashboard_empresa_ro') {
+    return true;
+  }
   const combinado = [
     plan,
     planNombre,
@@ -46,12 +48,19 @@ function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceE
     detalles && detalles.planId,
     detalles && detalles.nombrePlan,
     detalles && detalles.env,
+    detalles && detalles.rama,
+    detalles && detalles.tipo_evaluacion,
     enlaceEntrante
   ]
     .filter(Boolean)
     .join(' ')
     .toUpperCase();
-  return combinado.includes('RIESGO_OPERACIONAL') || combinado.includes('RIESGO OPERACIONAL') || combinado.includes('RIESGO');
+  return (
+    combinado.includes('RIESGO_OPERACIONAL') ||
+    combinado.includes('RIESGO OPERACIONAL') ||
+    combinado.includes('RIESGO') ||
+    combinado.includes('/RIESGO_OPERACIONAL/')
+  );
 }
 
 function esContextoPsicosensometrico({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
@@ -239,7 +248,12 @@ module.exports = async (req, res) => {
       nombreApr ||
       nombreTrabajador ||
       nombre ||
-      (tipo === 'b2b' || tipo === 'b2b_apr_acceso' || tipo === 'b2b_acceso' || tipo === 'consola_empresa' || tipo === 'riesgo_operacional'
+      (tipo === 'b2b' ||
+      tipo === 'b2b_apr_acceso' ||
+      tipo === 'b2b_acceso' ||
+      tipo === 'consola_empresa' ||
+      tipo === 'riesgo_operacional' ||
+      tipo === 'dashboard_empresa_ro'
         ? 'Supervisión Técnica'
         : 'Evaluado');
     const rutFinal = rutTrabajador || rut || (detalles && detalles.rutTrabajador) || 'N/A';
@@ -285,10 +299,12 @@ module.exports = async (req, res) => {
     }
 
     let enlaceFinal = '';
+    const enlaceEntranteLimpio = typeof enlaceEntrante === 'string' ? enlaceEntrante.trim() : '';
+    const enlaceApuntaAPsico = enlaceEntranteLimpio.includes('psico_sensometrico/consola_empresa');
 
-    if (typeof enlaceEntrante === 'string' && enlaceEntrante.trim().length > 5) {
-      const matchCustom = enlaceEntrante.trim().match(/https?:\/\/[^\s\]\)\'\"]+/);
-      enlaceFinal = matchCustom ? matchCustom[0] : enlaceEntrante.trim();
+    if (enlaceEntranteLimpio.length > 5 && !(esFlujoRiesgo && enlaceApuntaAPsico)) {
+      const matchCustom = enlaceEntranteLimpio.match(/https?:\/\/[^\s\]\)\'\"]+/);
+      enlaceFinal = matchCustom ? matchCustom[0] : enlaceEntranteLimpio;
     } else {
       const generatedToken = crypto.randomUUID();
       const expiresAt = new Date(Date.now() + minutosVigencia * 60 * 1000).toISOString();
@@ -323,11 +339,14 @@ module.exports = async (req, res) => {
       if (tipoToken === 'b2b') {
         if (esFlujoRiesgo) {
           const qsRiesgo = new URLSearchParams({
+            rama: 'riesgo_operacional',
+            mode: 'b2b',
+            validado: '1',
             token: generatedToken,
             ...(empresa ? { empresa: String(empresa) } : {}),
-            ...(rutEmpresa ? { rut: String(rutEmpresa) } : {}),
+            ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa), rut: String(rutEmpresa) } : {}),
             ...(destinatarioNombre ? { apr: String(destinatarioNombre) } : {}),
-            ...(correoFinal ? { correo: correoFinal } : {}),
+            ...(correoFinal ? { correo_apr: correoFinal, correo: correoFinal } : {}),
             ...(plan || planNombre ? { plan: String(plan || planNombre) } : {}),
             ...(cupos ? { cupos: String(cupos) } : {}),
             ...(codigoEmpresa || codigo ? { orden: String(codigoEmpresa || codigo) } : {})
@@ -450,7 +469,9 @@ module.exports = async (req, res) => {
     ) {
       const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
-      const planTexto = planNombre || describirPlanB2B(plan).etiqueta;
+      const planTexto = esFlujoRiesgo
+        ? (planNombre || 'Evaluación de Riesgo Operacional por Cargo (B2B)')
+        : (planNombre || describirPlanB2B(plan).etiqueta);
       const codigoFinal = codigoEmpresa || codigo || 'SENSE-B2B-ACTIVO';
       const docSiiTexto = tipoDocumento === 'BOLETA' ? 'Boleta Electrónica (DTE 39)' : 'Factura Electrónica (DTE 33)';
       const totalTexto = montoTotal || monto || 'Confirmado';

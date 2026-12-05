@@ -316,6 +316,7 @@
       const esDemoPago = urlParams.get('demo_pago') === '1';
       const paymentId = urlParams.get('payment_id') || urlParams.get('collection_id') || (esDemoPago ? 'SIMULACION-LOCAL' : 'MP-APROBADO');
       const ordenId = urlParams.get('orden') || urlParams.get('external_reference') || `SMK-${Date.now()}`;
+      const ramaParam = (urlParams.get('rama') || '').toLowerCase();
       const segParam = (urlParams.get('seg') || '').toLowerCase();
       const moduloParam = (urlParams.get('modulo') || urlParams.get('env') || '').toLowerCase();
       const planParam = (urlParams.get('plan') || '').toLowerCase();
@@ -326,16 +327,56 @@
       const cajaPendiente = document.getElementById('caja-pendiente');
       const cajaFracaso = document.getElementById('caja-fracaso');
 
+      const ordenRoPend = leerJsonSafe('smk_ro_orden_pendiente');
+      const alcanceRo = leerJsonSafe('smk_ro_alcance_empresa');
+      const ordenRoPago = leerJsonSafe('smk_ro_orden_pago');
+      const roGuardado = Object.keys(ordenRoPend).length
+        ? ordenRoPend
+        : (Object.keys(alcanceRo).length ? alcanceRo : ordenRoPago);
+
       let sesionPrev = leerJsonSafe('sensometrika_sesion_pendiente');
-      if (!Object.keys(sesionPrev).length) {
-        sesionPrev = leerJsonSafe('smk_ro_orden_pago');
+      if (!Object.keys(sesionPrev).length && Object.keys(roGuardado).length) {
+        sesionPrev = roGuardado;
       }
+
       const pedidoB2B = leerJsonSafe('sensometrika_plan_pedido');
       const ordenPsicoPrev = leerJsonSafe('smk_psico_orden_pendiente');
       const planEmp = leerJsonSafe('sensometrika_plan_empresa');
       const datosEmp = leerJsonSafe('sensometrika_datos_empresa');
 
-      const textoContexto = [
+      const metaRo = pedidoB2B.metadata || {};
+      const textoContextoRo = [
+        ramaParam,
+        segParam,
+        moduloParam,
+        planParam,
+        sesionPrev.env,
+        sesionPrev.planId,
+        sesionPrev.nombrePlan,
+        pedidoB2B.plan,
+        pedidoB2B.planId,
+        pedidoB2B.nombrePlan,
+        metaRo.rama,
+        metaRo.tipo_evaluacion,
+        metaRo.destino_post_validacion,
+        datosEmp.plan
+      ].filter(Boolean).join(' ').toLowerCase();
+
+      const esRiesgoOperacional = (
+        ramaParam.includes('riesgo') ||
+        moduloParam.includes('riesgo') ||
+        segParam.includes('riesgo') ||
+        String(sesionPrev.env || '').includes('riesgo') ||
+        String(metaRo.rama || '').includes('riesgo') ||
+        String(metaRo.tipo_evaluacion || '').includes('riesgo') ||
+        String(metaRo.destino_post_validacion || '').includes('dashboard_empresa') ||
+        Boolean(Object.keys(ordenRoPend).length) ||
+        Boolean(Object.keys(alcanceRo).length) ||
+        textoContextoRo.includes('riesgo_operacional') ||
+        textoContextoRo.includes('riesgo operacional')
+      );
+
+      const textoContextoPsico = [
         segParam,
         moduloParam,
         planParam,
@@ -350,28 +391,19 @@
       ].filter(Boolean).join(' ').toLowerCase();
 
       const esPsicoSensometrico = (
-        moduloParam.includes('psico') ||
-        segParam.includes('psico') ||
-        String(sesionPrev.env || '').includes('psico') ||
-        Boolean(Object.keys(ordenPsicoPrev).length) ||
-        textoContexto.includes('psicosensometrico') ||
-        textoContexto.includes('psico')
-      );
-
-      const esRiesgoOperacional = (
-        !esPsicoSensometrico && (
-          moduloParam.includes('riesgo') ||
-          segParam.includes('riesgo') ||
-          String(sesionPrev.env || '').includes('riesgo') ||
-          Boolean(localStorage.getItem('smk_ro_alcance_empresa')) ||
-          textoContexto.includes('riesgo_operacional') ||
-          textoContexto.includes('riesgo operacional')
+        !esRiesgoOperacional && (
+          moduloParam.includes('psico') ||
+          segParam.includes('psico') ||
+          String(sesionPrev.env || '').includes('psico') ||
+          Boolean(Object.keys(ordenPsicoPrev).length) ||
+          textoContextoPsico.includes('psicosensometrico') ||
+          textoContextoPsico.includes('psico')
         )
       );
 
       const esFlujoB2C = (
-        !esPsicoSensometrico &&
-        !esRiesgoOperacional && (
+        !esRiesgoOperacional &&
+        !esPsicoSensometrico && (
           segParam === 'b2c' ||
           sesionPrev.rol === 'particular' ||
           localStorage.getItem('sensometrika_b2c_mode') === 'true'
@@ -379,8 +411,8 @@
       );
 
       const esFlujoB2B = (
-        !esPsicoSensometrico &&
         !esRiesgoOperacional &&
+        !esPsicoSensometrico &&
         !esFlujoB2C && (
           segParam === 'b2b' ||
           sesionPrev.rol === 'empresa' ||
@@ -392,7 +424,70 @@
 
       const urlConsolaPsicoBase = 'psico_sensometrico/consola_empresa.html';
       const urlConsolaB2BBase = 'planes_b2b/consola_empresa_b2b.html';
-      const urlDashboardRo = 'riesgo_operacional/dashboard_empresa.html';
+      const urlDashboardRoBase = 'riesgo_operacional/dashboard_empresa.html';
+
+      const empresaRo =
+        roGuardado.empresa ||
+        roGuardado.razonSocial ||
+        pedidoB2B.razonSocial ||
+        pedidoB2B.empresa ||
+        datosEmp.empresa ||
+        'Empresa Acreditada';
+
+      const rutRo =
+        roGuardado.rutEmpresa ||
+        pedidoB2B.rutEmpresa ||
+        pedidoB2B.rut ||
+        datosEmp.rutEmpresa ||
+        '';
+
+      const encargadoRo =
+        roGuardado.encargado ||
+        pedidoB2B.responsable ||
+        pedidoB2B.nombre ||
+        datosEmp.apr ||
+        '';
+
+      const correoRo =
+        roGuardado.correo ||
+        pedidoB2B.email ||
+        pedidoB2B.correo ||
+        datosEmp.correo ||
+        '';
+
+      const cuposRo = Number(
+        roGuardado.cupos ||
+        metaRo.cupos ||
+        pedidoB2B.cantidad ||
+        10
+      );
+
+      const codigoRo =
+        roGuardado.codigo ||
+        metaRo.codigo_empresa ||
+        metaRo.codigo_orden ||
+        ordenId;
+
+      const sessionRo =
+        roGuardado.sessionId ||
+        metaRo.session ||
+        `SESION_RO_${Date.now()}`;
+
+      const paramsRo = new URLSearchParams({
+        rama: 'riesgo_operacional',
+        mode: 'b2b',
+        validado: '1',
+        token: codigoRo,
+        session: sessionRo,
+        empresa: empresaRo,
+        rutEmpresa: rutRo,
+        correo_apr: correoRo,
+        cupos: String(cuposRo),
+        orden: ordenId
+      });
+
+      const urlDashboardRo = `${urlDashboardRoBase}?${paramsRo.toString()}`;
+      const urlDashboardRoOficial = `https://www.sensometrika.com/${urlDashboardRoBase}?${paramsRo.toString()}`;
 
       const empresaPsico =
         sesionPrev.razonSocial ||
@@ -457,10 +552,10 @@
       const urlConsolaPsicoOficial = `https://www.sensometrika.com/${urlConsolaPsicoBase}?${paramsPsico.toString()}`;
 
       let urlRetornoBase = 'index.html';
-      if (esPsicoSensometrico) {
+      if (esRiesgoOperacional) {
+        urlRetornoBase = 'riesgo_operacional/index.html';
+      } else if (esPsicoSensometrico) {
         urlRetornoBase = urlConsolaPsico;
-      } else if (esRiesgoOperacional) {
-        urlRetornoBase = urlDashboardRo;
       } else if (esFlujoB2C) {
         urlRetornoBase = 'b2c/checkout_b2c.html';
       } else if (esFlujoB2B) {
@@ -469,8 +564,8 @@
 
       const btnVolverPendiente = document.getElementById('btn-volver-pendiente');
       if (btnVolverPendiente) {
-        if (esPsicoSensometrico) btnVolverPendiente.href = urlConsolaPsico;
-        else if (esRiesgoOperacional) btnVolverPendiente.href = urlDashboardRo;
+        if (esRiesgoOperacional) btnVolverPendiente.href = 'riesgo_operacional/index.html';
+        else if (esPsicoSensometrico) btnVolverPendiente.href = urlConsolaPsico;
         else if (esFlujoB2B) btnVolverPendiente.href = urlConsolaB2BBase;
         else btnVolverPendiente.href = 'index.html';
       }
@@ -482,7 +577,7 @@
           status,
           orden_id: ordenId,
           payment_id: paymentId,
-          segmento: esPsicoSensometrico ? "psicosensometrico" : (esRiesgoOperacional ? "riesgo_operacional" : (segParam || (esFlujoB2C ? "b2c" : "b2b")))
+          segmento: esRiesgoOperacional ? "riesgo_operacional" : (esPsicoSensometrico ? "psicosensometrico" : (segParam || (esFlujoB2C ? "b2c" : "b2b")))
         }, true);
         return;
       }
@@ -507,21 +602,23 @@
 
       if (!sesionPendiente) {
         sesionPendiente = {
-          env: esPsicoSensometrico ? 'psicosensometrico' : (esRiesgoOperacional ? 'riesgo_operacional' : undefined),
-          rol: (esPsicoSensometrico || esRiesgoOperacional || esFlujoB2B) ? 'empresa' : 'particular',
-          planId: esPsicoSensometrico
-            ? planPsico
-            : (esRiesgoOperacional ? (planParam || 'RIESGO_OPERACIONAL_B2B') : (esFlujoB2B ? (pedidoB2B.planId || pedidoB2B.plan || 'BASICO') : 'b2c_basico')),
-          nombrePlan: esPsicoSensometrico
-            ? (ordenPsicoPrev.nombrePlan || 'Evaluación Psicosensométrica por Perfil')
-            : (esRiesgoOperacional ? 'Evaluación de Riesgo Operacional' : (esFlujoB2B ? (pedidoB2B.nombrePlan || 'Plan Corporativo B2B') : 'Evaluación Psicomotriz DS 170')),
+          env: esRiesgoOperacional ? 'riesgo_operacional' : (esPsicoSensometrico ? 'psicosensometrico' : undefined),
+          rol: (esRiesgoOperacional || esPsicoSensometrico || esFlujoB2B) ? 'empresa' : 'particular',
+          planId: esRiesgoOperacional
+            ? (planParam || 'RIESGO_OPERACIONAL_B2B')
+            : (esPsicoSensometrico ? planPsico : (esFlujoB2B ? (pedidoB2B.planId || pedidoB2B.plan || 'BASICO') : 'b2c_basico')),
+          nombrePlan: esRiesgoOperacional
+            ? (pedidoB2B.nombrePlan || `Evaluación de Riesgo Operacional (${cuposRo} eval.)`)
+            : (esPsicoSensometrico
+              ? (ordenPsicoPrev.nombrePlan || 'Evaluación Psicosensométrica por Perfil')
+              : (esFlujoB2B ? (pedidoB2B.nombrePlan || 'Plan Corporativo B2B') : 'Evaluación Psicomotriz DS 170')),
           modulosPermitidos: esFlujoB2B ? (pedidoB2B.modulos || ['reaccion', 'palancas', 'punteo']) : ['reactimetro', 'palancas', 'punteo'],
-          tipoDocumento: docParam || (esPsicoSensometrico || esRiesgoOperacional || esFlujoB2B ? (pedidoB2B.tributacion?.tipoDocumento || 'FACTURA') : 'BOLETA')
+          tipoDocumento: docParam || (esRiesgoOperacional || esPsicoSensometrico || esFlujoB2B ? (pedidoB2B.tributacion?.tipoDocumento || 'FACTURA') : 'BOLETA')
         };
       }
 
-      const esB2B = (!esPsicoSensometrico && !esRiesgoOperacional && (sesionPendiente.rol === 'empresa' || sesionPendiente.rol === 'b2b' || segParam === 'b2b' || esFlujoB2B));
-      const tipoDoc = docParam || sesionPendiente.tipoDocumento || sesionPendiente.tipoDte || pedidoB2B.tributacion?.tipoDocumento || (esPsicoSensometrico || esRiesgoOperacional || esB2B ? 'FACTURA' : 'BOLETA');
+      const esB2B = (!esRiesgoOperacional && !esPsicoSensometrico && (sesionPendiente.rol === 'empresa' || sesionPendiente.rol === 'b2b' || segParam === 'b2b' || esFlujoB2B));
+      const tipoDoc = docParam || sesionPendiente.tipoDocumento || sesionPendiente.tipoDte || pedidoB2B.tributacion?.tipoDocumento || (esRiesgoOperacional || esPsicoSensometrico || esB2B ? 'FACTURA' : 'BOLETA');
 
       sesionPendiente.pagoAprobado = true;
       sesionPendiente.ordenId = ordenId;
@@ -539,7 +636,92 @@
       const btnContinuar = document.getElementById('btn-continuar-portal');
       const txtNotaSii = document.getElementById('txt-nota-sii');
 
-      if (esPsicoSensometrico) {
+      if (esRiesgoOperacional) {
+        localStorage.removeItem('sensometrika_b2c_mode');
+        localStorage.removeItem('smk_psico_orden_pendiente');
+
+        const alcanceValidadoRo = {
+          ...roGuardado,
+          empresa: empresaRo,
+          razonSocial: empresaRo,
+          rutEmpresa: rutRo,
+          encargado: encargadoRo,
+          correo: correoRo,
+          cupos: cuposRo,
+          codigo: codigoRo,
+          sessionId: sessionRo,
+          ordenId,
+          paymentIdMP: paymentId,
+          pagado: true,
+          validado: true
+        };
+        localStorage.setItem('smk_ro_consola_habilitada', 'true');
+        localStorage.setItem('smk_ro_orden_pendiente', JSON.stringify(alcanceValidadoRo));
+        localStorage.setItem('smk_ro_alcance_empresa', JSON.stringify(alcanceValidadoRo));
+        localStorage.setItem('smk_ro_empresa', JSON.stringify(alcanceValidadoRo));
+
+        btnContinuar.href = urlDashboardRo;
+        btnContinuar.innerText = 'Ingresar a Dashboard de Empresa (Riesgo Operacional) →';
+        document.getElementById('txt-exito-desc').innerText =
+          'Tu evaluación de Riesgo Operacional ha sido acreditada. Ingresa al Dashboard de Empresa para gestionar tu bolsa y enlaces.';
+        txtNotaSii.innerText = tipoDoc === 'FACTURA'
+          ? 'Tu Factura Electrónica Afecta (DTE 33) será emitida por Sensometrika SpA al correo tributario registrado.'
+          : 'Comprobante electrónico válido como Boleta Electrónica (Res. Ex. N° 176 SII).';
+
+        enviarTelemetriaPago("PAGO_APROBADO_RIESGO_OPERACIONAL", {
+          modality: "RIESGO_OPERACIONAL_B2B",
+          orden_id: ordenId,
+          payment_id: paymentId,
+          plan: sesionPendiente.nombrePlan || sesionPendiente.planId,
+          cupos: cuposRo,
+          tipo_documento: tipoDoc,
+          demo_pago: esDemoPago
+        }, true);
+
+        const flagCorreoRo = `sensometrika_mail_ro_sent_${ordenId}`;
+        if (!localStorage.getItem(flagCorreoRo)) {
+          localStorage.setItem(flagCorreoRo, '1');
+          const destinoRo = correoRo || 'contacto@sensometrika.com';
+
+          fetch('/api/enviar-correo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tipo: 'dashboard_empresa_ro',
+              emailDestino: destinoRo,
+              encargado: encargadoRo || 'Supervisión Técnica',
+              apr: encargadoRo || 'Supervisión Técnica',
+              empresa: empresaRo,
+              rutEmpresa: rutRo || '--',
+              planNombre: sesionPendiente.nombrePlan || `Evaluación de Riesgo Operacional (${cuposRo} eval.)`,
+              cupos: cuposRo,
+              codigo: codigoRo,
+              codigoEmpresa: codigoRo,
+              paymentId,
+              tipoDocumento: tipoDoc,
+              enlace: urlDashboardRoOficial,
+              linkAcceso: urlDashboardRoOficial
+            })
+          })
+            .then((r) => r.json())
+            .then((resp) => {
+              const boxAvisoCorreo = document.getElementById('box-aviso-correo');
+              if (!boxAvisoCorreo) return;
+              boxAvisoCorreo.style.display = 'block';
+              if (resp && resp.success) {
+                boxAvisoCorreo.innerHTML = correoRo
+                  ? `📧 Enlace de Dashboard Riesgo Operacional enviado a <strong>${correoRo}</strong> y copia a <strong>contacto@sensometrika.com</strong>.`
+                  : `📧 Enlace de Dashboard Riesgo Operacional enviado a <strong>contacto@sensometrika.com</strong>.`;
+              } else {
+                boxAvisoCorreo.style.background = 'rgba(245, 158, 11, 0.12)';
+                boxAvisoCorreo.style.borderColor = 'rgba(245, 158, 11, 0.4)';
+                boxAvisoCorreo.style.color = '#fcd34d';
+                boxAvisoCorreo.innerHTML = `⚠️ Pago acreditado, pero el servicio de correo reportó: <strong>${(resp && resp.error) || 'revisar configuración Resend'}</strong>.`;
+              }
+            })
+            .catch(() => {});
+        }
+      } else if (esPsicoSensometrico) {
         localStorage.removeItem('sensometrika_b2c_mode');
 
         btnContinuar.href = urlConsolaPsico;
@@ -609,26 +791,6 @@
             })
             .catch(() => {});
         }
-      } else if (esRiesgoOperacional) {
-        localStorage.removeItem('sensometrika_b2c_mode');
-        const urlRo = urlDashboardRo;
-
-        btnContinuar.href = urlRo;
-        btnContinuar.innerText = 'Ingresar a Dashboard de Empresa (Riesgo Operacional) →';
-        document.getElementById('txt-exito-desc').innerText =
-          'Tu evaluación de Riesgo Operacional ha sido acreditada. Ingresa al Dashboard de Empresa para continuar.';
-        txtNotaSii.innerText = tipoDoc === 'FACTURA'
-          ? 'Tu Factura Electrónica Afecta (DTE 33) será emitida por Sensometrika SpA al correo tributario registrado.'
-          : 'Comprobante electrónico válido como Boleta Electrónica (Res. Ex. N° 176 SII).';
-
-        enviarTelemetriaPago("PAGO_APROBADO_RIESGO_OPERACIONAL", {
-          modality: "RIESGO_OPERACIONAL_B2B",
-          orden_id: ordenId,
-          payment_id: paymentId,
-          plan: sesionPendiente.nombrePlan || sesionPendiente.planId,
-          tipo_documento: tipoDoc,
-          demo_pago: esDemoPago
-        }, true);
       } else if (esB2B) {
         localStorage.removeItem('sensometrika_b2c_mode');
 
