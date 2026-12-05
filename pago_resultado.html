@@ -301,6 +301,14 @@
       clavesABorrar.forEach(k => localStorage.removeItem(k));
     }
 
+    function leerJsonSafe(key) {
+      try {
+        return JSON.parse(localStorage.getItem(key) || '{}') || {};
+      } catch (_e) {
+        return {};
+      }
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
       const urlParams = new URLSearchParams(window.location.search);
 
@@ -309,6 +317,8 @@
       const paymentId = urlParams.get('payment_id') || urlParams.get('collection_id') || (esDemoPago ? 'SIMULACION-LOCAL' : 'MP-APROBADO');
       const ordenId = urlParams.get('orden') || urlParams.get('external_reference') || `SMK-${Date.now()}`;
       const segParam = (urlParams.get('seg') || '').toLowerCase();
+      const moduloParam = (urlParams.get('modulo') || urlParams.get('env') || '').toLowerCase();
+      const planParam = (urlParams.get('plan') || '').toLowerCase();
       const docParam = (urlParams.get('doc') || '').toUpperCase();
 
       const cajaCargando = document.getElementById('caja-confirmando');
@@ -316,34 +326,73 @@
       const cajaPendiente = document.getElementById('caja-pendiente');
       const cajaFracaso = document.getElementById('caja-fracaso');
 
-      let sesionPrev = {};
-      try {
-        sesionPrev = JSON.parse(localStorage.getItem('sensometrika_sesion_pendiente') || '{}') || {};
-      } catch (_e) {}
-      if (!sesionPrev || !Object.keys(sesionPrev).length) {
-        try {
-          sesionPrev = JSON.parse(localStorage.getItem('smk_ro_orden_pago') || '{}') || {};
-        } catch (_e) {}
+      let sesionPrev = leerJsonSafe('sensometrika_sesion_pendiente');
+      if (!Object.keys(sesionPrev).length) {
+        sesionPrev = leerJsonSafe('smk_ro_orden_pago');
       }
-      let pedidoB2B = {};
-      try {
-        pedidoB2B = JSON.parse(localStorage.getItem('sensometrika_plan_pedido') || '{}') || {};
-      } catch (_e) {}
+      const pedidoB2B = leerJsonSafe('sensometrika_plan_pedido');
+      const ordenPsicoPrev = leerJsonSafe('smk_psico_orden_pendiente');
 
-      const esFlujoB2C = segParam === 'b2c' || sesionPrev.rol === 'particular' || localStorage.getItem('sensometrika_b2c_mode') === 'true';
-      const esFlujoB2B = !esFlujoB2C && (
-        segParam === 'b2b' ||
-        sesionPrev.rol === 'empresa' ||
-        sesionPrev.rol === 'b2b' ||
-        Object.keys(pedidoB2B).length > 0 ||
-        localStorage.getItem('sensometrika_b2c_mode') === 'false'
+      const textoContexto = [
+        segParam,
+        moduloParam,
+        planParam,
+        sesionPrev.env,
+        sesionPrev.planId,
+        sesionPrev.nombrePlan,
+        pedidoB2B.plan,
+        pedidoB2B.planId,
+        pedidoB2B.nombrePlan,
+        ordenPsicoPrev.planId,
+        ordenPsicoPrev.nombrePlan
+      ].filter(Boolean).join(' ').toLowerCase();
+
+      const esPsicoSensometrico = (
+        moduloParam.includes('psico') ||
+        segParam.includes('psico') ||
+        String(sesionPrev.env || '').includes('psico') ||
+        Boolean(Object.keys(ordenPsicoPrev).length) ||
+        textoContexto.includes('psicosensometrico') ||
+        textoContexto.includes('psico')
+      );
+
+      const esRiesgoOperacional = (
+        !esPsicoSensometrico && (
+          moduloParam.includes('riesgo') ||
+          segParam.includes('riesgo') ||
+          String(sesionPrev.env || '').includes('riesgo') ||
+          Boolean(localStorage.getItem('smk_ro_alcance_empresa')) ||
+          textoContexto.includes('riesgo_operacional') ||
+          textoContexto.includes('riesgo operacional')
+        )
+      );
+
+      const esFlujoB2C = (
+        !esPsicoSensometrico &&
+        !esRiesgoOperacional && (
+          segParam === 'b2c' ||
+          sesionPrev.rol === 'particular' ||
+          localStorage.getItem('sensometrika_b2c_mode') === 'true'
+        )
+      );
+
+      const esFlujoB2B = (
+        !esPsicoSensometrico &&
+        !esRiesgoOperacional &&
+        !esFlujoB2C && (
+          segParam === 'b2b' ||
+          sesionPrev.rol === 'empresa' ||
+          sesionPrev.rol === 'b2b' ||
+          Object.keys(pedidoB2B).length > 0 ||
+          localStorage.getItem('sensometrika_b2c_mode') === 'false'
+        )
       );
 
       let urlRetornoBase = 'index.html';
-      if (sesionPrev.env === 'psicosensometrico') {
-        urlRetornoBase = 'psico_sensometrico/index.html';
-      } else if (sesionPrev.env === 'riesgo_operacional') {
-        urlRetornoBase = 'riesgo_operacional/index.html';
+      if (esPsicoSensometrico) {
+        urlRetornoBase = 'psico_sensometrico/consola_empresa.html';
+      } else if (esRiesgoOperacional) {
+        urlRetornoBase = 'riesgo_operacional/consola_empresa.html';
       } else if (esFlujoB2C) {
         urlRetornoBase = 'b2c/checkout_b2c.html';
       } else if (esFlujoB2B) {
@@ -355,7 +404,10 @@
 
       const btnVolverPendiente = document.getElementById('btn-volver-pendiente');
       if (btnVolverPendiente) {
-        btnVolverPendiente.href = esFlujoB2B ? '/planes_b2b?mode=b2b&from=index_b2b' : 'index.html';
+        if (esPsicoSensometrico) btnVolverPendiente.href = 'psico_sensometrico/consola_empresa.html';
+        else if (esRiesgoOperacional) btnVolverPendiente.href = 'riesgo_operacional/consola_empresa.html';
+        else if (esFlujoB2B) btnVolverPendiente.href = '/planes_b2b?mode=b2b&from=index_b2b';
+        else btnVolverPendiente.href = 'index.html';
       }
 
       if (status === 'pending' || status === 'in_process') {
@@ -365,7 +417,7 @@
           status,
           orden_id: ordenId,
           payment_id: paymentId,
-          segmento: segParam || (esFlujoB2C ? "b2c" : "b2b")
+          segmento: esPsicoSensometrico ? "psicosensometrico" : (esRiesgoOperacional ? "riesgo_operacional" : (segParam || (esFlujoB2C ? "b2c" : "b2b")))
         }, true);
         return;
       }
@@ -390,18 +442,21 @@
 
       if (!sesionPendiente) {
         sesionPendiente = {
-          rol: esFlujoB2B ? 'empresa' : 'particular',
-          planId: esFlujoB2B ? (pedidoB2B.planId || pedidoB2B.plan || 'BASICO') : 'b2c_basico',
-          nombrePlan: esFlujoB2B ? (pedidoB2B.nombrePlan || 'Plan Corporativo B2B') : 'Evaluación Psicomotriz DS 170',
+          env: esPsicoSensometrico ? 'psicosensometrico' : (esRiesgoOperacional ? 'riesgo_operacional' : undefined),
+          rol: (esPsicoSensometrico || esRiesgoOperacional || esFlujoB2B) ? 'empresa' : 'particular',
+          planId: esPsicoSensometrico
+            ? (ordenPsicoPrev.planId || planParam || 'B2B_PSICO_PERFIL_CARGO')
+            : (esRiesgoOperacional ? (planParam || 'RIESGO_OPERACIONAL_B2B') : (esFlujoB2B ? (pedidoB2B.planId || pedidoB2B.plan || 'BASICO') : 'b2c_basico')),
+          nombrePlan: esPsicoSensometrico
+            ? (ordenPsicoPrev.nombrePlan || 'Evaluación Psicosensométrica por Perfil')
+            : (esRiesgoOperacional ? 'Evaluación de Riesgo Operacional' : (esFlujoB2B ? (pedidoB2B.nombrePlan || 'Plan Corporativo B2B') : 'Evaluación Psicomotriz DS 170')),
           modulosPermitidos: esFlujoB2B ? (pedidoB2B.modulos || ['reaccion', 'palancas', 'punteo']) : ['reactimetro', 'palancas', 'punteo'],
-          tipoDocumento: docParam || (esFlujoB2B ? (pedidoB2B.tributacion?.tipoDocumento || 'FACTURA') : 'BOLETA')
+          tipoDocumento: docParam || (esPsicoSensometrico || esRiesgoOperacional || esFlujoB2B ? (pedidoB2B.tributacion?.tipoDocumento || 'FACTURA') : 'BOLETA')
         };
       }
 
-      const esPsicoSensometrico = (sesionPendiente.env === 'psicosensometrico' || String(sesionPendiente.planId || '').includes('psicosensometrico'));
-      const esRiesgoOperacional = (sesionPendiente.env === 'riesgo_operacional' || Boolean(localStorage.getItem('smk_ro_alcance_empresa')));
-      const esB2B = (!esPsicoSensometrico && (sesionPendiente.rol === 'empresa' || sesionPendiente.rol === 'b2b' || segParam === 'b2b' || esFlujoB2B));
-      const tipoDoc = docParam || sesionPendiente.tipoDocumento || sesionPendiente.tipoDte || pedidoB2B.tributacion?.tipoDocumento || (esPsicoSensometrico || esB2B ? 'FACTURA' : 'BOLETA');
+      const esB2B = (!esPsicoSensometrico && !esRiesgoOperacional && (sesionPendiente.rol === 'empresa' || sesionPendiente.rol === 'b2b' || segParam === 'b2b' || esFlujoB2B));
+      const tipoDoc = docParam || sesionPendiente.tipoDocumento || sesionPendiente.tipoDte || pedidoB2B.tributacion?.tipoDocumento || (esPsicoSensometrico || esRiesgoOperacional || esB2B ? 'FACTURA' : 'BOLETA');
 
       sesionPendiente.pagoAprobado = true;
       sesionPendiente.ordenId = ordenId;
@@ -430,9 +485,9 @@
           : `psico_sensometrico/${subRutaLimpia}`;
 
         btnContinuar.href = urlPsico;
-        btnContinuar.innerText = 'Ingresar a Consola de Empresa →';
+        btnContinuar.innerText = 'Ingresar a Consola Psicosensométrica →';
         document.getElementById('txt-exito-desc').innerText =
-          'Tu bolsa de evaluación psicosensométrica ha sido acreditada. Ingresa a la Consola de Empresa para emitir los enlaces únicos a tus trabajadores.';
+          'Tu bolsa de evaluación psicosensométrica ha sido acreditada. Ingresa a la Consola Psicosensométrica para emitir los enlaces únicos a tus trabajadores.';
         txtNotaSii.innerText = tipoDoc === 'FACTURA'
           ? 'Tu Factura Electrónica Afecta (DTE 33) será emitida por Sensometrika SpA al correo tributario registrado.'
           : 'Comprobante electrónico válido como Boleta Electrónica (Res. Ex. N° 176 SII).';
@@ -446,39 +501,34 @@
           demo_pago: esDemoPago
         }, true);
 
-        let ordenPsico = {};
-        try {
-          ordenPsico = JSON.parse(localStorage.getItem('smk_psico_orden_pendiente') || '{}') || {};
-        } catch (_e) {}
-
         const correoPsico =
           sesionPendiente.correoDte ||
           sesionPendiente.correo ||
-          ordenPsico.correoDte ||
-          ordenPsico.correo ||
+          ordenPsicoPrev.correoDte ||
+          ordenPsicoPrev.correo ||
           '';
         const empresaPsico =
           sesionPendiente.razonSocial ||
-          ordenPsico.razonSocial ||
+          ordenPsicoPrev.razonSocial ||
           'Empresa Acreditada';
         const rutPsico =
           sesionPendiente.rutEmpresa ||
-          ordenPsico.rutEmpresa ||
+          ordenPsicoPrev.rutEmpresa ||
           '--';
         const encargadoPsico =
           sesionPendiente.encargadoApr ||
-          ordenPsico.encargadoApr ||
+          ordenPsicoPrev.encargadoApr ||
           'Supervisión Técnica';
         const cuposPsico = Number(
           sesionPendiente.totalEvaluaciones ||
           sesionPendiente.cupos ||
-          ordenPsico.totalEvaluaciones ||
-          ordenPsico.cupos ||
+          ordenPsicoPrev.totalEvaluaciones ||
+          ordenPsicoPrev.cupos ||
           10
         );
         const codigoPsico =
           sesionPendiente.codigoEmpresa ||
-          ordenPsico.codigoEmpresa ||
+          ordenPsicoPrev.codigoEmpresa ||
           ordenId;
         const enlaceConsolaAbsoluto = new URL(urlPsico, window.location.href).href;
 
@@ -512,8 +562,8 @@
               boxAvisoCorreo.style.display = 'block';
               if (resp && resp.success) {
                 boxAvisoCorreo.innerHTML = correoPsico
-                  ? `📧 Enlace de Consola Empresa enviado a <strong>${correoPsico}</strong> y copia a <strong>contacto@sensometrika.com</strong>.`
-                  : `📧 Enlace de Consola Empresa enviado a <strong>contacto@sensometrika.com</strong>.`;
+                  ? `📧 Enlace de Consola Psicosensométrica enviado a <strong>${correoPsico}</strong> y copia a <strong>contacto@sensometrika.com</strong>.`
+                  : `📧 Enlace de Consola Psicosensométrica enviado a <strong>contacto@sensometrika.com</strong>.`;
               } else {
                 boxAvisoCorreo.style.background = 'rgba(245, 158, 11, 0.12)';
                 boxAvisoCorreo.style.borderColor = 'rgba(245, 158, 11, 0.4)';
@@ -523,16 +573,33 @@
             })
             .catch(() => {});
         }
+      } else if (esRiesgoOperacional) {
+        localStorage.removeItem('sensometrika_b2c_mode');
+        const subRutaRo = sesionPendiente.redirectPostPago || 'consola_empresa.html';
+        const urlRo = subRutaRo.startsWith('riesgo_operacional/')
+          ? subRutaRo
+          : `riesgo_operacional/${subRutaRo}`;
+
+        btnContinuar.href = urlRo;
+        btnContinuar.innerText = 'Ingresar a Consola Riesgo Operacional →';
+        document.getElementById('txt-exito-desc').innerText =
+          'Tu evaluación de Riesgo Operacional ha sido acreditada. Ingresa a la Consola de Riesgo Operacional para continuar.';
+        txtNotaSii.innerText = tipoDoc === 'FACTURA'
+          ? 'Tu Factura Electrónica Afecta (DTE 33) será emitida por Sensometrika SpA al correo tributario registrado.'
+          : 'Comprobante electrónico válido como Boleta Electrónica (Res. Ex. N° 176 SII).';
+
+        enviarTelemetriaPago("PAGO_APROBADO_RIESGO_OPERACIONAL", {
+          modality: "RIESGO_OPERACIONAL_B2B",
+          orden_id: ordenId,
+          payment_id: paymentId,
+          plan: sesionPendiente.nombrePlan || sesionPendiente.planId,
+          tipo_documento: tipoDoc,
+          demo_pago: esDemoPago
+        }, true);
       } else if (esB2B) {
         localStorage.removeItem('sensometrika_b2c_mode');
-        let planEmp = {};
-        try {
-          planEmp = JSON.parse(localStorage.getItem('sensometrika_plan_empresa')) || {};
-        } catch (_e) {}
-        let datosEmp = {};
-        try {
-          datosEmp = JSON.parse(localStorage.getItem('sensometrika_datos_empresa')) || {};
-        } catch (_e) {}
+        const planEmp = leerJsonSafe('sensometrika_plan_empresa');
+        const datosEmp = leerJsonSafe('sensometrika_datos_empresa');
 
         const empresaB2B = pedidoB2B.empresa || planEmp.razonSocial || datosEmp.empresa || sesionPendiente.razonSocial || '';
         const rutB2B = pedidoB2B.rutEmpresa || planEmp.rutEmpresa || datosEmp.rutEmpresa || '';
@@ -582,7 +649,7 @@
         const urlConsolaOficial = `https://www.sensometrika.com/planes_b2b/consola_empresa_b2b.html?${paramsB2B.toString()}`;
 
         btnContinuar.href = sesionPendiente.redirectPostPago || urlConsolaB2B;
-        btnContinuar.innerText = esRiesgoOperacional ? 'Continuar a Consola Operacional →' : 'Ingresar a Consola Empresa B2B →';
+        btnContinuar.innerText = 'Ingresar a Consola Empresa B2B →';
         document.getElementById('txt-exito-desc').innerText =
           'Tu bolsa corporativa de evaluaciones ha sido acreditada. Ingresa a la Consola Empresa B2B para gestionar y emitir evaluaciones.';
         txtNotaSii.innerText = tipoDoc === 'FACTURA'
@@ -590,7 +657,7 @@
           : 'Comprobante electrónico válido como Boleta Electrónica (Res. Ex. N° 176 SII).';
 
         enviarTelemetriaPago("PAGO_APROBADO_B2B", {
-          modality: esRiesgoOperacional ? "RIESGO_OPERACIONAL_B2B" : "CORPORATIVO_B2B",
+          modality: "CORPORATIVO_B2B",
           orden_id: ordenId,
           payment_id: paymentId,
           plan: nombrePlanB2B,
@@ -644,10 +711,7 @@
         localStorage.setItem('sensometrika_b2c_mode', 'true');
         localStorage.removeItem('sensometrika_b2b_token');
 
-        let userB2C = {};
-        try {
-          userB2C = JSON.parse(localStorage.getItem('sensometrika_datos_usuario')) || {};
-        } catch (_e) {}
+        const userB2C = leerJsonSafe('sensometrika_datos_usuario');
         const rutB2C = sesionPendiente.rut || userB2C.rut || '';
         const nombreB2C = sesionPendiente.nombre || userB2C.nombre || '';
         const correoB2C = sesionPendiente.correo || sesionPendiente.correoInforme || sesionPendiente.email || userB2C.correo || '';
