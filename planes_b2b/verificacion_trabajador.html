@@ -75,6 +75,20 @@
       text-transform: uppercase;
     }
 
+    .banner-reingreso {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1.5px solid rgba(245, 158, 11, 0.55);
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-size: 0.76rem;
+      color: #fde68a;
+      line-height: 1.45;
+    }
+
+    .banner-reingreso strong {
+      color: #ffffff;
+    }
+
     .card {
       background: var(--bg-card);
       border: 1.5px solid var(--border-subtle);
@@ -121,6 +135,13 @@
       font-size: 0.9rem;
     }
 
+    input[type="text"]:read-only {
+      background: #060c18;
+      border-color: #1c2c44;
+      color: #cbd5e1;
+      cursor: not-allowed;
+    }
+
     input[type="text"]:focus {
       outline: none;
       border-color: var(--accent-cyan);
@@ -164,9 +185,14 @@
       transition: all 0.14s ease;
     }
 
-    .btn-sec:hover {
+    .btn-sec:hover:not(:disabled) {
       border-color: var(--border-active);
       color: var(--text-primary);
+    }
+
+    .btn-sec:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
     }
 
     .btn-sec.en-curso {
@@ -482,6 +508,10 @@
       <span class="brand-sub" id="lblSubtituloVerif">Verificación de Identidad y Consentimiento · Planes B2B</span>
     </header>
 
+    <div id="bannerReingreso" class="banner-reingreso" style="display: none;">
+      <strong>🔐 EVALUACIÓN EN CURSO — MODO IDENTIFICADOR BIOMÉTRICO:</strong> Esta sesión ya fue iniciada. Sus datos del informe, latencia base y firma permanecen protegidos; realice la validación biométrica para continuar.
+    </div>
+
     <section class="card">
       <div class="section-title">1. Datos del Trabajador Evaluado</div>
       <div class="field">
@@ -505,7 +535,7 @@
     </section>
 
     <section class="card">
-      <div class="section-title">2. Registro Biométrico (Cámara Web)</div>
+      <div class="section-title" id="titSeccionBiometria">2. Registro Biométrico (Cámara Web)</div>
       <div class="cam-box">
         <video id="videoCam" autoplay playsinline muted></video>
         <canvas id="canvasFoto" class="preview-img" style="display: none;"></canvas>
@@ -516,7 +546,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="cardLatencia">
       <div class="section-title">3. Latencia del Equipo (5 Toques · Promedio 2, 3 y 4)</div>
       <div class="latencia-box" id="boxLatencia">
         <div class="latencia-top">
@@ -532,7 +562,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="cardFirma">
       <div class="section-title">4. Firma Digital del Trabajador</div>
       <div class="firma-wrap">
         <canvas id="canvasFirma"></canvas>
@@ -628,6 +658,18 @@
         || `SESION_B2B_${cleanRutBase || Date.now()}`;
 
       const usrPrevio = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
+      const cleanRutEfectivo = (rutParam || usrPrevio.rut || localStorage.getItem("sensometrika_rut_activo") || "")
+        .replace(/[^0-9Kk]/g, "").toUpperCase();
+      const claveIdentidadSesion = `smk_psicosensometrico_${cleanRutEfectivo || "SINRUT"}_${sessionId}_identidad`;
+      const identidadGuardada = parseJsonSafe(localStorage.getItem(claveIdentidadSesion))
+        || (usrPrevio.session === sessionId ? usrPrevio : null);
+
+      const evaluacionYaIniciada = Boolean(
+        identidadGuardada
+        || localStorage.getItem(`smk_psicosensometrico_${cleanRutEfectivo || "SINRUT"}_${sessionId}_verificado`) === "true"
+        || localStorage.getItem(`sensometrika_ts_inicio_${cleanRutEfectivo || "SINRUT"}_${sessionId}`)
+        || localStorage.getItem("sensometrika_modulos_rendidos")
+      );
 
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
@@ -644,8 +686,9 @@
         else logoImg.style.display = "none";
       });
 
-      document.getElementById("lblSubtituloVerif").textContent =
-        `Verificación de Identidad y Consentimiento · Plan ${planActivo} · Planes B2B`;
+      document.getElementById("lblSubtituloVerif").textContent = evaluacionYaIniciada
+        ? `Identificador Biométrico · Evaluación en Curso · Plan ${planActivo} · Planes B2B`
+        : `Verificación de Identidad y Consentimiento · Plan ${planActivo} · Planes B2B`;
 
       const inpNombre = document.getElementById("inpNombre");
       const inpRut = document.getElementById("inpRut");
@@ -653,28 +696,46 @@
       const inpEmpresa = document.getElementById("inpEmpresa");
       const chkConsentimiento = document.getElementById("chkConsentimiento");
 
-      const nombreInicial = urlParams.get("nombre")
-        ? decodeURIComponent(urlParams.get("nombre"))
-        : (usrPrevio.nombre || localStorage.getItem("sensometrika_nombre_activo") || "");
-      const rutInicial = urlParams.get("rut")
-        ? decodeURIComponent(urlParams.get("rut"))
-        : (usrPrevio.rut || localStorage.getItem("sensometrika_rut_activo") || "");
-      const cargoInicial = urlParams.get("cargo")
-        ? decodeURIComponent(urlParams.get("cargo"))
-        : (usrPrevio.cargo || localStorage.getItem("sensometrika_cargo_activo") || localStorage.getItem("sensometrika_cargo") || "");
-      const empresaInicial = urlParams.get("empresa")
-        ? decodeURIComponent(urlParams.get("empresa"))
-        : (usrPrevio.empresa
-          || localStorage.getItem("sensometrika_empresa_activo")
-          || localStorage.getItem("sensometrika_b2b_empresa")
-          || planPedido.empresa
-          || datosEmpresa.empresa
-          || "");
+      const nombreInicial = (identidadGuardada && identidadGuardada.nombre)
+        || (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "")
+        || usrPrevio.nombre
+        || localStorage.getItem("sensometrika_nombre_activo")
+        || "";
+      const rutInicial = (identidadGuardada && identidadGuardada.rut)
+        || (urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "")
+        || usrPrevio.rut
+        || localStorage.getItem("sensometrika_rut_activo")
+        || "";
+      const cargoInicial = (identidadGuardada && identidadGuardada.cargo)
+        || (urlParams.get("cargo") ? decodeURIComponent(urlParams.get("cargo")) : "")
+        || usrPrevio.cargo
+        || localStorage.getItem("sensometrika_cargo_activo")
+        || localStorage.getItem("sensometrika_cargo")
+        || "";
+      const empresaInicial = (identidadGuardada && identidadGuardada.empresa)
+        || (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "")
+        || usrPrevio.empresa
+        || localStorage.getItem("sensometrika_empresa_activo")
+        || localStorage.getItem("sensometrika_b2b_empresa")
+        || planPedido.empresa
+        || datosEmpresa.empresa
+        || "";
 
       if (nombreInicial) inpNombre.value = nombreInicial;
       if (rutInicial) inpRut.value = rutInicial;
       if (cargoInicial) inpCargo.value = cargoInicial;
       if (empresaInicial) inpEmpresa.value = empresaInicial;
+
+      if (evaluacionYaIniciada) {
+        document.getElementById("bannerReingreso").style.display = "block";
+        document.getElementById("titSeccionBiometria").textContent = "2. Identificador Biométrico de Reingreso (Cámara Web)";
+        [inpNombre, inpRut, inpCargo, inpEmpresa].forEach((el) => {
+          el.readOnly = true;
+        });
+        chkConsentimiento.checked = true;
+        chkConsentimiento.disabled = true;
+        document.getElementById("btnValidarContinuar").textContent = "Confirmar Identificador Biométrico y Continuar →";
+      }
 
       const modalTerminos = document.getElementById("modalTerminos");
       document.getElementById("btnAbrirTerminos").addEventListener("click", (e) => {
@@ -686,7 +747,7 @@
         modalTerminos.classList.remove("abierto");
       });
       document.getElementById("btnAceptarCerrarTerminos").addEventListener("click", () => {
-        chkConsentimiento.checked = true;
+        if (!evaluacionYaIniciada) chkConsentimiento.checked = true;
         modalTerminos.classList.remove("abierto");
       });
       modalTerminos.addEventListener("click", (e) => {
@@ -706,7 +767,9 @@
 
       function leerLatenciaDeSesionActual(rutStr) {
         const val = parseInt(localStorage.getItem(obtenerClaveLatencia(rutStr)) || "0", 10);
-        return val > 0 ? val : 0;
+        if (val > 0) return val;
+        if (identidadGuardada && identidadGuardada.latenciaEquipoMs) return Number(identidadGuardada.latenciaEquipoMs);
+        return 0;
       }
 
       let latenciaEquipoMs = leerLatenciaDeSesionActual(rutInicial);
@@ -773,18 +836,27 @@
         estimuloListo = false;
         boxLatencia.classList.remove("esperando", "estimulo");
         boxLatencia.classList.add("bloqueado");
-        establecerEstadoBotonLatencia("normal", "↻ Repetir Latencia");
-        lblLatenciaValor.textContent = `Latencia bloqueada: ${ms} ms`;
-        if (Array.isArray(muestras) && muestras.length === 5) {
-          lblLatenciaSub.textContent = `Medición finalizada y bloqueada · Promedio de T2 (${muestras[1]} ms), T3 (${muestras[2]} ms) y T4 (${muestras[3]} ms). Pulsa "Repetir Latencia" si deseas volver a medirla.`;
-          renderizarIndicadorToques(muestras, -1, true);
+        if (evaluacionYaIniciada) {
+          btnMedirLatencia.disabled = true;
+          establecerEstadoBotonLatencia("normal", "🔒 Fijada en Sesión");
+          lblLatenciaValor.textContent = `Latencia bloqueada: ${ms} ms`;
+          lblLatenciaSub.textContent = "Latencia ya registrada para esta evaluación en curso. No se permite recalibrar para proteger el informe.";
         } else {
-          lblLatenciaSub.textContent = "Medición ya registrada y bloqueada para esta sesión (promedio de toques 2, 3 y 4). Pulsa \"Repetir Latencia\" si deseas volver a medirla.";
-          renderizarIndicadorToques([], -1, false);
+          btnMedirLatencia.disabled = false;
+          establecerEstadoBotonLatencia("normal", "↻ Repetir Latencia");
+          lblLatenciaValor.textContent = `Latencia bloqueada: ${ms} ms`;
+          if (Array.isArray(muestras) && muestras.length === 5) {
+            lblLatenciaSub.textContent = `Medición finalizada y bloqueada · Promedio de T2 (${muestras[1]} ms), T3 (${muestras[2]} ms) y T4 (${muestras[3]} ms). Pulsa "Repetir Latencia" si deseas volver a medirla.`;
+            renderizarIndicadorToques(muestras, -1, true);
+          } else {
+            lblLatenciaSub.textContent = "Medición ya registrada y bloqueada para esta sesión (promedio de toques 2, 3 y 4). Pulsa \"Repetir Latencia\" si deseas volver a medirla.";
+            renderizarIndicadorToques([], -1, false);
+          }
         }
       }
 
       function armarSiguienteToque() {
+        if (evaluacionYaIniciada) return;
         clearTimeout(timerEstimulo);
         estimuloListo = false;
         const idxActual = muestrasToque.length;
@@ -814,6 +886,7 @@
       }
 
       function iniciarMuestreo5Toques() {
+        if (evaluacionYaIniciada) return;
         clearTimeout(timerEstimulo);
         medicionBloqueada = false;
         muestreoActivo = true;
@@ -823,7 +896,7 @@
       }
 
       function registrarToqueLatencia() {
-        if (!muestreoActivo || medicionBloqueada) return;
+        if (evaluacionYaIniciada || !muestreoActivo || medicionBloqueada) return;
         const ahora = performance.now();
         if (ahora - ultimoToqueTs < 110) return;
         ultimoToqueTs = ahora;
@@ -856,6 +929,7 @@
       }
 
       inpRut.addEventListener("input", () => {
+        if (evaluacionYaIniciada) return;
         const previaParaNuevoRut = leerLatenciaDeSesionActual(inpRut.value);
         if (previaParaNuevoRut > 0) {
           latenciaEquipoMs = previaParaNuevoRut;
@@ -867,6 +941,7 @@
 
       btnMedirLatencia.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (evaluacionYaIniciada) return;
         if (muestreoActivo) {
           registrarToqueLatencia();
         } else {
@@ -875,7 +950,7 @@
       });
 
       boxLatencia.addEventListener("click", () => {
-        if (medicionBloqueada) return;
+        if (evaluacionYaIniciada || medicionBloqueada) return;
         if (muestreoActivo) {
           registrarToqueLatencia();
         } else {
@@ -884,7 +959,7 @@
       });
 
       window.addEventListener("keydown", (e) => {
-        if (!muestreoActivo || medicionBloqueada) return;
+        if (evaluacionYaIniciada || !muestreoActivo || medicionBloqueada) return;
         if (e.code === "Space" || e.key === " ") {
           e.preventDefault();
           registrarToqueLatencia();
@@ -901,7 +976,7 @@
       const videoEl = document.getElementById("videoCam");
       const canvasFoto = document.getElementById("canvasFoto");
       let streamCam = null;
-      let fotoDataUrl = null;
+      let fotoDataUrl = (identidadGuardada && identidadGuardada.foto) || null;
 
       async function iniciarCamara() {
         try {
@@ -934,8 +1009,9 @@
 
       const canvasFirma = document.getElementById("canvasFirma");
       const ctxFirma = canvasFirma.getContext("2d");
+      const btnLimpiarFirma = document.getElementById("btnLimpiarFirma");
       let dibujando = false;
-      let tieneFirma = false;
+      let tieneFirma = Boolean(identidadGuardada && identidadGuardada.firma);
 
       function ajustarCanvasFirma() {
         const rect = canvasFirma.getBoundingClientRect();
@@ -945,9 +1021,21 @@
         ctxFirma.lineWidth = 2.6;
         ctxFirma.lineCap = "round";
         ctxFirma.lineJoin = "round";
+        if (identidadGuardada && identidadGuardada.firma) {
+          const imgFirma = new Image();
+          imgFirma.onload = () => {
+            ctxFirma.drawImage(imgFirma, 0, 0, canvasFirma.width, canvasFirma.height);
+          };
+          imgFirma.src = identidadGuardada.firma;
+        }
       }
       ajustarCanvasFirma();
       window.addEventListener("resize", ajustarCanvasFirma);
+
+      if (evaluacionYaIniciada) {
+        btnLimpiarFirma.disabled = true;
+        btnLimpiarFirma.textContent = "🔒 Firma Registrada en Sesión";
+      }
 
       function posFirma(ev) {
         const rect = canvasFirma.getBoundingClientRect();
@@ -957,6 +1045,7 @@
       }
 
       function iniciarTrazo(ev) {
+        if (evaluacionYaIniciada) return;
         ev.preventDefault();
         dibujando = true;
         tieneFirma = true;
@@ -966,7 +1055,7 @@
       }
 
       function moverTrazo(ev) {
-        if (!dibujando) return;
+        if (evaluacionYaIniciada || !dibujando) return;
         ev.preventDefault();
         const p = posFirma(ev);
         ctxFirma.lineTo(p.x, p.y);
@@ -984,17 +1073,26 @@
       canvasFirma.addEventListener("touchmove", moverTrazo, { passive: false });
       window.addEventListener("touchend", terminarTrazo);
 
-      document.getElementById("btnLimpiarFirma").addEventListener("click", () => {
+      btnLimpiarFirma.addEventListener("click", () => {
+        if (evaluacionYaIniciada) return;
         ctxFirma.clearRect(0, 0, canvasFirma.width, canvasFirma.height);
         tieneFirma = false;
       });
 
       document.getElementById("btnValidarContinuar").addEventListener("click", async () => {
-        const nombre = inpNombre.value.trim();
-        const rut = inpRut.value.trim();
-        const cargo = inpCargo.value.trim() || "Conductor Forestal";
-        const empresa = inpEmpresa.value.trim() || "Empresa Mandante";
-        const acepto = chkConsentimiento.checked;
+        const nombre = evaluacionYaIniciada && identidadGuardada && identidadGuardada.nombre
+          ? identidadGuardada.nombre
+          : inpNombre.value.trim();
+        const rut = evaluacionYaIniciada && identidadGuardada && identidadGuardada.rut
+          ? identidadGuardada.rut
+          : inpRut.value.trim();
+        const cargo = evaluacionYaIniciada && identidadGuardada && identidadGuardada.cargo
+          ? identidadGuardada.cargo
+          : (inpCargo.value.trim() || "Conductor Forestal");
+        const empresa = evaluacionYaIniciada && identidadGuardada && identidadGuardada.empresa
+          ? identidadGuardada.empresa
+          : (inpEmpresa.value.trim() || "Empresa Mandante");
+        const acepto = evaluacionYaIniciada ? true : chkConsentimiento.checked;
 
         if (!nombre || !rut) {
           alert("Por favor ingresa Nombre Completo y RUT del trabajador.");
@@ -1012,14 +1110,23 @@
         clearTimeout(timerEstimulo);
         muestreoActivo = false;
 
-        if (!fotoDataUrl && videoEl.videoWidth > 0) {
+        let capturaBiometricaActual = null;
+        if (videoEl.videoWidth > 0) {
           canvasFoto.width = videoEl.videoWidth;
           canvasFoto.height = videoEl.videoHeight;
           canvasFoto.getContext("2d").drawImage(videoEl, 0, 0, canvasFoto.width, canvasFoto.height);
-          fotoDataUrl = canvasFoto.toDataURL("image/jpeg", 0.8);
+          capturaBiometricaActual = canvasFoto.toDataURL("image/jpeg", 0.8);
+          if (!fotoDataUrl) fotoDataUrl = capturaBiometricaActual;
         }
 
-        const firmaUrl = tieneFirma ? canvasFirma.toDataURL("image/png") : "";
+        const fotoFinalInforme = (evaluacionYaIniciada && identidadGuardada && identidadGuardada.foto)
+          ? identidadGuardada.foto
+          : (fotoDataUrl || "");
+
+        const firmaUrl = (evaluacionYaIniciada && identidadGuardada && identidadGuardada.firma)
+          ? identidadGuardada.firma
+          : (tieneFirma ? canvasFirma.toDataURL("image/png") : "");
+
         const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
 
         const cleanNuevoRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
@@ -1034,32 +1141,34 @@
           rut,
           cargo,
           empresa,
-          plan: planActivo,
-          rutEmpresa: rutEmpresaParam,
-          correo_apr: correoAprParam,
-          token: tokenParam,
-          perfilCargo: perfilCargoParam,
-          cupos: cuposParam,
+          plan: (identidadGuardada && identidadGuardada.plan) || planActivo,
+          rutEmpresa: (identidadGuardada && identidadGuardada.rutEmpresa) || rutEmpresaParam,
+          correo_apr: (identidadGuardada && identidadGuardada.correo_apr) || correoAprParam,
+          token: (identidadGuardada && identidadGuardada.token) || tokenParam,
+          perfilCargo: (identidadGuardada && identidadGuardada.perfilCargo) || perfilCargoParam,
+          cupos: (identidadGuardada && identidadGuardada.cupos) || cuposParam,
           session: sesionFinal,
           entorno: "PLANES_B2B",
           latenciaEquipoMs,
           latenciaMuestreoMetodo: "5_TOQUES_VALIDOS_2_3_4",
-          foto: fotoDataUrl || "",
+          foto: fotoFinalInforme,
+          ultimaBiometriaReingreso: evaluacionYaIniciada ? (capturaBiometricaActual || fotoFinalInforme) : "",
           firma: firmaUrl,
           consentimiento: true,
           verificado: true,
-          fechaRegistro: nowTs
+          fechaRegistro: (identidadGuardada && identidadGuardada.fechaRegistro) || nowTs,
+          ultimoReingresoBiometrico: evaluacionYaIniciada ? nowTs : ""
         };
 
         localStorage.setItem("sensometrika_b2c_mode", "false");
         localStorage.setItem("sensometrika_session_activa", sesionFinal);
-        localStorage.setItem("sensometrika_plan_activo", planActivo);
+        localStorage.setItem("sensometrika_plan_activo", payloadIdentidad.plan);
         localStorage.setItem("sensometrika_rut_activo", rut);
         localStorage.setItem("sensometrika_nombre_activo", nombre);
         localStorage.setItem("sensometrika_cargo_activo", cargo);
         localStorage.setItem("sensometrika_empresa_activo", empresa);
         localStorage.setItem("sensometrika_cargo", cargo);
-        localStorage.setItem("sensometrika_cargo_perfil", perfilCargoParam);
+        localStorage.setItem("sensometrika_cargo_perfil", payloadIdentidad.perfilCargo);
         localStorage.setItem("sensometrika_b2b_empresa", empresa);
         localStorage.setItem("sensometrika_latencia_ms", String(latenciaEquipoMs));
 
@@ -1069,19 +1178,19 @@
         localStorage.setItem(`${baseClaveSesion}_latencia_ms`, String(latenciaEquipoMs));
         localStorage.setItem(`${baseClaveSesion}_verificado`, "true");
 
-        if (fotoDataUrl) {
-          const regCp1 = { imagen: fotoDataUrl, timestamp: nowTs, checkpoint: "cp1" };
+        if (fotoFinalInforme) {
+          const regCp1 = { imagen: fotoFinalInforme, timestamp: payloadIdentidad.fechaRegistro, checkpoint: "cp1" };
           if (cleanNuevoRut) {
             localStorage.setItem(`sensometrika_cp1_${cleanNuevoRut}`, JSON.stringify(regCp1));
-            localStorage.setItem(`sensometrika_foto_${cleanNuevoRut}_${sesionFinal}`, fotoDataUrl);
-            localStorage.setItem("sensometrika_cp1_img", fotoDataUrl);
+            localStorage.setItem(`sensometrika_foto_${cleanNuevoRut}_${sesionFinal}`, fotoFinalInforme);
+            localStorage.setItem("sensometrika_cp1_img", fotoFinalInforme);
           }
           localStorage.setItem("sensometrika_checkpoint_1", JSON.stringify(regCp1));
           localStorage.setItem(`${baseClaveSesion}_cp1`, JSON.stringify(regCp1));
           const sesionConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
           sesionConsolidada.checkpoints = sesionConsolidada.checkpoints || {};
           sesionConsolidada.checkpoints.cp1 = regCp1;
-          sesionConsolidada.cp1_ts = nowTs;
+          sesionConsolidada.cp1_ts = payloadIdentidad.fechaRegistro;
           localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionConsolidada));
         }
 
@@ -1092,18 +1201,19 @@
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
             company_id: empresa || "B2B_PLANES",
-            evaluator_id: "VERIFICACION_IDENTIDAD_B2B",
+            evaluator_id: evaluacionYaIniciada ? "BIOMETRIA_REINGRESO_B2B" : "VERIFICACION_IDENTIDAD_B2B",
             evaluated_rut: rut,
             evaluated_name: nombre,
-            module_code: "VERIFICACION_IDENTIDAD_B2B",
-            modality_code: `PLAN_${planActivo}`,
+            module_code: evaluacionYaIniciada ? "BIOMETRIA_REINGRESO_B2B" : "VERIFICACION_IDENTIDAD_B2B",
+            modality_code: `PLAN_${payloadIdentidad.plan}`,
             metrics: {
-              plan: planActivo,
+              plan: payloadIdentidad.plan,
               cargo,
               session_id: sesionFinal,
+              reingreso_sesion_iniciada: evaluacionYaIniciada,
               latencia_equipo_ms: latenciaEquipoMs,
               latencia_metodo: "5_TOQUES_VALIDOS_2_3_4",
-              tiene_foto: Boolean(fotoDataUrl),
+              tiene_foto: Boolean(fotoFinalInforme),
               tiene_firma: Boolean(firmaUrl || tieneFirma),
               consentimiento: true
             },
@@ -1118,11 +1228,11 @@
 
         const qs = new URLSearchParams({
           mode: "b2b",
-          plan: planActivo,
+          plan: payloadIdentidad.plan,
           nombre,
           rut,
           cargo,
-          perfilCargo: perfilCargoParam,
+          perfilCargo: payloadIdentidad.perfilCargo,
           empresa,
           session: sesionFinal,
           latenciaMs: String(latenciaEquipoMs)
