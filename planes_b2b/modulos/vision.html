@@ -3,17 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>SENSOMETRIKA | Tamizaje Visual Transporte (Ishihara y Snellen) • Planes B2B</title>
+    <title>SENSOMETRIKA | Tamizaje Visual Integral (Ishihara y Snellen)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <!-- LIBRERÍAS MEDIAPIPE PARA TELEMETRÍA BIOMÉTRICA -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-<!DOCTYPE html>
-<html lang="es">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>SENSOMETRIKA | Tamizaje Visual Integral</title>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
     <script src="../session-timer.js" defer></script>
     <script src="../../invite-demo-guard.js" defer></script>
@@ -391,7 +384,7 @@
                 <span class="brand-logo-mark"></span>
                 <span>SENSOMETRIKA</span>
             </div>
-            <span class="brand-subtitle" id="subtituloVisual">TAMIZAJE VISUAL • ISHIHARA & SNELLEN • PLANES B2B</span>
+            <span class="brand-subtitle" id="subtituloVisual">TAMIZAJE VISUAL • 1 DEMO (3) + SIMULACIÓN (9)</span>
         </header>
 
         <div class="eval-card">
@@ -409,7 +402,7 @@
             <div class="status-badge-container">
                 <div class="status-badge">
                     <span id="badgeDot" class="dot-status"></span>
-                    <span id="badgeText">Fase 1: Discriminación Cromática (Ishihara)</span>
+                    <span id="badgeText">1 Demo (3 estímulos) + Simulación Oficial (9 estímulos)</span>
                 </div>
             </div>
 
@@ -431,12 +424,12 @@
             </div>
 
             <div class="instruction-text" id="instructionText">
-                Seleccione la alternativa correcta que observa en el visor central antes de que termine el tiempo del estímulo.
+                Inicie la evaluación: primero realizará <b>1 Demo de 3 estímulos</b> de práctica y luego la <b>Simulación Oficial de 9 estímulos</b>.
             </div>
 
             <div id="gridOpciones" class="options-grid"></div>
 
-            <button type="button" id="btnStartVisual" class="btn-start" onclick="iniciarTamizajeVisual()">INICIAR EVALUACIÓN VISUAL (6 LÁMINAS)</button>
+            <button type="button" id="btnStartVisual" class="btn-start" onclick="iniciarTamizajeVisual()">INICIAR DEMO (3) + SIMULACIÓN (9)</button>
 
             <div class="metrics-grid">
                 <div class="metric-item">
@@ -444,8 +437,8 @@
                     <span id="metricaVentana" class="metric-value" style="color:#38bdf8;">5.0s</span>
                 </div>
                 <div class="metric-item">
-                    <span class="metric-label">LÁMINA</span>
-                    <span id="metricaLamina" class="metric-value" style="color:#38bdf8;">0 / 6</span>
+                    <span class="metric-label">ESTÍMULO</span>
+                    <span id="metricaLamina" class="metric-value" style="color:#38bdf8;">0 / 9</span>
                 </div>
                 <div class="metric-item">
                     <span class="metric-label">ACIERTOS</span>
@@ -531,7 +524,6 @@
         const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || 'SIN-RUT';
         const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `B2B_${cleanRut}`;
 
-        // Algoritmo Antimemoria: limpia rastros de estado/patron previo y genera semilla fresca por intento
         let antimemoriaNonce = '';
         function aplicarAlgoritmoAntimemoria() {
             antimemoriaNonce = `AM_${Date.now()}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
@@ -565,11 +557,14 @@
         }
 
         const VENTANA_ESTIMULO_MS = 5000;
+        const TOTAL_DEMO_ESTIMULOS = 3;
+        const TOTAL_SIMULACION_ESTIMULOS = 9; // Dentro del rango oficial de 8 a 10 estímulos
 
         let distanciaMedidaCm = 55;
         let estaBloqueadoPorDistancia = false;
         let rostroDetectado = true;
 
+        let etapaActual = 'DEMO'; // 'DEMO' (3 estímulos) -> 'SIMULACION' (9 estímulos)
         let pasoActual = 0;
         let aciertosCromatica = 0;
         let aciertosAgudeza = 0;
@@ -582,7 +577,8 @@
         let tiemposReaccionMs = [];
         let loopEstimuloId = null;
 
-        let bancoPruebas = [];
+        let bancoDemo = [];
+        let bancoSimulacion = [];
 
         function barajarFisherYates(arr) {
             const copia = [...arr];
@@ -593,37 +589,52 @@
             return copia;
         }
 
-        function generarBancoPruebasAleatorio() {
+        function crearLaminaIshihara(valor, opciones) {
+            return { tipo: 'ishihara', valor, opciones: barajarFisherYates(opciones) };
+        }
+
+        function crearLaminaSnellen(rotacion, valor) {
+            return {
+                tipo: 'snellen',
+                rotacion,
+                valor,
+                opciones: barajarFisherYates(['Derecha', 'Izquierda', 'Arriba', 'Abajo'])
+            };
+        }
+
+        function generarBancosDemoYSimulacion() {
             aplicarAlgoritmoAntimemoria();
 
-            const laminasIshihara = [
-                { tipo: 'ishihara', valor: '12', opciones: ['12', '74', '8', 'Ninguno'] },
-                { tipo: 'ishihara', valor: '8', opciones: ['3', '8', '6', 'Ninguno'] },
-                { tipo: 'ishihara', valor: '74', opciones: ['21', '74', '71', 'Ninguno'] }
+            // 1 Demo = exactamente 3 estímulos
+            bancoDemo = barajarFisherYates([
+                crearLaminaIshihara('12', ['12', '74', '8', 'Ninguno']),
+                crearLaminaSnellen(0, 'Derecha'),
+                crearLaminaSnellen(Math.PI, 'Izquierda')
+            ]).slice(0, TOTAL_DEMO_ESTIMULOS);
+
+            // Simulación oficial = 9 estímulos (entre 8 y 10): 5 Ishihara + 4 Snellen
+            const poolIshihara = [
+                crearLaminaIshihara('12', ['12', '74', '8', 'Ninguno']),
+                crearLaminaIshihara('8', ['3', '8', '6', 'Ninguno']),
+                crearLaminaIshihara('74', ['21', '74', '71', 'Ninguno']),
+                crearLaminaIshihara('5', ['5', '2', '9', 'Ninguno']),
+                crearLaminaIshihara('16', ['16', '18', '6', 'Ninguno'])
             ];
 
-            const laminasSnellen = [
-                { tipo: 'snellen', rotacion: 0, valor: 'Derecha', opciones: ['Derecha', 'Izquierda', 'Arriba', 'Abajo'] },
-                { tipo: 'snellen', rotacion: Math.PI, valor: 'Izquierda', opciones: ['Derecha', 'Izquierda', 'Arriba', 'Abajo'] },
-                { tipo: 'snellen', rotacion: -Math.PI / 2, valor: 'Arriba', opciones: ['Derecha', 'Izquierda', 'Arriba', 'Abajo'] }
+            const poolSnellen = [
+                crearLaminaSnellen(0, 'Derecha'),
+                crearLaminaSnellen(Math.PI, 'Izquierda'),
+                crearLaminaSnellen(-Math.PI / 2, 'Arriba'),
+                crearLaminaSnellen(Math.PI / 2, 'Abajo')
             ];
 
-            const ishBarajadas = barajarFisherYates(laminasIshihara).map((l) => ({
-                ...l,
-                opciones: barajarFisherYates(l.opciones)
-            }));
-
-            const snellenBarajadas = barajarFisherYates(laminasSnellen).map((l) => ({
-                ...l,
-                opciones: barajarFisherYates(l.opciones)
-            }));
-
-            const combinadas = barajarFisherYates([...ishBarajadas, ...snellenBarajadas]);
-            bancoPruebas = combinadas.map((item, idx) => ({
-                ...item,
-                ordenAntimemoria: idx + 1,
-                nonce: antimemoriaNonce
-            }));
+            bancoSimulacion = barajarFisherYates([...poolIshihara, ...poolSnellen])
+                .slice(0, TOTAL_SIMULACION_ESTIMULOS)
+                .map((item, idx) => ({
+                    ...item,
+                    estimuloNumero: idx + 1,
+                    nonce: antimemoriaNonce
+                }));
         }
 
         function ejecutarRetornoMenu(irAInforme = false) {
@@ -726,16 +737,18 @@
             if (estaBloqueadoPorDistancia) return;
 
             simulacionActiva = true;
+            etapaActual = 'DEMO';
             pasoActual = 0;
             aciertosCromatica = 0;
             aciertosAgudeza = 0;
             sinRespuestaCount = 0;
             tiemposReaccionMs = [];
             metricaReaccion.textContent = '-- ms';
+            metricaAciertos.textContent = '0';
             metricaVentana.textContent = '5.0s';
             barraTiempoEstimulo.style.width = '100%';
 
-            generarBancoPruebasAleatorio();
+            generarBancosDemoYSimulacion();
             btnStartVisual.style.display = 'none';
 
             cargarLaminaEstimulo();
@@ -761,10 +774,12 @@
                 metricaVentana.style.color = restanteMs <= 1500 ? '#f59e0b' : '#38bdf8';
 
                 if (restanteMs <= 0) {
-                    sinRespuestaCount++;
-                    tiemposReaccionMs.push(VENTANA_ESTIMULO_MS);
-                    const promedioMs = Math.round(tiemposReaccionMs.reduce((a, b) => a + b, 0) / tiemposReaccionMs.length);
-                    metricaReaccion.textContent = `${promedioMs} ms`;
+                    if (etapaActual === 'SIMULACION') {
+                        sinRespuestaCount++;
+                        tiemposReaccionMs.push(VENTANA_ESTIMULO_MS);
+                        const promedioMs = Math.round(tiemposReaccionMs.reduce((a, b) => a + b, 0) / tiemposReaccionMs.length);
+                        metricaReaccion.textContent = `${promedioMs} ms`;
+                    }
                     pasoActual++;
                     cargarLaminaEstimulo();
                     return;
@@ -774,30 +789,54 @@
             loopEstimuloId = requestAnimationFrame(tickVentanaEstimulo);
         }
 
+        function iniciarSimulacionOficial() {
+            etapaActual = 'SIMULACION';
+            pasoActual = 0;
+            aciertosCromatica = 0;
+            aciertosAgudeza = 0;
+            sinRespuestaCount = 0;
+            tiemposReaccionMs = [];
+            metricaAciertos.textContent = '0';
+            metricaReaccion.textContent = '-- ms';
+            cargarLaminaEstimulo();
+        }
+
         function cargarLaminaEstimulo() {
             detenerLoopEstimulo();
 
-            if (pasoActual >= bancoPruebas.length) {
-                finalizarPruebaVisual();
+            const esDemo = etapaActual === 'DEMO';
+            const bancoActivo = esDemo ? bancoDemo : bancoSimulacion;
+
+            if (pasoActual >= bancoActivo.length) {
+                if (esDemo) {
+                    mostrarModal(
+                        "DEMO COMPLETADA (3 ESTÍMULOS)",
+                        "Práctica de 3 estímulos finalizada. A continuación comenzará la <b>Simulación Oficial de 9 estímulos</b> (se registrarán sus resultados oficiales).",
+                        () => { iniciarSimulacionOficial(); }
+                    );
+                } else {
+                    finalizarPruebaVisual();
+                }
                 return;
             }
 
-            const p = bancoPruebas[pasoActual];
-            metricaLamina.textContent = `${pasoActual + 1} / ${bancoPruebas.length}`;
-            metricaAciertos.textContent = aciertosCromatica + aciertosAgudeza;
+            const p = bancoActivo[pasoActual];
+            metricaLamina.textContent = `${pasoActual + 1} / ${bancoActivo.length}`;
             metricaVentana.textContent = '5.0s';
             metricaVentana.style.color = '#38bdf8';
             barraTiempoEstimulo.style.width = '100%';
 
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+            const prefijoEtapa = esDemo ? `DEMO (${pasoActual + 1}/${bancoActivo.length})` : `SIMULACIÓN (${pasoActual + 1}/${bancoActivo.length})`;
+
             if (p.tipo === 'ishihara') {
-                badgeText.textContent = `Fase Cromática (Lámina ${pasoActual + 1})`;
-                instructionText.innerHTML = "<b>Test Cromático:</b> ¿Qué número identifica antes de que acabe el tiempo?";
+                badgeText.textContent = `${prefijoEtapa} • Cromática (Ishihara)`;
+                instructionText.innerHTML = `<b>${esDemo ? 'Demo' : 'Simulación'} Cromática:</b> ¿Qué número identifica antes de que acabe el tiempo?`;
                 dibujarPlacaIshiharaCanvas(p.valor);
             } else {
-                badgeText.textContent = `Agudeza Visual (Lámina ${pasoActual + 1})`;
-                instructionText.innerHTML = "<b>Optotipo Snellen:</b> ¿Hacia dónde abren las barras de la letra <b>E</b>?";
+                badgeText.textContent = `${prefijoEtapa} • Agudeza (Snellen)`;
+                instructionText.innerHTML = `<b>${esDemo ? 'Demo' : 'Simulación'} Snellen:</b> ¿Hacia dónde abren las barras de la letra <b>E</b>?`;
                 dibujarOptotipoSnellenCanvas(p.rotacion);
             }
 
@@ -882,19 +921,22 @@
             if (!simulacionActiva || estaBloqueadoPorDistancia) return;
             detenerLoopEstimulo();
 
-            const ahoraMs = performance.now();
-            const trMs = Math.min(
-                VENTANA_ESTIMULO_MS,
-                Math.max(80, Math.round(ahoraMs - inicioEstimuloMs - tiempoPausadoEstimuloMs))
-            );
-            tiemposReaccionMs.push(trMs);
+            if (etapaActual === 'SIMULACION') {
+                const ahoraMs = performance.now();
+                const trMs = Math.min(
+                    VENTANA_ESTIMULO_MS,
+                    Math.max(80, Math.round(ahoraMs - inicioEstimuloMs - tiempoPausadoEstimuloMs))
+                );
+                tiemposReaccionMs.push(trMs);
 
-            const promedioMs = Math.round(tiemposReaccionMs.reduce((a, b) => a + b, 0) / tiemposReaccionMs.length);
-            metricaReaccion.textContent = `${promedioMs} ms`;
+                const promedioMs = Math.round(tiemposReaccionMs.reduce((a, b) => a + b, 0) / tiemposReaccionMs.length);
+                metricaReaccion.textContent = `${promedioMs} ms`;
 
-            if (esCorrecta) {
-                if (tipoPaso === 'ishihara') aciertosCromatica++;
-                else aciertosAgudeza++;
+                if (esCorrecta) {
+                    if (tipoPaso === 'ishihara') aciertosCromatica++;
+                    else aciertosAgudeza++;
+                    metricaAciertos.textContent = aciertosCromatica + aciertosAgudeza;
+                }
             }
 
             pasoActual++;
@@ -942,13 +984,14 @@
             barraTiempoEstimulo.style.width = '0%';
             metricaVentana.textContent = '0.0s';
 
+            const totalEstimulos = bancoSimulacion.length || TOTAL_SIMULACION_ESTIMULOS;
             const totalAciertos = aciertosCromatica + aciertosAgudeza;
-            const pctAcierto = Math.round((totalAciertos / bancoPruebas.length) * 100);
+            const pctAcierto = Math.round((totalAciertos / totalEstimulos) * 100);
             const tiempoReaccionPromedioMs = tiemposReaccionMs.length
                 ? Math.round(tiemposReaccionMs.reduce((a, b) => a + b, 0) / tiemposReaccionMs.length)
                 : 0;
 
-            const aprobado = pctAcierto >= 80 && aciertosCromatica >= 2 && sinRespuestaCount === 0;
+            const aprobado = pctAcierto >= 80 && aciertosCromatica >= 3 && sinRespuestaCount === 0;
 
             const registroData = {
                 modulo: 'visual',
@@ -958,6 +1001,8 @@
                 rut: rutEvaluado,
                 cleanRut: cleanRut,
                 timestamp: new Date().toISOString(),
+                demo_estimulos: bancoDemo.length,
+                simulacion_estimulos: totalEstimulos,
                 aciertos_cromatica: aciertosCromatica,
                 aciertos_agudeza: aciertosAgudeza,
                 aciertos_totales: totalAciertos,
@@ -986,10 +1031,12 @@
                         evaluated_rut: rutEvaluado,
                         evaluated_name: urlParams.get('nombre') || datosUsuario.nombre || 'Operador Evaluado',
                         module_code: 'MOD_TAMIZAJE_VISUAL',
-                        modality_code: 'ISHIHARA_SNELLEN_6L',
+                        modality_code: `DEMO3_SIM${totalEstimulos}`,
                         metrics: {
                             session_id: sessionId,
                             antimemoria_nonce: antimemoriaNonce,
+                            demo_estimulos: bancoDemo.length,
+                            simulacion_estimulos: totalEstimulos,
                             aciertos_cromatica: aciertosCromatica,
                             aciertos_agudeza: aciertosAgudeza,
                             aciertos_totales: totalAciertos,
@@ -1008,8 +1055,10 @@
 
             mostrarModal(
                 aprobado ? "✓ TAMIZAJE VISUAL APROBADO" : "⚠️ EVALUACIÓN VISUAL OBSERVADA",
-                `Aciertos Cromáticos (Ishihara): <b>${aciertosCromatica} de 3</b><br>` +
-                `Aciertos Agudeza (Snellen): <b>${aciertosAgudeza} de 3</b><br>` +
+                `Estructura: <b>1 Demo (${bancoDemo.length}) + Simulación (${totalEstimulos} estímulos)</b><br>` +
+                `Aciertos Cromáticos (Ishihara): <b>${aciertosCromatica}</b><br>` +
+                `Aciertos Agudeza (Snellen): <b>${aciertosAgudeza}</b><br>` +
+                `Aciertos Totales: <b>${totalAciertos} de ${totalEstimulos}</b><br>` +
                 `Sin Respuesta en Ventana (5.0s): <b>${sinRespuestaCount}</b><br>` +
                 `Efectividad Global: <b>${pctAcierto}%</b> (Exigencia ≥ 80%)<br>` +
                 `Tiempo de Reacción Promedio: <b>${tiempoReaccionPromedioMs} ms</b><br>` +
@@ -1031,11 +1080,11 @@
 
         document.getElementById('btnInfo').addEventListener('click', () => {
             mostrarModal("¿CÓMO FUNCIONA EL TAMIZAJE VISUAL?",
-                "Evalúa la capacidad visual y velocidad de respuesta frente a estímulos:<br>" +
-                "1. <b>Fase Cromática (Ishihara):</b> Identifica el número inmerso en las tarjetas de color.<br>" +
-                "2. <b>Fase Agudeza (Snellen):</b> Indica hacia dónde abren las barras de la letra <b>E</b>.<br>" +
-                "3. <b>Tiempo para Reaccionar:</b> Tiene <b>5.0 s</b> por lámina; se mide en <b>ms</b> cuánto tarda en responder.<br>" +
-                "4. <b>Reglas Biométricas:</b> Mantenga el rostro visible y entre <b>45 cm y 65 cm</b>.");
+                "Cada módulo consta de <b>1 Demo (3 estímulos)</b> + <b>Simulación Oficial (9 estímulos, dentro de 8–10)</b>:<br>" +
+                "1. <b>Demo (3 estímulos):</b> Práctica previa sin registro de puntaje oficial.<br>" +
+                "2. <b>Fase Cromática (Ishihara):</b> Identifica el número inmerso en las tarjetas de color.<br>" +
+                "3. <b>Fase Agudeza (Snellen):</b> Indica hacia dónde abren las barras de la letra <b>E</b>.<br>" +
+                "4. <b>Tiempo y Biometría:</b> Tiene <b>5.0 s</b> por estímulo y rostro entre <b>45 cm y 65 cm</b>.");
         });
 
         document.addEventListener('DOMContentLoaded', () => {
