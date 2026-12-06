@@ -8,6 +8,12 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <!-- LIBRERÍAS MEDIAPIPE PARA TELEMETRÍA BIOMÉTRICA -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SENSOMETRIKA | Tamizaje Visual Integral</title>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
     <script src="../session-timer.js" defer></script>
     <script src="../../invite-demo-guard.js" defer></script>
@@ -525,6 +531,15 @@
         const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || 'SIN-RUT';
         const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `B2B_${cleanRut}`;
 
+        // Algoritmo Antimemoria: limpia rastros de estado/patron previo y genera semilla fresca por intento
+        let antimemoriaNonce = '';
+        function aplicarAlgoritmoAntimemoria() {
+            antimemoriaNonce = `AM_${Date.now()}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+            try { sessionStorage.removeItem('sensometrika_visual_patron_previo'); } catch (e) {}
+            try { localStorage.removeItem('sensometrika_visual'); } catch (e) {}
+        }
+        aplicarAlgoritmoAntimemoria();
+
         function construirQueryB2B() {
             const params = new URLSearchParams();
             ['rut', 'nombre', 'cargo', 'empresa', 'plan', 'session', 'correo_apr'].forEach((k) => {
@@ -569,7 +584,18 @@
 
         let bancoPruebas = [];
 
+        function barajarFisherYates(arr) {
+            const copia = [...arr];
+            for (let i = copia.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copia[i], copia[j]] = [copia[j], copia[i]];
+            }
+            return copia;
+        }
+
         function generarBancoPruebasAleatorio() {
+            aplicarAlgoritmoAntimemoria();
+
             const laminasIshihara = [
                 { tipo: 'ishihara', valor: '12', opciones: ['12', '74', '8', 'Ninguno'] },
                 { tipo: 'ishihara', valor: '8', opciones: ['3', '8', '6', 'Ninguno'] },
@@ -582,12 +608,22 @@
                 { tipo: 'snellen', rotacion: -Math.PI / 2, valor: 'Arriba', opciones: ['Derecha', 'Izquierda', 'Arriba', 'Abajo'] }
             ];
 
-            const mezclar = (arr) => arr.sort(() => Math.random() - 0.5);
+            const ishBarajadas = barajarFisherYates(laminasIshihara).map((l) => ({
+                ...l,
+                opciones: barajarFisherYates(l.opciones)
+            }));
 
-            laminasIshihara.forEach((l) => { l.opciones = mezclar([...l.opciones]); });
-            laminasSnellen.forEach((l) => { l.opciones = mezclar([...l.opciones]); });
+            const snellenBarajadas = barajarFisherYates(laminasSnellen).map((l) => ({
+                ...l,
+                opciones: barajarFisherYates(l.opciones)
+            }));
 
-            bancoPruebas = [...mezclar(laminasIshihara), ...mezclar(laminasSnellen)];
+            const combinadas = barajarFisherYates([...ishBarajadas, ...snellenBarajadas]);
+            bancoPruebas = combinadas.map((item, idx) => ({
+                ...item,
+                ordenAntimemoria: idx + 1,
+                nonce: antimemoriaNonce
+            }));
         }
 
         function ejecutarRetornoMenu(irAInforme = false) {
@@ -770,7 +806,7 @@
             tiempoPausadoEstimuloMs = 0;
 
             gridOpciones.innerHTML = '';
-            p.opciones.forEach((opc) => {
+            barajarFisherYates(p.opciones).forEach((opc) => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'btn-opt';
@@ -875,15 +911,13 @@
                 `sensometrika_last_visual_${cleanRut}`,
                 `sensometrika_b2b_visual_${cleanRut}_${sessionId}`,
                 `sensometrika_b2b_visual_${cleanRut}`,
-                `sensometrika_modulo_visual_${cleanRut}`,
-                'sensometrika_visual'
+                `sensometrika_modulo_visual_${cleanRut}`
             ];
             clavesResultado.forEach((k) => {
                 try { localStorage.setItem(k, serial); } catch (e) {}
             });
 
             const clavesRendidos = [
-                'sensometrika_modulos_rendidos',
                 `sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`,
                 `sensometrika_b2b_modulos_rendidos_${cleanRut}`,
                 `sensometrika_modulos_rendidos_${cleanRut}_${sessionId}`,
@@ -920,6 +954,7 @@
                 modulo: 'visual',
                 session: sessionId,
                 sessionId: sessionId,
+                antimemoria_nonce: antimemoriaNonce,
                 rut: rutEvaluado,
                 cleanRut: cleanRut,
                 timestamp: new Date().toISOString(),
@@ -954,6 +989,7 @@
                         modality_code: 'ISHIHARA_SNELLEN_6L',
                         metrics: {
                             session_id: sessionId,
+                            antimemoria_nonce: antimemoriaNonce,
                             aciertos_cromatica: aciertosCromatica,
                             aciertos_agudeza: aciertosAgudeza,
                             aciertos_totales: totalAciertos,
