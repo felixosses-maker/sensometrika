@@ -683,21 +683,71 @@
             document.getElementById('guiaPreviaTrabajador').classList.remove('visible');
         }
 
+        function obtenerAliasModulo(nombreModulo) {
+            const mapaAlias = {
+                vision: ['vision', 'visual', 'tamizaje_visual'],
+                audicion: ['audicion', 'auditivo', 'tamizaje_auditivo']
+            };
+            return mapaAlias[nombreModulo] || [nombreModulo];
+        }
+
         function obtenerRegistroModuloEnSesion(nombreModulo) {
-            if (!cleanRut || !sessionId) return null;
+            if (!cleanRut) return null;
 
-            const clavesSesion = [
-                `sensometrika_${nombreModulo}_${cleanRut}_${sessionId}`,
-                `sensometrika_last_${nombreModulo}_${cleanRut}_${sessionId}`
-            ];
+            const aliasModulo = obtenerAliasModulo(nombreModulo);
+            const sesionesCandidatas = Array.from(new Set([
+                sessionId,
+                sessionStorage.getItem('sensometrika_b2b_tab_session'),
+                localStorage.getItem(`sensometrika_active_session_${cleanRut}`),
+                localStorage.getItem('sensometrika_session_activa')
+            ].filter(Boolean)));
 
-            for (const key of clavesSesion) {
-                const raw = localStorage.getItem(key);
-                if (raw !== null) {
+            for (const sid of sesionesCandidatas) {
+                for (const alias of aliasModulo) {
+                    const clavesSesion = [
+                        `sensometrika_${alias}_${cleanRut}_${sid}`,
+                        `sensometrika_last_${alias}_${cleanRut}_${sid}`,
+                        `sensometrika_respaldo_${alias}_${cleanRut}_${sid}`,
+                        `sensometrika_b2b_${alias}_${cleanRut}_${sid}`
+                    ];
+
+                    for (const key of clavesSesion) {
+                        const raw = localStorage.getItem(key);
+                        if (raw !== null) {
+                            try {
+                                const parsed = JSON.parse(raw);
+                                if (parsed && (!parsed.session || parsed.session === sid || sesionesCandidatas.includes(parsed.session))) {
+                                    return parsed;
+                                }
+                            } catch (e) {
+                                return { ejecutado: true };
+                            }
+                        }
+                    }
+                }
+
+                const rawMapaRendidos = localStorage.getItem(`sensometrika_b2b_modulos_rendidos_${cleanRut}_${sid}`)
+                    || localStorage.getItem(`sensometrika_modulos_rendidos_${cleanRut}_${sid}`);
+                if (rawMapaRendidos) {
                     try {
-                        const parsed = JSON.parse(raw);
-                        if (parsed && (!parsed.session || parsed.session === sessionId)) {
-                            return parsed;
+                        const mapa = JSON.parse(rawMapaRendidos);
+                        if (mapa && aliasModulo.some((a) => mapa[a] === true)) {
+                            return { ejecutado: true, session: sid };
+                        }
+                    } catch (e) {}
+                }
+            }
+
+            for (const alias of aliasModulo) {
+                const fallbackUltimo = localStorage.getItem(`sensometrika_last_${alias}_${cleanRut}`)
+                    || localStorage.getItem(`sensometrika_b2b_${alias}_${cleanRut}`);
+                if (fallbackUltimo) {
+                    try {
+                        const parsedUltimo = JSON.parse(fallbackUltimo);
+                        if (parsedUltimo && (!parsedUltimo.cleanRut || parsedUltimo.cleanRut === cleanRut)) {
+                            if (!parsedUltimo.session || sesionesCandidatas.includes(parsedUltimo.session)) {
+                                return parsedUltimo;
+                            }
                         }
                     } catch (e) {
                         return { ejecutado: true };
