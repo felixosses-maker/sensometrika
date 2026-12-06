@@ -301,6 +301,17 @@
       clavesABorrar.forEach(k => localStorage.removeItem(k));
     }
 
+    function limpiarEstadoRiesgoOperacional() {
+      [
+        'smk_ro_orden_pendiente',
+        'smk_ro_alcance_empresa',
+        'smk_ro_orden_pago',
+        'smk_ro_consola_habilitada'
+      ].forEach((k) => {
+        try { localStorage.removeItem(k); } catch (_e) {}
+      });
+    }
+
     function leerJsonSafe(key) {
       try {
         return JSON.parse(localStorage.getItem(key) || '{}') || {};
@@ -327,53 +338,57 @@
       const cajaPendiente = document.getElementById('caja-pendiente');
       const cajaFracaso = document.getElementById('caja-fracaso');
 
-      const ordenRoPend = leerJsonSafe('smk_ro_orden_pendiente');
-      const alcanceRo = leerJsonSafe('smk_ro_alcance_empresa');
-      const ordenRoPago = leerJsonSafe('smk_ro_orden_pago');
+      const pedidoB2B = leerJsonSafe('sensometrika_plan_pedido');
+      const metaRo = pedidoB2B.metadata || {};
+
+      // Prioridad explicita de URL: si viene rama/modulo/seg de planes_b2b y no marca riesgo operacional, es planes_b2b
+      const marcaExplicitaRoEnUrl = (
+        ramaParam.includes('riesgo') ||
+        moduloParam.includes('riesgo') ||
+        segParam.includes('riesgo') ||
+        planParam.includes('riesgo') ||
+        String(metaRo.rama || '').includes('riesgo') ||
+        String(metaRo.tipo_evaluacion || '').includes('riesgo') ||
+        String(metaRo.destino_post_validacion || '').includes('dashboard_empresa')
+      );
+
+      const marcaExplicitaPlanesB2B = (
+        segParam === 'b2b' ||
+        ramaParam.includes('planes_b2b') ||
+        moduloParam.includes('planes_b2b') ||
+        planParam.includes('basico') ||
+        planParam.includes('plus') ||
+        planParam.includes('full') ||
+        planParam.includes('alto_desempeno')
+      );
+
+      if (marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl) {
+        limpiarEstadoRiesgoOperacional();
+      }
+
+      const ordenRoPend = marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl ? {} : leerJsonSafe('smk_ro_orden_pendiente');
+      const alcanceRo = marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl ? {} : leerJsonSafe('smk_ro_alcance_empresa');
+      const ordenRoPago = marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl ? {} : leerJsonSafe('smk_ro_orden_pago');
       const roGuardado = Object.keys(ordenRoPend).length
         ? ordenRoPend
         : (Object.keys(alcanceRo).length ? alcanceRo : ordenRoPago);
 
       let sesionPrev = leerJsonSafe('sensometrika_sesion_pendiente');
-      if (!Object.keys(sesionPrev).length && Object.keys(roGuardado).length) {
+      if (!Object.keys(sesionPrev).length && Object.keys(roGuardado).length && !marcaExplicitaPlanesB2B) {
         sesionPrev = roGuardado;
       }
 
-      const pedidoB2B = leerJsonSafe('sensometrika_plan_pedido');
       const ordenPsicoPrev = leerJsonSafe('smk_psico_orden_pendiente');
       const planEmp = leerJsonSafe('sensometrika_plan_empresa');
       const datosEmp = leerJsonSafe('sensometrika_datos_empresa');
 
-      const metaRo = pedidoB2B.metadata || {};
-      const textoContextoRo = [
-        ramaParam,
-        segParam,
-        moduloParam,
-        planParam,
-        sesionPrev.env,
-        sesionPrev.planId,
-        sesionPrev.nombrePlan,
-        pedidoB2B.plan,
-        pedidoB2B.planId,
-        pedidoB2B.nombrePlan,
-        metaRo.rama,
-        metaRo.tipo_evaluacion,
-        metaRo.destino_post_validacion,
-        datosEmp.plan
-      ].filter(Boolean).join(' ').toLowerCase();
-
       const esRiesgoOperacional = (
-        ramaParam.includes('riesgo') ||
-        moduloParam.includes('riesgo') ||
-        segParam.includes('riesgo') ||
-        String(sesionPrev.env || '').includes('riesgo') ||
-        String(metaRo.rama || '').includes('riesgo') ||
-        String(metaRo.tipo_evaluacion || '').includes('riesgo') ||
-        String(metaRo.destino_post_validacion || '').includes('dashboard_empresa') ||
-        Boolean(Object.keys(ordenRoPend).length) ||
-        Boolean(Object.keys(alcanceRo).length) ||
-        textoContextoRo.includes('riesgo_operacional') ||
-        textoContextoRo.includes('riesgo operacional')
+        !marcaExplicitaPlanesB2B && (
+          marcaExplicitaRoEnUrl ||
+          String(sesionPrev.env || '').includes('riesgo') ||
+          Boolean(Object.keys(ordenRoPend).length) ||
+          Boolean(Object.keys(alcanceRo).length)
+        )
       );
 
       const textoContextoPsico = [
@@ -391,7 +406,7 @@
       ].filter(Boolean).join(' ').toLowerCase();
 
       const esPsicoSensometrico = (
-        !esRiesgoOperacional && (
+        !esRiesgoOperacional && !marcaExplicitaPlanesB2B && (
           moduloParam.includes('psico') ||
           segParam.includes('psico') ||
           String(sesionPrev.env || '').includes('psico') ||
@@ -403,7 +418,8 @@
 
       const esFlujoB2C = (
         !esRiesgoOperacional &&
-        !esPsicoSensometrico && (
+        !esPsicoSensometrico &&
+        !marcaExplicitaPlanesB2B && (
           segParam === 'b2c' ||
           sesionPrev.rol === 'particular' ||
           localStorage.getItem('sensometrika_b2c_mode') === 'true'
@@ -414,7 +430,7 @@
         !esRiesgoOperacional &&
         !esPsicoSensometrico &&
         !esFlujoB2C && (
-          segParam === 'b2b' ||
+          marcaExplicitaPlanesB2B ||
           sesionPrev.rol === 'empresa' ||
           sesionPrev.rol === 'b2b' ||
           Object.keys(pedidoB2B).length > 0 ||
@@ -798,7 +814,7 @@
         const rutB2B = pedidoB2B.rutEmpresa || planEmp.rutEmpresa || datosEmp.rutEmpresa || '';
         const aprB2B = pedidoB2B.responsable || planEmp.responsable?.nombre || planEmp.responsable || datosEmp.apr || '';
         const correoB2B = pedidoB2B.correo || planEmp.responsable?.correo || planEmp.correoInformes || datosEmp.correo || '';
-        const planB2B = (pedidoB2B.plan || pedidoB2B.planId || sesionPendiente.planId || datosEmp.plan || 'BASICO').toUpperCase();
+        const planB2B = (planParam || pedidoB2B.plan || pedidoB2B.planId || sesionPendiente.planId || datosEmp.plan || 'BASICO').toUpperCase();
         const cuposB2B = Number(pedidoB2B.cantidad || pedidoB2B.folios || datosEmp.bolsa || localStorage.getItem('sensometrika_folios') || 10);
         const nombrePlanB2B = sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || `Plan ${planB2B} (${cuposB2B} eval.)`;
 
