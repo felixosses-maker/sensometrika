@@ -497,7 +497,7 @@
                 "sensometrika.jpg",
                 "sensometrica.jpg",
                 "/sensometrika.jpg",
-                "/sensometrica.jpg"
+                "/sensometrika.jpg"
             ];
             let idx = 0;
             img.src = rutas[0];
@@ -613,6 +613,26 @@
                 ? '../informe_b2b_planes.html'
                 : '../menu_b2b_planes.html';
             return `${destinoBase}${construirQueryB2B()}`;
+        }
+
+        async function enviarTelemetriaConRespaldo(payload) {
+            for (let i = 0; i < 10; i++) {
+                if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
+                    await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', payload);
+                    return true;
+                }
+                await new Promise((r) => setTimeout(r, 120));
+            }
+            try {
+                const sb = window.supabaseClient || (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY
+                    ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY)
+                    : null);
+                if (sb) {
+                    const { error } = await sb.from('evaluaciones_pro_b2b').insert([payload]);
+                    if (!error) return true;
+                }
+            } catch (e) {}
+            return false;
         }
 
         const VENTANA_ESTIMULO_MS = 5000;
@@ -1099,35 +1119,31 @@
 
             persistirEjecucionVisualLocal(registroData);
 
-            if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
-                try {
-                    await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
-                        company_id: urlParams.get('empresa') || datosUsuario.empresa || 'B2B_PLANES',
-                        evaluator_id: 'SENSOMETRIKA_B2B',
-                        evaluated_rut: rutEvaluado,
-                        evaluated_name: urlParams.get('nombre') || datosUsuario.nombre || 'Operador Evaluado',
-                        module_code: 'MOD_TAMIZAJE_VISUAL',
-                        modality_code: `DEMO3_SIM${totalEstimulos}`,
-                        metrics: {
-                            session_id: sessionId,
-                            antimemoria_nonce: antimemoriaNonce,
-                            demo_estimulos: bancoDemo.length,
-                            simulacion_estimulos: totalEstimulos,
-                            aciertos_cromatica: aciertosCromatica,
-                            aciertos_agudeza: aciertosAgudeza,
-                            aciertos_totales: totalAciertos,
-                            sin_respuesta: sinRespuestaCount,
-                            efectividad_pct: pctAcierto,
-                            tiempo_reaccion_promedio_ms: tiempoReaccionPromedioMs,
-                            approved: aprobado,
-                            ejecutado: true,
-                            distance_avg_cm: distanciaMedidaCm
-                        },
-                        integrity_hash: 'SHA256_TAMIZAJE_VISUAL_OK',
-                        is_valid_test: true
-                    });
-                } catch (e) {}
-            }
+            await enviarTelemetriaConRespaldo({
+                company_id: urlParams.get('empresa') || datosUsuario.empresa || 'B2B_PLANES',
+                evaluator_id: 'SENSOMETRIKA_B2B',
+                evaluated_rut: rutEvaluado,
+                evaluated_name: urlParams.get('nombre') || datosUsuario.nombre || 'Operador Evaluado',
+                module_code: 'MOD_TAMIZAJE_VISUAL',
+                modality_code: `DEMO3_SIM${totalEstimulos}`,
+                metrics: {
+                    session_id: sessionId,
+                    antimemoria_nonce: antimemoriaNonce,
+                    demo_estimulos: bancoDemo.length,
+                    simulacion_estimulos: totalEstimulos,
+                    aciertos_cromatica: aciertosCromatica,
+                    aciertos_agudeza: aciertosAgudeza,
+                    aciertos_totales: totalAciertos,
+                    sin_respuesta: sinRespuestaCount,
+                    efectividad_pct: pctAcierto,
+                    tiempo_reaccion_promedio_ms: tiempoReaccionPromedioMs,
+                    approved: aprobado,
+                    ejecutado: true,
+                    distance_avg_cm: distanciaMedidaCm
+                },
+                integrity_hash: 'SHA256_TAMIZAJE_VISUAL_OK',
+                is_valid_test: true
+            });
 
             mostrarModal(
                 aprobado ? "✓ TAMIZAJE VISUAL APROBADO" : "⚠️ EVALUACIÓN VISUAL OBSERVADA",
