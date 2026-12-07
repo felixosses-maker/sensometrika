@@ -755,14 +755,21 @@
 
     const rutEmpresaKey = rutEmpresa.replace(/[^0-9Kk]/g, '').toUpperCase() || 'GENERAL';
 
-    const correoEmpresa = (
+    const correoEncargadoAPR = (
       urlParams.get('correo_apr')
+      || urlParams.get('correoEncargado')
       || urlParams.get('correo')
+      || datosEmpresa.correo_apr
       || datosEmpresa.correo
+      || planPedido.correo_apr
       || planPedido.correo
       || localStorage.getItem('sensometrika_b2b_correo')
       || ''
     ).trim();
+
+    if (esCorreoValido(correoEncargadoAPR)) {
+      localStorage.setItem('sensometrika_b2b_correo', correoEncargadoAPR);
+    }
 
     const planBase = normalizarPlan(
       urlParams.get('plan')
@@ -817,6 +824,7 @@
         orden: ordenActual,
         plan: planBase,
         cupos: totalCupos,
+        correo_apr: correoEncargadoAPR || '',
         url: urlConsolaActual,
         fecha: new Date().toISOString()
       };
@@ -871,7 +879,7 @@
       url.searchParams.set('cupos', String(totalCupos));
       if (item.correo) url.searchParams.set('correo_trabajador', item.correo);
       if (rutEmpresa) url.searchParams.set('rutEmpresa', rutEmpresa);
-      if (correoEmpresa) url.searchParams.set('correo_apr', correoEmpresa);
+      if (correoEncargadoAPR) url.searchParams.set('correo_apr', correoEncargadoAPR);
       return url.toString();
     }
 
@@ -886,15 +894,15 @@
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
       url.searchParams.set('empresa', empresaNombre);
       url.searchParams.set('session', item.session);
-      if (correoEmpresa) url.searchParams.set('correo_apr', correoEmpresa);
+      if (correoEncargadoAPR) url.searchParams.set('correo_apr', correoEncargadoAPR);
       return url.toString();
     }
 
     function armarMailtoTrabajador(item, enlace) {
-      const asunto = encodeURIComponent(`Acceso Evaluación SENSOMETRIKA • ${empresaNombre}`);
+      const asunto = encodeURIComponent(`Evaluación Sensométrica SENSOMETRIKA • ${empresaNombre}`);
       const cuerpo = encodeURIComponent(
         `Hola ${item.nombre},\n\n` +
-        `Sensometrika te ha asignado tu enlace único de evaluación (${item.cargo}) para ${empresaNombre}:\n${enlace}\n\n` +
+        `Sensometrika te ha asignado tu enlace único de evaluación sensométrica (${item.cargo}) para ${empresaNombre}:\n${enlace}\n\n` +
         `Soporte: contacto@sensometrika.com`
       );
       return `mailto:${encodeURIComponent(item.correo)}?subject=${asunto}&body=${cuerpo}`;
@@ -907,10 +915,10 @@
 
       const planLabel = etiquetaPlanLegible(planBase);
       const rutFormateado = formatearRutChileno(item.rut);
-      const asunto = `Evaluación SENSOMETRIKA · ${empresaNombre} (${item.nombre})`;
+      const asunto = `Evaluación Sensométrica SENSOMETRIKA · ${empresaNombre} (${item.nombre})`;
       const texto =
         `Hola ${item.nombre},\n\n` +
-        `Sensometrika te ha enviado tu enlace único de evaluación (${planLabel} · ${item.cargo}) para ${empresaNombre}:\n` +
+        `Sensometrika te ha enviado tu enlace único de evaluación sensométrica (${planLabel} · ${item.cargo}) para ${empresaNombre}:\n` +
         `${enlace}\n\n` +
         `Remitente oficial: notificaciones@sensometrika.com\n` +
         `Soporte: contacto@sensometrika.com`;
@@ -924,7 +932,8 @@
             from: REMITENTE_OFICIAL,
             to: item.correo,
             emailDestino: item.correo,
-            bcc: correoEmpresa || 'contacto@sensometrika.com',
+            correo_apr: correoEncargadoAPR || '',
+            bcc: correoEncargadoAPR || 'contacto@sensometrika.com',
             replyTo: 'contacto@sensometrika.com',
             nombreTrabajador: item.nombre,
             rutTrabajador: rutFormateado,
@@ -946,7 +955,7 @@
           data = {};
         }
 
-        if (!resp.ok || data.ok === false) {
+        if (!resp.ok || data.ok === false || data.success === false) {
           throw new Error(data.error || data.message || `HTTP ${resp.status}`);
         }
 
@@ -998,7 +1007,7 @@
 
       const pill = document.getElementById('pillPlanActivo');
       if (pill) {
-        pill.textContent = `Consola Independiente • Plan ${etiquetaPlanLegible(planBase)} • Orden ${ordenActual}${rutEmpresa ? ` • RUT ${formatearRutChileno(rutEmpresa)}` : ''}`;
+        pill.textContent = `Consola Independiente • Plan ${etiquetaPlanLegible(planBase)} • Orden ${ordenActual}${rutEmpresa ? ` • RUT ${formatearRutChileno(rutEmpresa)}` : ''}${correoEncargadoAPR ? ` • APR ${correoEncargadoAPR}` : ''}`;
       }
 
       const barraOrdenes = document.getElementById('barraOrdenesEmpresa');
@@ -1054,7 +1063,7 @@
         const rutMostrado = formatearRutChileno(item.rut);
         const enlace = construirUrlVerificacion({ ...item, rut: rutMostrado });
         const waTel = (item.telefono || '').replace(/[^0-9]/g, '');
-        const waMsg = encodeURIComponent(`Hola ${item.nombre}, tu enlace de evaluación SENSOMETRIKA (${empresaNombre}) es: ${enlace}`);
+        const waMsg = encodeURIComponent(`Hola ${item.nombre}, tu enlace de evaluación sensométrica SENSOMETRIKA (${empresaNombre}) es: ${enlace}`);
         const waHref = waTel ? `https://wa.me/${waTel}?text=${waMsg}` : `https://wa.me/?text=${waMsg}`;
         const smsHref = item.telefono ? `sms:${encodeURIComponent(item.telefono)}?body=${waMsg}` : `sms:?body=${waMsg}`;
         const mailtoHref = item.correo ? armarMailtoTrabajador(item, enlace) : '';
@@ -1228,6 +1237,7 @@
         cargo,
         correo,
         telefono,
+        correo_apr: correoEncargadoAPR || '',
         plan: planElegido,
         orden: ordenActual,
         session: sesionTrab,
@@ -1283,6 +1293,7 @@
             cargo: cargo,
             session_id: sesionTrab,
             correo_trabajador: correo || null,
+            correo_apr: correoEncargadoAPR || null,
             correo_enviado: resCorreo.ok,
             correo_error: resCorreo.error || null,
             cupos_totales: totalCupos,
@@ -1303,7 +1314,7 @@
     document.addEventListener('DOMContentLoaded', () => {
       vincularAutoFormatoRutTrabajador();
       sincronizarConsolaIndependienteUI();
-      const qs = new URLSearchParams({
+      const qsParams = {
         plan: planBase,
         orden: ordenActual,
         empresa: empresaNombre,
@@ -1311,7 +1322,9 @@
         cupos: String(totalCupos),
         session: sessionBase,
         mode: 'b2b'
-      }).toString();
+      };
+      if (correoEncargadoAPR) qsParams.correo_apr = correoEncargadoAPR;
+      const qs = new URLSearchParams(qsParams).toString();
 
       document.getElementById('linkPlanesB2B').href = `planes_b2b.html?${qs}`;
       document.getElementById('linkMenuB2B').href = `menu_b2b_planes.html?${qs}`;
