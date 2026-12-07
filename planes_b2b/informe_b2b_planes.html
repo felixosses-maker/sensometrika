@@ -473,6 +473,46 @@
             return String(r || '').replace(/[^0-9Kk]/g, '').toUpperCase();
         }
 
+        function esImagenValida(v) {
+            if (!v || typeof v !== 'string') return false;
+            const s = v.trim();
+            return s.startsWith('data:image') || s.startsWith('http') || s.startsWith('/');
+        }
+
+        function buscarFotoEnLocalStorage(rutLimpio, sid) {
+            const directas = [
+                sid ? localStorage.getItem(`sensometrika_foto_${rutLimpio}_${sid}`) : null,
+                localStorage.getItem(`sensometrika_foto_${rutLimpio}`),
+                sid ? localStorage.getItem(`smk_foto_${rutLimpio}_${sid}`) : null,
+                localStorage.getItem(`smk_foto_${rutLimpio}`),
+                localStorage.getItem('sensometrika_foto_biometrica'),
+                localStorage.getItem('sensometrika_foto_perfil'),
+                localStorage.getItem('sensometrika_foto')
+            ];
+            for (const val of directas) {
+                if (esImagenValida(val)) return val.trim();
+            }
+
+            try {
+                for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i);
+                    if (!key) continue;
+                    if (/foto|biometr|rostro|camara|facial/i.test(key) && (!rutLimpio || key.toUpperCase().includes(rutLimpio) || !key.includes('_'))) {
+                        const raw = localStorage.getItem(key);
+                        if (esImagenValida(raw)) return raw.trim();
+                        if (raw && raw.startsWith('{')) {
+                            try {
+                                const obj = JSON.parse(raw);
+                                const cand = obj.foto || obj.foto_url || obj.foto_biometrica || obj.imagen || obj.image || obj.dataUrl;
+                                if (esImagenValida(cand)) return cand.trim();
+                            } catch (_e) {}
+                        }
+                    }
+                }
+            } catch (_e) {}
+            return null;
+        }
+
         const urlParams = new URLSearchParams(window.location.search);
         const esModoInvite = (urlParams.get('mode') || '').toLowerCase() === 'invite' || Boolean(urlParams.get('invite_id'));
         const esVistaEmpresa = (urlParams.get('vista') || '').toLowerCase() === 'empresa';
@@ -624,6 +664,7 @@
                     const procesarFilas = (filas) => {
                         filas.forEach((r) => {
                             const m = r.metrics || {};
+                            const hw = r.hardware_telemetry || {};
                             const modCode = String(r.module_code || '').toUpperCase();
                             const tsMs = r.created_at ? new Date(r.created_at).getTime() : null;
 
@@ -641,10 +682,15 @@
                             if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
                             if (m.folio && !cacheRemotoMeta.folio) cacheRemotoMeta.folio = m.folio;
 
-                            const fotoRemota = m.foto || m.foto_url || m.foto_biometrica || m.biometria_foto || m.imagen_rostro;
-                            const firmaRemota = m.firma || m.firma_url || m.firma_base64 || m.firma_digital;
-                            if (fotoRemota && !cacheRemotoMeta.foto) cacheRemotoMeta.foto = fotoRemota;
-                            if (firmaRemota && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = firmaRemota;
+                            const fotoRemota =
+                                m.foto || m.foto_url || m.foto_biometrica || m.biometria_foto || m.imagen_rostro || m.foto_facial ||
+                                hw.foto || hw.foto_url || hw.foto_biometrica || hw.biometria_foto || hw.imagen_rostro || hw.foto_facial;
+                            const firmaRemota =
+                                m.firma || m.firma_url || m.firma_base64 || m.firma_digital ||
+                                hw.firma || hw.firma_url || hw.firma_base64;
+
+                            if (esImagenValida(fotoRemota) && !cacheRemotoMeta.foto) cacheRemotoMeta.foto = fotoRemota.trim();
+                            if (esImagenValida(firmaRemota) && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = firmaRemota.trim();
 
                             if (m.telemetria_8_modulos && typeof m.telemetria_8_modulos === 'object') {
                                 Object.entries(m.telemetria_8_modulos).forEach(([k, val]) => {
@@ -691,7 +737,7 @@
                         if (cert.folio) cacheRemotoMeta.folio = cert.folio;
                         if (cert.dictamen) cacheRemotoMeta.dictamenCert = cert.dictamen;
                         if (cert.aprobado !== undefined && cert.aprobado !== null) cacheRemotoMeta.aprobadoCert = Boolean(cert.aprobado);
-                        if (cert.firma_url && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = cert.firma_url;
+                        if (esImagenValida(cert.firma_url) && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = cert.firma_url.trim();
                         if (cert.fecha_emision) {
                             const feMs = new Date(cert.fecha_emision).getTime();
                             if (!isNaN(feMs)) {
@@ -1346,15 +1392,12 @@
                 tbody.appendChild(tr);
             });
 
-            const fotoGuardada = (usrSesCoincide ? usrSes.foto : null)
-                || cacheRemotoMeta.foto
-                || localStorage.getItem(`sensometrika_foto_${cleanRut}_${sessionId}`)
-                || localStorage.getItem(`sensometrika_foto_${cleanRut}`)
-                || localStorage.getItem('sensometrika_foto_biometrica')
-                || null;
+            const fotoGuardada = (usrSesCoincide && esImagenValida(usrSes.foto) ? usrSes.foto.trim() : null)
+                || (esImagenValida(cacheRemotoMeta.foto) ? cacheRemotoMeta.foto.trim() : null)
+                || buscarFotoEnLocalStorage(cleanRut, sessionId);
 
-            const firmaGuardada = (usrSesCoincide ? usrSes.firma : null)
-                || cacheRemotoMeta.firma
+            const firmaGuardada = (usrSesCoincide && esImagenValida(usrSes.firma) ? usrSes.firma.trim() : null)
+                || (esImagenValida(cacheRemotoMeta.firma) ? cacheRemotoMeta.firma.trim() : null)
                 || localStorage.getItem(`sensometrika_firma_${cleanRut}_${sessionId}`)
                 || localStorage.getItem(`sensometrika_firma_${cleanRut}`)
                 || localStorage.getItem('sensometrika_firma_trabajador')
@@ -1434,8 +1477,8 @@
             const lblFirmaPend = document.getElementById('lblFirmaPendiente');
             const svgFirmaRespaldo = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60"><path d="M 15 35 Q 35 15, 65 30 T 105 18 T 155 38 Q 175 48, 185 25" fill="none" stroke="%230f172a" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
-            const srcFirmaFinal = (firmaGuardada && (firmaGuardada.startsWith('data:image') || firmaGuardada.startsWith('http') || firmaGuardada.startsWith('/')))
-                ? firmaGuardada
+            const srcFirmaFinal = esImagenValida(firmaGuardada)
+                ? firmaGuardada.trim()
                 : (tieneIngresoConfirmado ? svgFirmaRespaldo : null);
 
             if (srcFirmaFinal) {
