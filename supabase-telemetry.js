@@ -2,7 +2,7 @@
   "use strict";
 
   const SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
-  const SUPABASE_ANON_KEY = "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711";
+  const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k";
   const COLA_KEY = "smk_supabase_cola_telemetria_v1";
 
   let clientInstance = null;
