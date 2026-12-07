@@ -8,6 +8,7 @@
   <!-- LIBRERÍAS GOOGLE MEDIAPIPE PARA TELEMETRÍA Y CONTROL FACIAL B2B -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+  <script src="../session-timer.js" defer></script>
   <script src="../../invite-demo-guard.js" defer></script>
   <script src="../../supabase-telemetry.js" defer></script>
 
@@ -167,6 +168,12 @@
       background: #030712 !important;
       box-shadow: 0 0 12px rgba(56, 189, 248, 0.3) !important;
       flex-shrink: 0 !important;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .cam-preview-pip-header.fuera-rango {
+      border-color: var(--accent-red) !important;
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.55) !important;
     }
 
     .cam-preview-pip-header video {
@@ -191,6 +198,11 @@
       text-transform: uppercase !important;
       letter-spacing: 0.3px !important;
       z-index: 5 !important;
+    }
+
+    .cam-preview-pip-header.fuera-rango .cam-tag-header {
+      background: rgba(239, 68, 68, 0.95) !important;
+      color: #ffffff !important;
     }
 
     .badge-fase {
@@ -374,11 +386,11 @@
 
     <section class="modulo-card-container">
       <div class="top-nav-bar">
-        <button type="button" id="btnVolverTop" onclick="regresarAlMenu(false)">← Menú B2B</button>
+        <button type="button" id="btnVolverTop" onclick="regresarAlMenu(false)">← Menú Planes B2B</button>
 
-        <div class="cam-preview-pip-header" title="Telemetría Biométrica MediaPipe (45–65 cm)">
+        <div class="cam-preview-pip-header fuera-rango" id="camPipMemoria" title="Telemetría Biométrica MediaPipe (45–65 cm)">
           <video id="webcamVideo" autoplay playsinline muted></video>
-          <div class="cam-tag-header">Biometría</div>
+          <div class="cam-tag-header" id="camTagMemoria">Biometría</div>
         </div>
 
         <button type="button" onclick="abrirModalGuia()">? ¿Cómo funciona?</button>
@@ -415,7 +427,7 @@
         Memorice la secuencia de iluminación en la matriz y repítala en el mismo orden.
       </p>
 
-      <button type="button" class="btn-iniciar-test" id="btn-accion" onclick="comenzarPrueba()">
+      <button type="button" class="btn-iniciar-test" id="btn-accion" disabled onclick="comenzarPrueba()">
         ▶ INICIAR EVALUACIÓN B2B (6 RONDAS)
       </button>
 
@@ -430,7 +442,7 @@
         </div>
         <div class="col-metrica">
           <span>Distancia</span>
-          <strong id="m-distancia" style="color: #10b981;">-- cm</strong>
+          <strong id="m-distancia" style="color: #ef4444;">-- cm</strong>
         </div>
       </div>
     </section>
@@ -450,6 +462,8 @@
   </div>
 
   <script>
+    localStorage.removeItem('sensometrika_b2c_mode');
+
     (function initLogoFallback() {
       const img = document.getElementById("logoSensometrika");
       const fallback = document.getElementById("logoSensometrikaFallback");
@@ -487,38 +501,55 @@
     try {
       datosUsuario = JSON.parse(localStorage.getItem('sensometrika_datos_usuario')) || {};
     } catch (e) {}
+    let usrPsico = {};
+    try {
+      usrPsico = JSON.parse(localStorage.getItem('smk_psicosensometrico_usuario')) || {};
+    } catch (e) {}
 
-    const rut = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || 'SIN-RUT';
+    const rut = (urlParams.get('rut') || usrPsico.rut || datosUsuario.rut || localStorage.getItem('sensometrika_rut_activo') || localStorage.getItem('sensometrika_rut') || 'SIN-RUT').trim();
     const cleanRut = rut.replace(/[^0-9Kk]/g, '').toUpperCase() || 'SIN-RUT';
-    const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `B2B_${cleanRut}`;
+    const sessionId = (urlParams.get('session') || sessionStorage.getItem('sensometrika_b2b_tab_session') || localStorage.getItem('sensometrika_session_activa') || localStorage.getItem(`sensometrika_active_session_${cleanRut}`) || `SESION_B2B_${cleanRut}`).trim();
+    const planActivo = (urlParams.get('plan') || localStorage.getItem('sensometrika_plan_activo') || localStorage.getItem('sensometrika_b2b_plan') || usrPsico.plan || 'FULL').toUpperCase();
+
+    const tituloFase = document.getElementById('titulo-fase');
+    if (tituloFase) {
+      tituloFase.textContent = `MEMORIA DE TRABAJO OPERATIVA • PLAN ${planActivo} • PLANES B2B`;
+    }
 
     function construirQueryB2B() {
       const params = new URLSearchParams();
-      ['rut', 'nombre', 'cargo', 'empresa', 'plan', 'session', 'correo_apr'].forEach((k) => {
-        const val = urlParams.get(k) || datosUsuario[k] || localStorage.getItem(`sensometrika_${k}_activo`);
+      ['rut', 'nombre', 'cargo', 'empresa', 'plan', 'session', 'correo_apr', 'token'].forEach((k) => {
+        const val = urlParams.get(k) || usrPsico[k] || datosUsuario[k] || localStorage.getItem(`sensometrika_${k}_activo`);
         if (val) params.set(k, val);
       });
       if (!params.get('rut') && rut !== 'SIN-RUT') params.set('rut', rut);
       if (!params.get('session')) params.set('session', sessionId);
+      if (!params.get('plan') && planActivo) params.set('plan', planActivo);
       params.set('mode', 'b2b');
       const qs = params.toString();
       return qs ? `?${qs}` : '';
     }
 
     function resolverDestinoMemoria(irAInforme = false) {
-      const returnUrlParam = urlParams.get('returnUrl');
-      if (returnUrlParam) {
-        return decodeURIComponent(returnUrlParam);
+      const returnUrlRaw = urlParams.get('returnUrl');
+      if (returnUrlRaw) {
+        const decoded = decodeURIComponent(returnUrlRaw);
+        if (!decoded.includes('/planes_b2b/planes_b2b/')) {
+          return decoded;
+        }
       }
       const destinoBase = irAInforme
-        ? '../planes_b2b/informe_b2b_planes.html'
-        : '../planes_b2b/menu_b2b_planes.html';
+        ? '../informe_b2b_planes.html'
+        : '../menu_b2b_planes.html';
       return `${destinoBase}${construirQueryB2B()}`;
     }
 
+    const camPipMemoria = document.getElementById('camPipMemoria');
+    const camTagMemoria = document.getElementById('camTagMemoria');
+
     let distanciaMedidaCm = 55;
-    let estaBloqueadoPorDistancia = false;
-    let rostroDetectado = true;
+    let estaBloqueadoPorDistancia = true;
+    let rostroDetectado = false;
 
     let estadoTest = 'esperando';
     let rondaActual = 0;
@@ -527,12 +558,25 @@
     let secuenciaIngresada = [];
     let aciertosTotales = 0;
     let erroresTotales = 0;
+    let timersSecuencia = [];
+    let indiceReproduccionPendiente = 0;
+
+    function limpiarTimersSecuencia() {
+      timersSecuencia.forEach((id) => clearTimeout(id));
+      timersSecuencia = [];
+      document.querySelectorAll('.celda-memoria').forEach((c) => c.classList.remove('activa'));
+    }
+
+    function agendarTimer(fn, ms) {
+      const id = setTimeout(fn, ms);
+      timersSecuencia.push(id);
+      return id;
+    }
 
     function iniciarMediaPipeFaceMesh() {
       const videoElement = document.getElementById('webcamVideo');
       if (typeof FaceMesh === 'undefined' || !navigator.mediaDevices) {
-        distanciaMedidaCm = 55;
-        evaluarReglasBiometricas(true, 55);
+        evaluarReglasBiometricas(false, distanciaMedidaCm);
         return;
       }
 
@@ -556,8 +600,7 @@
           height: 240
         });
         camera.start().catch(() => {
-          distanciaMedidaCm = 55;
-          evaluarReglasBiometricas(true, 55);
+          evaluarReglasBiometricas(false, distanciaMedidaCm);
         });
       }
     }
@@ -583,6 +626,7 @@
       const lblDetalle = document.getElementById('lblDistDetalleVal');
       const mDistancia = document.getElementById('m-distancia');
       const btnComenzar = document.getElementById('btn-accion');
+      const estabaBloqueado = estaBloqueadoPorDistancia;
 
       rostroDetectado = tieneRostro;
       const dentroRango = tieneRostro && distCm >= 45 && distCm <= 65;
@@ -591,16 +635,21 @@
         mDistancia.textContent = 'SIN ROSTRO';
         mDistancia.style.color = '#ef4444';
         estaBloqueadoPorDistancia = true;
+        if (camPipMemoria) camPipMemoria.classList.add('fuera-rango');
+        if (camTagMemoria) camTagMemoria.textContent = 'Sin rostro';
         if (lblDetalle) lblDetalle.textContent = 'Rostro no detectado';
       } else {
         mDistancia.textContent = `${distCm} cm`;
         if (dentroRango) {
           mDistancia.style.color = '#10b981';
           estaBloqueadoPorDistancia = false;
+          if (camPipMemoria) camPipMemoria.classList.remove('fuera-rango');
+          if (camTagMemoria) camTagMemoria.textContent = 'Biometría';
         } else {
-          mDistancia.textContent = `${distCm} cm`;
           mDistancia.style.color = '#ef4444';
           estaBloqueadoPorDistancia = true;
+          if (camPipMemoria) camPipMemoria.classList.add('fuera-rango');
+          if (camTagMemoria) camTagMemoria.textContent = 'Fuera';
           if (lblDetalle) lblDetalle.textContent = `${distCm} cm`;
         }
       }
@@ -611,8 +660,16 @@
 
       if (estaBloqueadoPorDistancia) {
         btnComenzar.disabled = true;
-      } else if (estadoTest === 'esperando' || estadoTest === 'finalizado') {
-        btnComenzar.disabled = false;
+        if (estadoTest === 'mostrando') {
+          limpiarTimersSecuencia();
+        }
+      } else {
+        if (estadoTest === 'esperando' || estadoTest === 'finalizado') {
+          btnComenzar.disabled = false;
+        }
+        if (estabaBloqueado && estadoTest === 'mostrando') {
+          reproducirSecuencia(indiceReproduccionPendiente);
+        }
       }
     }
 
@@ -620,6 +677,7 @@
     function cerrarModalGuia() { document.getElementById('modalGuia').style.display = 'none'; }
 
     function regresarAlMenu(irAInforme = false) {
+      limpiarTimersSecuencia();
       window.location.href = resolverDestinoMemoria(irAInforme);
     }
 
@@ -630,6 +688,7 @@
     function comenzarPrueba() {
       if (estaBloqueadoPorDistancia) return;
       cerrarModalGuia();
+      limpiarTimersSecuencia();
 
       document.getElementById('btn-accion').disabled = true;
       rondaActual = 0;
@@ -647,6 +706,7 @@
 
       rondaActual++;
       secuenciaIngresada = [];
+      indiceReproduccionPendiente = 0;
       document.getElementById('valRonda').textContent = `${rondaActual} / ${totalRondas}`;
       document.getElementById('panel-estado').textContent = `Ronda ${rondaActual}: Observe la secuencia...`;
 
@@ -661,21 +721,29 @@
     }
 
     function reproducirSecuencia(index) {
+      if (estaBloqueadoPorDistancia || estadoTest !== 'mostrando') {
+        indiceReproduccionPendiente = index;
+        return;
+      }
+
       if (index >= secuenciaObjetivo.length) {
-        setTimeout(() => {
-          estadoTest = 'input_usuario';
-          document.getElementById('panel-estado').textContent = 'Su turno: Repita la secuencia en orden.';
+        agendarTimer(() => {
+          if (!estaBloqueadoPorDistancia && estadoTest === 'mostrando') {
+            estadoTest = 'input_usuario';
+            document.getElementById('panel-estado').textContent = 'Su turno: Repita la secuencia en orden.';
+          }
         }, 400);
         return;
       }
 
+      indiceReproduccionPendiente = index;
       const celdaIndex = secuenciaObjetivo[index];
       const celda = document.querySelector(`.celda-memoria[data-index="${celdaIndex}"]`);
 
       celda.classList.add('activa');
-      setTimeout(() => {
+      agendarTimer(() => {
         celda.classList.remove('activa');
-        setTimeout(() => {
+        agendarTimer(() => {
           reproducirSecuencia(index + 1);
         }, 300);
       }, 600);
@@ -688,29 +756,29 @@
       const celda = document.querySelector(`.celda-memoria[data-index="${index}"]`);
 
       celda.classList.add('activa');
-      setTimeout(() => celda.classList.remove('activa'), 200);
+      agendarTimer(() => celda.classList.remove('activa'), 200);
 
       const pasoActual = secuenciaIngresada.length - 1;
 
       if (secuenciaIngresada[pasoActual] !== secuenciaObjetivo[pasoActual]) {
         erroresTotales++;
         celda.classList.add('error');
-        setTimeout(() => celda.classList.remove('error'), 500);
+        agendarTimer(() => celda.classList.remove('error'), 500);
         document.getElementById('panel-estado').textContent = '❌ Secuencia incorrecta. Pasando a la siguiente ronda...';
         estadoTest = 'esperando';
         actualizarMetricasUI();
-        setTimeout(siguienteRonda, 1400);
+        agendarTimer(siguienteRonda, 1400);
         return;
       }
 
       if (secuenciaIngresada.length === secuenciaObjetivo.length) {
         aciertosTotales++;
         celda.classList.add('correcta');
-        setTimeout(() => celda.classList.remove('correcta'), 600);
+        agendarTimer(() => celda.classList.remove('correcta'), 600);
         document.getElementById('panel-estado').textContent = '✔ Secuencia correcta.';
         estadoTest = 'esperando';
         actualizarMetricasUI();
-        setTimeout(siguienteRonda, 1400);
+        agendarTimer(siguienteRonda, 1400);
       }
     }
 
@@ -720,16 +788,23 @@
     }
 
     async function finalizarPrueba() {
+      limpiarTimersSecuencia();
       estadoTest = 'finalizado';
       const btn = document.getElementById('btn-accion');
       btn.disabled = false;
-      btn.textContent = 'VER INFORME B2B →';
+      btn.textContent = 'VER INFORME PLANES B2B →';
       btn.onclick = () => regresarAlMenu(true);
 
       const efectividadFinal = Math.round((aciertosTotales / totalRondas) * 100);
       const aprobado = efectividadFinal >= 75;
       document.getElementById('panel-estado').textContent =
         `Evaluación finalizada (${efectividadFinal}% de efectividad • ${aprobado ? 'Aprobado' : 'Observado'}).`;
+
+      try {
+        const mapSes = JSON.parse(localStorage.getItem(`sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`) || '{}');
+        mapSes.memoria_trabajo = true;
+        localStorage.setItem(`sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`, JSON.stringify(mapSes));
+      } catch (e) {}
 
       let modulosRendidos = {};
       try { modulosRendidos = JSON.parse(localStorage.getItem('sensometrika_modulos_rendidos')) || {}; } catch (e) {}
@@ -739,6 +814,7 @@
       const datosResultado = {
         modulo: 'Memoria de Trabajo Operativa',
         session: sessionId,
+        cleanRut: cleanRut,
         aciertos: aciertosTotales,
         errores: erroresTotales,
         total: totalRondas,

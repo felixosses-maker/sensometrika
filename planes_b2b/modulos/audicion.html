@@ -6,9 +6,9 @@
     <title>SENSOMETRIKA | Audiometría Tonal Binaural • Planes B2B</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <!-- LIBRERÍAS MEDIAPIPE PARA TELEMETRÍA BIOMÉTRICA -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <script src="../session-timer.js" defer></script>
     <script src="../../invite-demo-guard.js" defer></script>
     <script src="../../supabase-telemetry.js" defer></script>
 
@@ -178,6 +178,11 @@
             flex-shrink: 0 !important;
         }
 
+        .cam-preview-pip-header.fuera-rango {
+            border-color: var(--accent-red) !important;
+            box-shadow: 0 0 12px rgba(239, 68, 68, 0.55) !important;
+        }
+
         .cam-preview-pip-header video {
             width: 100% !important;
             height: 100% !important;
@@ -200,6 +205,11 @@
             text-transform: uppercase !important;
             letter-spacing: 0.3px !important;
             z-index: 5 !important;
+        }
+
+        .cam-preview-pip-header.fuera-rango .cam-tag-header {
+            background: rgba(239, 68, 68, 0.95) !important;
+            color: #ffffff !important;
         }
 
         .status-badge-container {
@@ -509,16 +519,16 @@
                 <span class="brand-logo-mark"></span>
                 <span>SENSOMETRIKA</span>
             </div>
-            <span class="brand-subtitle">AUDIOMETRÍA TONAL BINAURAL • PLANES B2B</span>
+            <span class="brand-subtitle" id="lblSubtituloAudicion">AUDIOMETRÍA TONAL BINAURAL • PLANES B2B</span>
         </header>
 
         <div class="eval-card">
             <div class="top-nav">
-                <button type="button" id="btnVolverNav" onclick="ejecutarRetornoMenu(false)">← Menú B2B</button>
+                <button type="button" id="btnVolverNav" onclick="ejecutarRetornoMenu(false)">← Menú Planes B2B</button>
 
-                <div class="cam-preview-pip-header" title="Telemetría Biométrica MediaPipe (45–65 cm)">
+                <div class="cam-preview-pip-header" id="camPipAudicion" title="Telemetría Biométrica MediaPipe (45–65 cm)">
                     <video id="webcamVideo" autoplay playsinline muted></video>
-                    <div class="cam-tag-header">Biometría</div>
+                    <div class="cam-tag-header" id="camTagAudicion">Biometría</div>
                 </div>
 
                 <button type="button" id="btnInfo">ℹ ¿Cómo funciona?</button>
@@ -605,6 +615,8 @@
     </div>
 
     <script>
+        localStorage.removeItem('sensometrika_b2c_mode');
+
         (function initLogoFallback() {
             const img = document.getElementById("logoSensometrika");
             const fallback = document.getElementById("logoSensometrikaFallback");
@@ -637,6 +649,8 @@
         })();
 
         const videoElement = document.getElementById('webcamVideo');
+        const camPipAudicion = document.getElementById('camPipAudicion');
+        const camTagAudicion = document.getElementById('camTagAudicion');
         const instructionText = document.getElementById('instructionText');
         const btnStartAuditivo = document.getElementById('btnStartAuditivo');
         const chkAudifonos = document.getElementById('chkAudifonos');
@@ -661,35 +675,50 @@
 
         let datosUsuario = {};
         try { datosUsuario = JSON.parse(localStorage.getItem('sensometrika_datos_usuario')) || {}; } catch (e) {}
-        const rutEvaluado = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || 'SIN-RUT';
+        let usrPsico = {};
+        try { usrPsico = JSON.parse(localStorage.getItem('smk_psicosensometrico_usuario')) || {}; } catch (e) {}
+
+        const rutEvaluado = (urlParams.get('rut') || usrPsico.rut || datosUsuario.rut || localStorage.getItem('sensometrika_rut_activo') || localStorage.getItem('sensometrika_rut') || 'SIN-RUT').trim();
         const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || 'SIN-RUT';
-        const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `B2B_${cleanRut}`;
+        const sessionId = (urlParams.get('session') || sessionStorage.getItem('sensometrika_b2b_tab_session') || localStorage.getItem('sensometrika_session_activa') || localStorage.getItem(`sensometrika_active_session_${cleanRut}`) || `SESION_B2B_${cleanRut}`).trim();
+        const planActivo = (urlParams.get('plan') || localStorage.getItem('sensometrika_plan_activo') || localStorage.getItem('sensometrika_b2b_plan') || usrPsico.plan || 'PLUS').toUpperCase();
+
+        const subtituloEl = document.getElementById('lblSubtituloAudicion');
+        if (subtituloEl) {
+            subtituloEl.textContent = `AUDIOMETRÍA TONAL BINAURAL • PLAN ${planActivo} • PLANES B2B`;
+        }
 
         function construirQueryB2B() {
             const params = new URLSearchParams();
-            ['rut', 'nombre', 'cargo', 'empresa', 'plan', 'session', 'correo_apr'].forEach((k) => {
-                const val = urlParams.get(k) || datosUsuario[k] || localStorage.getItem(`sensometrika_${k}_activo`);
+            ['rut', 'nombre', 'cargo', 'empresa', 'plan', 'session', 'correo_apr', 'token'].forEach((k) => {
+                const val = urlParams.get(k) || usrPsico[k] || datosUsuario[k] || localStorage.getItem(`sensometrika_${k}_activo`);
                 if (val) params.set(k, val);
             });
             if (!params.get('rut') && rutEvaluado !== 'SIN-RUT') params.set('rut', rutEvaluado);
             if (!params.get('session')) params.set('session', sessionId);
+            if (!params.get('plan') && planActivo) params.set('plan', planActivo);
             params.set('mode', 'b2b');
             const qs = params.toString();
             return qs ? `?${qs}` : '';
         }
 
         function resolverDestinoAuditivo(esFinalizacion = false) {
-            const returnUrlParam = urlParams.get('returnUrl');
-            if (returnUrlParam) {
-                return decodeURIComponent(returnUrlParam);
+            const returnUrlRaw = urlParams.get('returnUrl');
+            if (returnUrlRaw) {
+                const decoded = decodeURIComponent(returnUrlRaw);
+                if (!decoded.includes('/planes_b2b/planes_b2b/')) {
+                    return decoded;
+                }
             }
             const destinoBase = esFinalizacion
-                ? '../planes_b2b/informe_b2b_planes.html'
-                : '../planes_b2b/menu_b2b_planes.html';
+                ? '../informe_b2b_planes.html'
+                : '../menu_b2b_planes.html';
             return `${destinoBase}${construirQueryB2B()}`;
         }
 
         function ejecutarRetornoMenu(esFinalizacion = false) {
+            clearTimeout(timerTono);
+            simulacionActiva = false;
             window.location.href = resolverDestinoAuditivo(esFinalizacion);
         }
 
@@ -729,7 +758,6 @@
                 pausaPreMs: 850 + Math.round(Math.random() * 2350)
             }));
 
-            // Evita que queden 3 o más tonos consecutivos en el mismo oído si se puede separar
             for (let i = 2; i < secuencia.length; i++) {
                 if (secuencia[i].canal === secuencia[i - 1].canal && secuencia[i].canal === secuencia[i - 2].canal) {
                     const swapIdx = secuencia.findIndex((item, k) => k > i && item.canal !== secuencia[i].canal);
@@ -813,6 +841,7 @@
         function evaluarReglasBiometricas(tieneRostro, distCm) {
             const overlayBlock = document.getElementById('boxBlockDistancia');
             const lblDetalle = document.getElementById('lblDistDetalleVal');
+            const estabaBloqueado = estaBloqueadoPorDistancia;
 
             rostroDetectado = tieneRostro;
             const dentroRango = tieneRostro && distCm >= 45 && distCm <= 65;
@@ -821,15 +850,21 @@
                 metricaDistancia.textContent = 'SIN ROSTRO';
                 metricaDistancia.style.color = 'var(--accent-red)';
                 estaBloqueadoPorDistancia = true;
+                if (camPipAudicion) camPipAudicion.classList.add('fuera-rango');
+                if (camTagAudicion) camTagAudicion.textContent = 'Sin rostro';
                 if (lblDetalle) lblDetalle.textContent = 'Rostro no detectado';
             } else {
                 metricaDistancia.textContent = `${distCm} cm`;
                 if (dentroRango) {
                     metricaDistancia.style.color = 'var(--accent-green)';
                     estaBloqueadoPorDistancia = false;
+                    if (camPipAudicion) camPipAudicion.classList.remove('fuera-rango');
+                    if (camTagAudicion) camTagAudicion.textContent = 'Biometría';
                 } else {
                     metricaDistancia.style.color = 'var(--accent-red)';
                     estaBloqueadoPorDistancia = true;
+                    if (camPipAudicion) camPipAudicion.classList.add('fuera-rango');
+                    if (camTagAudicion) camTagAudicion.textContent = 'Fuera';
                     if (lblDetalle) lblDetalle.textContent = `${distCm} cm`;
                 }
             }
@@ -840,8 +875,19 @@
 
             if (estaBloqueadoPorDistancia) {
                 btnStartAuditivo.disabled = true;
+                if (simulacionActiva) {
+                    clearTimeout(timerTono);
+                    tonoEsperandoRespuesta = false;
+                    btnOidoIzq.disabled = true;
+                    btnOidoDer.disabled = true;
+                }
             } else {
                 validarGatekeeperAudifonos();
+                if (estabaBloqueado && simulacionActiva) {
+                    btnOidoIzq.disabled = false;
+                    btnOidoDer.disabled = false;
+                    programarSiguienteTono();
+                }
             }
         }
 
@@ -872,6 +918,7 @@
         }
 
         function programarSiguienteTono() {
+            if (estaBloqueadoPorDistancia) return;
             if (pasoActual >= bateriaTonosActiva.length) {
                 finalizarPruebaAuditiva();
                 return;
@@ -890,10 +937,7 @@
 
             timerTono = setTimeout(() => {
                 if (!simulacionActiva) return;
-                if (estaBloqueadoPorDistancia) {
-                    programarSiguienteTono();
-                    return;
-                }
+                if (estaBloqueadoPorDistancia) return;
 
                 emitirTonoStereo(item.freq, item.canal === 'IZQ' ? -1 : 1, item.duracionMs / 1000);
                 canalActivo = item.canal;
@@ -1008,6 +1052,7 @@
                 sessionId: sessionId,
                 rut: rutEvaluado,
                 cleanRut: cleanRut,
+                plan: planActivo,
                 timestamp: new Date().toISOString(),
                 aciertos_izq: aciertosIzq,
                 aciertos_der: aciertosDer,
@@ -1039,6 +1084,7 @@
                         modality_code: 'STEREO_TONAL_8_ANTIMEMORIA',
                         metrics: {
                             session_id: sessionId,
+                            plan: planActivo,
                             aciertos_izq: aciertosIzq,
                             aciertos_der: aciertosDer,
                             aciertos_totales: totalAciertos,

@@ -6,7 +6,7 @@
   <title>SENSOMETRIKA | Estereopsis 3D • Planes B2B</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="session-timer.js"></script>
+  <script src="../session-timer.js" defer></script>
   <!-- LIBRERÍAS GOOGLE MEDIAPIPE PARA TELEMETRÍA Y CONTROL FACIAL B2B -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
@@ -169,6 +169,12 @@
       background: #030712 !important;
       box-shadow: 0 0 12px rgba(0, 191, 255, 0.3) !important;
       flex-shrink: 0 !important;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .cam-preview-pip-header.fuera-rango {
+      border-color: var(--accent-red) !important;
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.55) !important;
     }
 
     .cam-preview-pip-header video {
@@ -193,6 +199,11 @@
       text-transform: uppercase !important;
       letter-spacing: 0.3px !important;
       z-index: 5 !important;
+    }
+
+    .cam-preview-pip-header.fuera-rango .cam-tag-header {
+      background: rgba(239, 68, 68, 0.95) !important;
+      color: #ffffff !important;
     }
 
     .distance-block-overlay {
@@ -333,8 +344,15 @@
       transition: transform 0.15s ease, background-color 0.2s ease;
     }
 
-    .btn-calibrar:hover {
+    .btn-calibrar:hover:not(:disabled) {
       transform: translateY(-1px);
+    }
+
+    .btn-calibrar:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+      background: #1e293b;
+      box-shadow: none;
     }
 
     .metricas-inferiores-grid {
@@ -395,17 +413,17 @@
         <span class="brand-logo-mark"></span>
         <span>SENSOMETRIKA</span>
       </div>
-      <span class="brand-subtitle">ESTEREOPSIS 3D • PLANES B2B</span>
+      <span class="brand-subtitle" id="lblSubtituloEstereo">ESTEREOPSIS 3D • PLANES B2B</span>
     </header>
 
     <section class="modulo-card-container">
 
       <div class="nav-top-row">
-        <button type="button" id="btnVolverTop" onclick="volverAlMenu(false)">← Menú B2B</button>
+        <button type="button" id="btnVolverTop" onclick="volverAlMenu(false)">← Menú Planes B2B</button>
 
-        <div class="cam-preview-pip-header" title="Telemetría Biométrica MediaPipe (45–65 cm)">
+        <div class="cam-preview-pip-header fuera-rango" id="camPipEstereo" title="Telemetría Biométrica MediaPipe (45–65 cm)">
           <video id="webcamVideo" autoplay playsinline muted></video>
-          <div class="cam-tag-header">Biometría</div>
+          <div class="cam-tag-header" id="camTagEstereo">Biometría</div>
         </div>
 
         <button type="button" onclick="mostrarModalAyudaEstereo()">? ¿Cómo funciona?</button>
@@ -432,7 +450,7 @@
         </div>
       </div>
 
-      <button type="button" class="btn-calibrar" id="btnIniciarEstereo" onclick="iniciarPruebaEstereo()">
+      <button type="button" class="btn-calibrar" id="btnIniciarEstereo" disabled onclick="iniciarPruebaEstereo()">
         ▶ INICIAR EVALUACIÓN B2B (8 RONDAS)
       </button>
 
@@ -440,7 +458,7 @@
         <div class="col-metrica"><span>Ronda</span><strong id="lblRonda">0 / 8</strong></div>
         <div class="col-metrica"><span>Aciertos</span><strong id="lblAciertos" class="badge-verde">0</strong></div>
         <div class="col-metrica"><span>Latencia Prom.</span><strong id="lblLatencia" style="color: var(--azul-destacado);">0 ms</strong></div>
-        <div class="col-metrica"><span>Distancia</span><strong id="m-distancia" style="color: var(--verde-destacado);">-- cm</strong></div>
+        <div class="col-metrica"><span>Distancia</span><strong id="m-distancia" style="color: var(--accent-red);">-- cm</strong></div>
       </div>
     </section>
   </main>
@@ -448,6 +466,8 @@
   <div id="modalContainer"></div>
 
   <script>
+    localStorage.removeItem('sensometrika_b2c_mode');
+
     (function initLogoFallback() {
       const img = document.getElementById("logoSensometrika");
       const fallback = document.getElementById("logoSensometrikaFallback");
@@ -485,15 +505,24 @@
     try {
       datosUsuario = JSON.parse(localStorage.getItem('sensometrika_datos_usuario')) || {};
     } catch (e) {}
+    let usrPsico = {};
+    try {
+      usrPsico = JSON.parse(localStorage.getItem('smk_psicosensometrico_usuario')) || {};
+    } catch (e) {}
 
-    const rawNombre = urlParams.get('nombre') || datosUsuario.nombre || '';
-    const rawCargo = urlParams.get('cargo') || datosUsuario.cargo || '';
-    const rawEmpresa = urlParams.get('empresa') || datosUsuario.empresa || '';
-    const rawCorreoApr = urlParams.get('correo_apr') || datosUsuario.correo_apr || '';
-    const planActivo = (urlParams.get('plan') || localStorage.getItem('sensometrika_b2b_plan') || 'BASICO').toUpperCase();
-    const rut = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || 'SIN-RUT';
+    const rawNombre = urlParams.get('nombre') || usrPsico.nombre || datosUsuario.nombre || localStorage.getItem('sensometrika_nombre_activo') || '';
+    const rawCargo = urlParams.get('cargo') || usrPsico.cargo || datosUsuario.cargo || localStorage.getItem('sensometrika_cargo_activo') || '';
+    const rawEmpresa = urlParams.get('empresa') || usrPsico.empresa || datosUsuario.empresa || localStorage.getItem('sensometrika_empresa_activo') || '';
+    const rawCorreoApr = urlParams.get('correo_apr') || usrPsico.correo_apr || datosUsuario.correo_apr || localStorage.getItem('sensometrika_b2b_correo') || '';
+    const planActivo = (urlParams.get('plan') || localStorage.getItem('sensometrika_plan_activo') || localStorage.getItem('sensometrika_b2b_plan') || usrPsico.plan || 'ALTO_DESEMPENO').toUpperCase();
+    const rut = (urlParams.get('rut') || usrPsico.rut || datosUsuario.rut || localStorage.getItem('sensometrika_rut_activo') || localStorage.getItem('sensometrika_rut') || 'SIN-RUT').trim();
     const cleanRut = rut.replace(/[^0-9Kk]/g, '').toUpperCase() || 'SIN-RUT';
-    const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `B2B_${cleanRut}`;
+    const sessionId = (urlParams.get('session') || sessionStorage.getItem('sensometrika_b2b_tab_session') || localStorage.getItem('sensometrika_session_activa') || localStorage.getItem(`sensometrika_active_session_${cleanRut}`) || `SESION_B2B_${cleanRut}`).trim();
+
+    const subtituloEl = document.getElementById('lblSubtituloEstereo');
+    if (subtituloEl) {
+      subtituloEl.textContent = `ESTEREOPSIS 3D • PLAN ${planActivo} • PLANES B2B`;
+    }
 
     function construirQueryB2B() {
       const params = new URLSearchParams();
@@ -504,36 +533,68 @@
       if (rawCorreoApr) params.set('correo_apr', rawCorreoApr);
       if (planActivo) params.set('plan', planActivo);
       if (sessionId) params.set('session', sessionId);
+      const token = urlParams.get('token');
+      if (token) params.set('token', token);
       params.set('mode', 'b2b');
       const qs = params.toString();
       return qs ? `?${qs}` : '';
     }
 
     function resolverDestinoEstereo(irAInforme = false) {
-      const returnUrl = urlParams.get('returnUrl');
-      if (returnUrl) {
-        return decodeURIComponent(returnUrl);
+      const returnUrlRaw = urlParams.get('returnUrl');
+      if (returnUrlRaw) {
+        const decoded = decodeURIComponent(returnUrlRaw);
+        if (!decoded.includes('/planes_b2b/planes_b2b/')) {
+          return decoded;
+        }
       }
       const destinoBase = irAInforme
-        ? '../planes_b2b/informe_b2b_planes.html'
-        : '../planes_b2b/menu_b2b_planes.html';
+        ? '../informe_b2b_planes.html'
+        : '../menu_b2b_planes.html';
       return `${destinoBase}${construirQueryB2B()}`;
     }
 
     let distanciaMedidaCm = 55;
-    let estaBloqueadoPorDistancia = false;
-    let rostroDetectado = true;
+    let estaBloqueadoPorDistancia = true;
+    let rostroDetectado = false;
     let modoActual = 'OFICIAL';
 
     let tiempoTranscurridoRondaMs = 0;
     let ultimoTickMs = 0;
 
+    const btnIniciar = document.getElementById('btnIniciarEstereo');
+    const statusText = document.getElementById('statusText');
+    const badgeFase = document.getElementById('badgeFase');
+    const lblRonda = document.getElementById('lblRonda');
+    const lblAciertos = document.getElementById('lblAciertos');
+    const lblLatencia = document.getElementById('lblLatencia');
+    const matrizGrid = document.getElementById('matrizGrid');
+    const barraFill = document.getElementById('barraFill');
+    const camPipEstereo = document.getElementById('camPipEstereo');
+    const camTagEstereo = document.getElementById('camTagEstereo');
+
+    let rondaActual = 0;
+    const totalRondas = 8;
+    let aciertos = 0;
+    let indiceCorrecto = 0;
+    let juegoActivo = false;
+
+    let latenciasTiempos = [];
+    const tiempoLimiteRonda = 7000;
+    let loopRondaId = null;
+
+    function detenerLoopRonda() {
+      if (loopRondaId) {
+        cancelAnimationFrame(loopRondaId);
+        loopRondaId = null;
+      }
+    }
+
     function iniciarMediaPipeFaceMesh() {
       const videoElement = document.getElementById('webcamVideo');
 
       if (typeof FaceMesh === 'undefined' || !navigator.mediaDevices) {
-        distanciaMedidaCm = 55;
-        evaluarReglasBiometricas(true, 55);
+        evaluarReglasBiometricas(false, distanciaMedidaCm);
         return;
       }
 
@@ -560,8 +621,7 @@
         });
 
         camera.start().catch(() => {
-          distanciaMedidaCm = 55;
-          evaluarReglasBiometricas(true, 55);
+          evaluarReglasBiometricas(false, distanciaMedidaCm);
         });
       }
     }
@@ -589,6 +649,7 @@
       const overlayBlock = document.getElementById('boxBlockDistancia');
       const lblDetalle = document.getElementById('lblDistDetalleVal');
       const mDistancia = document.getElementById('m-distancia');
+      const estabaBloqueado = estaBloqueadoPorDistancia;
 
       rostroDetectado = tieneRostro;
       const dentroRango = tieneRostro && distCm >= 45 && distCm <= 65;
@@ -599,15 +660,21 @@
           mDistancia.style.color = 'var(--accent-red)';
         }
         estaBloqueadoPorDistancia = true;
+        if (camPipEstereo) camPipEstereo.classList.add('fuera-rango');
+        if (camTagEstereo) camTagEstereo.textContent = 'Sin rostro';
         if (lblDetalle) lblDetalle.textContent = 'Rostro no detectado';
       } else {
         if (mDistancia) mDistancia.textContent = `${distCm} cm`;
         if (dentroRango) {
           if (mDistancia) mDistancia.style.color = 'var(--verde-destacado)';
           estaBloqueadoPorDistancia = false;
+          if (camPipEstereo) camPipEstereo.classList.remove('fuera-rango');
+          if (camTagEstereo) camTagEstereo.textContent = 'Biometría';
         } else {
           if (mDistancia) mDistancia.style.color = 'var(--accent-red)';
           estaBloqueadoPorDistancia = true;
+          if (camPipEstereo) camPipEstereo.classList.add('fuera-rango');
+          if (camTagEstereo) camTagEstereo.textContent = 'Fuera';
           if (lblDetalle) lblDetalle.textContent = `${distCm} cm`;
         }
       }
@@ -615,28 +682,22 @@
       if (overlayBlock) {
         overlayBlock.style.display = estaBloqueadoPorDistancia ? 'flex' : 'none';
       }
+
+      if (modoActual !== 'BLOQUEADO') {
+        btnIniciar.disabled = estaBloqueadoPorDistancia;
+      }
+
+      if (estaBloqueadoPorDistancia) {
+        detenerLoopRonda();
+      } else if (estabaBloqueado && juegoActivo && !loopRondaId) {
+        ultimoTickMs = performance.now();
+        loopRondaId = requestAnimationFrame(tickRonda);
+      }
     }
 
-    const btnIniciar = document.getElementById('btnIniciarEstereo');
-    const statusText = document.getElementById('statusText');
-    const badgeFase = document.getElementById('badgeFase');
-    const lblRonda = document.getElementById('lblRonda');
-    const lblAciertos = document.getElementById('lblAciertos');
-    const lblLatencia = document.getElementById('lblLatencia');
-    const matrizGrid = document.getElementById('matrizGrid');
-    const barraFill = document.getElementById('barraFill');
-
-    let rondaActual = 0;
-    const totalRondas = 8;
-    let aciertos = 0;
-    let indiceCorrecto = 0;
-    let juegoActivo = false;
-
-    let latenciasTiempos = [];
-    const tiempoLimiteRonda = 7000;
-    let loopRondaId = null;
-
     function volverAlMenu(irAInforme = false) {
+      detenerLoopRonda();
+      juegoActivo = false;
       window.location.href = resolverDestinoEstereo(irAInforme);
     }
 
@@ -655,7 +716,8 @@
         badgeFase.style.color = '#10b981';
         badgeFase.style.borderColor = '#10b981';
         badgeFase.style.background = 'rgba(16, 185, 129, 0.1)';
-        btnIniciar.innerText = 'VOLVER AL MENÚ B2B →';
+        btnIniciar.disabled = false;
+        btnIniciar.innerText = 'VOLVER AL MENÚ PLANES B2B →';
         btnIniciar.style.background = '#10b981';
         btnIniciar.onclick = () => volverAlMenu(false);
         statusText.innerText = 'Evaluación corporativa registrada en Planes B2B. Puede regresar al menú o ver el informe.';
@@ -664,6 +726,7 @@
         badgeFase.innerText = '🎯 Profundidad + Latencia (8 Rondas)';
         badgeFase.style.color = '#38bdf8';
         badgeFase.style.borderColor = '#38bdf8';
+        btnIniciar.disabled = estaBloqueadoPorDistancia;
         btnIniciar.innerText = '▶ INICIAR EVALUACIÓN B2B (8 RONDAS)';
         btnIniciar.style.background = 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)';
         btnIniciar.onclick = iniciarPruebaEstereo;
@@ -715,13 +778,6 @@
       document.body.insertAdjacentHTML('beforeend', modalHtml);
     }
 
-    function detenerLoopRonda() {
-      if (loopRondaId) {
-        cancelAnimationFrame(loopRondaId);
-        loopRondaId = null;
-      }
-    }
-
     function iniciarPruebaEstereo() {
       if (modoActual === 'BLOQUEADO' || estaBloqueadoPorDistancia) return;
 
@@ -737,12 +793,13 @@
     }
 
     function tickRonda() {
-      if (!juegoActivo) return;
+      if (!juegoActivo || estaBloqueadoPorDistancia) {
+        loopRondaId = null;
+        return;
+      }
 
       const ahora = performance.now();
-      if (!estaBloqueadoPorDistancia) {
-        tiempoTranscurridoRondaMs += Math.max(0, ahora - ultimoTickMs);
-      }
+      tiempoTranscurridoRondaMs += Math.max(0, ahora - ultimoTickMs);
       ultimoTickMs = ahora;
 
       const porcentaje = Math.max(0, 100 - (tiempoTranscurridoRondaMs / tiempoLimiteRonda) * 100);
@@ -789,7 +846,9 @@
       barraFill.style.width = '100%';
       barraFill.style.backgroundColor = 'var(--verde-destacado)';
 
-      loopRondaId = requestAnimationFrame(tickRonda);
+      if (!estaBloqueadoPorDistancia) {
+        loopRondaId = requestAnimationFrame(tickRonda);
+      }
     }
 
     function seleccionarNodo(index) {
@@ -842,6 +901,7 @@
       const registroData = {
         modulo: 'estereopsis',
         session: sessionId,
+        cleanRut: cleanRut,
         precision: precisionFinal,
         score: precisionFinal,
         efectividad: precisionFinal,
@@ -859,7 +919,14 @@
 
       localStorage.setItem(`sensometrika_estereopsis_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
       localStorage.setItem(`sensometrika_last_estereopsis_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
+      localStorage.setItem(`sensometrika_b2b_estereopsis_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
       localStorage.setItem('sensometrika_estereopsis', JSON.stringify(registroData));
+
+      try {
+        const mapSes = JSON.parse(localStorage.getItem(`sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`) || '{}');
+        mapSes.estereopsis = true;
+        localStorage.setItem(`sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`, JSON.stringify(mapSes));
+      } catch (e) {}
 
       let modulosRendidos = {};
       try { modulosRendidos = JSON.parse(localStorage.getItem('sensometrika_modulos_rendidos')) || {}; } catch (e) {}
@@ -926,10 +993,10 @@
 
             <div style="display: flex; flex-direction: column; gap: 8px;">
               <button type="button" onclick="volverAlMenu(true)" style="width: 100%; background: #10b981; color: #020617; border: none; border-radius: 10px; padding: 12px; font-weight: 800; cursor: pointer; font-size: 0.85rem; text-transform: uppercase;">
-                Ver Informe B2B →
+                Ver Informe Planes B2B →
               </button>
               <button type="button" onclick="volverAlMenu(false)" style="width: 100%; background: #0284c7; color: #ffffff; border: none; border-radius: 10px; padding: 11px; font-weight: 700; cursor: pointer; font-size: 0.82rem; text-transform: uppercase;">
-                ← Volver al Menú B2B
+                ← Volver al Menú Planes B2B
               </button>
             </div>
           </div>

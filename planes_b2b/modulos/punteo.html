@@ -170,6 +170,12 @@
             background: #030712 !important;
             box-shadow: 0 0 12px rgba(56, 189, 248, 0.3) !important;
             flex-shrink: 0 !important;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .cam-preview-pip-header.fuera-rango {
+            border-color: var(--accent-red) !important;
+            box-shadow: 0 0 12px rgba(239, 68, 68, 0.55) !important;
         }
 
         .cam-preview-pip-header video {
@@ -194,6 +200,11 @@
             text-transform: uppercase !important;
             letter-spacing: 0.3px !important;
             z-index: 5 !important;
+        }
+
+        .cam-preview-pip-header.fuera-rango .cam-tag-header {
+            background: rgba(239, 68, 68, 0.95) !important;
+            color: #ffffff !important;
         }
 
         .status-badge-container { display: flex; justify-content: center; }
@@ -277,8 +288,15 @@
             transition: transform 0.15s ease;
         }
 
-        .btn-start:hover {
+        .btn-start:hover:not(:disabled) {
             transform: translateY(-1px);
+        }
+
+        .btn-start:disabled {
+            opacity: 0.42;
+            cursor: not-allowed;
+            background: #1e293b;
+            box-shadow: none;
         }
 
         .metrics-grid {
@@ -341,11 +359,11 @@
 
         <div class="eval-card">
             <div class="top-nav">
-                <button type="button" id="btnVolverNav" onclick="ejecutarRetornoMenu(false)">← Menú B2B</button>
+                <button type="button" id="btnVolverNav" onclick="ejecutarRetornoMenu(false)">← Menú Planes B2B</button>
 
-                <div class="cam-preview-pip-header" title="Telemetría Biométrica MediaPipe (45–65 cm)">
+                <div class="cam-preview-pip-header fuera-rango" id="camPipPunteo" title="Telemetría Biométrica MediaPipe (45–65 cm)">
                     <video id="webcamVideo" autoplay playsinline muted></video>
-                    <div class="cam-tag-header">Biometría</div>
+                    <div class="cam-tag-header" id="camTagPunteo">Biometría</div>
                 </div>
 
                 <button type="button" id="btnInfo">? ¿Cómo funciona?</button>
@@ -375,7 +393,7 @@
                 Pulse las esferas a <b>ritmo variable</b> únicamente cuando crucen la <b>Franja Dorada Central</b>.
             </div>
 
-            <button type="button" id="btnStartPunteo" class="btn-start" onclick="iniciarModuloPunteo()">INICIAR DEMO DE CALIBRACIÓN (15s)</button>
+            <button type="button" id="btnStartPunteo" class="btn-start" disabled onclick="iniciarModuloPunteo()">INICIAR DEMO DE CALIBRACIÓN (15s)</button>
 
             <div class="metrics-grid">
                 <div class="metric-item">
@@ -392,7 +410,7 @@
                 </div>
                 <div class="metric-item">
                     <span class="metric-label">DISTANCIA</span>
-                    <span id="metricaDistancia" class="metric-value" style="color:#10b981;">-- cm</span>
+                    <span id="metricaDistancia" class="metric-value" style="color:#ef4444;">-- cm</span>
                 </div>
             </div>
         </div>
@@ -407,6 +425,8 @@
     </div>
 
     <script>
+        localStorage.removeItem('sensometrika_b2c_mode');
+
         (function initLogoFallback() {
             const img = document.getElementById("logoSensometrika");
             const fallback = document.getElementById("logoSensometrikaFallback");
@@ -441,6 +461,8 @@
         const canvas = document.getElementById('lienzo-punteo');
         const ctx = canvas.getContext('2d');
         const videoElement = document.getElementById('webcamVideo');
+        const camPipPunteo = document.getElementById('camPipPunteo');
+        const camTagPunteo = document.getElementById('camTagPunteo');
         const btnStartPunteo = document.getElementById('btnStartPunteo');
         const badgeText = document.getElementById('badgeText');
 
@@ -458,39 +480,52 @@
 
         let datosUsuario = {};
         try { datosUsuario = JSON.parse(localStorage.getItem('sensometrika_datos_usuario')) || {}; } catch (e) {}
-        const rutEvaluado = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || 'SIN-RUT';
+        let usrPsico = {};
+        try { usrPsico = JSON.parse(localStorage.getItem('smk_psicosensometrico_usuario')) || {}; } catch (e) {}
+
+        const rutEvaluado = (urlParams.get('rut') || usrPsico.rut || datosUsuario.rut || localStorage.getItem('sensometrika_rut_activo') || localStorage.getItem('sensometrika_rut') || 'SIN-RUT').trim();
         const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || 'SIN-RUT';
-        const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `B2B_${cleanRut}`;
+        const sessionId = (urlParams.get('session') || sessionStorage.getItem('sensometrika_b2b_tab_session') || localStorage.getItem('sensometrika_session_activa') || localStorage.getItem(`sensometrika_active_session_${cleanRut}`) || `SESION_B2B_${cleanRut}`).trim();
+        const planActivo = (urlParams.get('plan') || localStorage.getItem('sensometrika_plan_activo') || localStorage.getItem('sensometrika_b2b_plan') || usrPsico.plan || 'FULL').toUpperCase();
+
+        const subtituloPunteo = document.getElementById('subtituloPunteo');
+        if (subtituloPunteo) {
+            subtituloPunteo.textContent = `PUNTEO TRANSPORTE (LAHY) • PLAN ${planActivo} • PLANES B2B`;
+        }
 
         function construirQueryB2B() {
             const params = new URLSearchParams();
-            ['rut', 'nombre', 'cargo', 'empresa', 'plan', 'session', 'correo_apr'].forEach((k) => {
-                const val = urlParams.get(k) || datosUsuario[k] || localStorage.getItem(`sensometrika_${k}_activo`);
+            ['rut', 'nombre', 'cargo', 'empresa', 'plan', 'session', 'correo_apr', 'token'].forEach((k) => {
+                const val = urlParams.get(k) || usrPsico[k] || datosUsuario[k] || localStorage.getItem(`sensometrika_${k}_activo`);
                 if (val) params.set(k, val);
             });
             if (!params.get('rut') && rutEvaluado !== 'SIN-RUT') params.set('rut', rutEvaluado);
             if (!params.get('session')) params.set('session', sessionId);
+            if (!params.get('plan') && planActivo) params.set('plan', planActivo);
             params.set('mode', 'b2b');
             const qs = params.toString();
             return qs ? `?${qs}` : '';
         }
 
         function resolverDestinoPunteo(irAInforme = false) {
-            const returnUrlParam = urlParams.get('returnUrl');
-            if (returnUrlParam) {
-                return decodeURIComponent(returnUrlParam);
+            const returnUrlRaw = urlParams.get('returnUrl');
+            if (returnUrlRaw) {
+                const decoded = decodeURIComponent(returnUrlRaw);
+                if (!decoded.includes('/planes_b2b/planes_b2b/')) {
+                    return decoded;
+                }
             }
             const destinoBase = irAInforme
-                ? '../planes_b2b/informe_b2b_planes.html'
-                : '../planes_b2b/menu_b2b_planes.html';
+                ? '../informe_b2b_planes.html'
+                : '../menu_b2b_planes.html';
             return `${destinoBase}${construirQueryB2B()}`;
         }
 
         const latenciaHardware = parseInt(localStorage.getItem('sensometrika_latencia_ms') || '0', 10);
 
         let distanciaMedidaCm = 55;
-        let estaBloqueadoPorDistancia = false;
-        let rostroDetectado = true;
+        let estaBloqueadoPorDistancia = true;
+        let rostroDetectado = false;
 
         let fasePrueba = 'DEMO';
         let simulacionActiva = false;
@@ -514,13 +549,14 @@
         let fallos = 0;
 
         function ejecutarRetornoMenu(irAInforme = false) {
+            simulacionActiva = false;
+            clearInterval(timerInterval);
             window.location.href = resolverDestinoPunteo(irAInforme);
         }
 
         function iniciarMediaPipeFaceMesh() {
             if (typeof FaceMesh === 'undefined' || !navigator.mediaDevices) {
-                distanciaMedidaCm = 55;
-                evaluarReglasBiometricas(true, 55);
+                evaluarReglasBiometricas(false, distanciaMedidaCm);
                 return;
             }
 
@@ -545,8 +581,7 @@
                 });
 
                 camera.start().catch(() => {
-                    distanciaMedidaCm = 55;
-                    evaluarReglasBiometricas(true, 55);
+                    evaluarReglasBiometricas(false, distanciaMedidaCm);
                 });
             }
         }
@@ -580,15 +615,21 @@
                 metricaDistancia.textContent = 'SIN ROSTRO';
                 metricaDistancia.style.color = 'var(--accent-red)';
                 estaBloqueadoPorDistancia = true;
+                if (camPipPunteo) camPipPunteo.classList.add('fuera-rango');
+                if (camTagPunteo) camTagPunteo.textContent = 'Sin rostro';
                 if (lblDetalle) lblDetalle.textContent = 'Rostro no detectado';
             } else {
                 metricaDistancia.textContent = `${distCm} cm`;
                 if (dentroRango) {
                     metricaDistancia.style.color = 'var(--accent-green)';
                     estaBloqueadoPorDistancia = false;
+                    if (camPipPunteo) camPipPunteo.classList.remove('fuera-rango');
+                    if (camTagPunteo) camTagPunteo.textContent = 'Biometría';
                 } else {
                     metricaDistancia.style.color = 'var(--accent-red)';
                     estaBloqueadoPorDistancia = true;
+                    if (camPipPunteo) camPipPunteo.classList.add('fuera-rango');
+                    if (camTagPunteo) camTagPunteo.textContent = 'Fuera';
                     if (lblDetalle) lblDetalle.textContent = `${distCm} cm`;
                 }
             }
@@ -596,6 +637,10 @@
             if (overlayBlock) {
                 overlayBlock.style.display = estaBloqueadoPorDistancia ? 'flex' : 'none';
                 overlayBlock.style.pointerEvents = estaBloqueadoPorDistancia ? 'auto' : 'none';
+            }
+
+            if (btnStartPunteo && fasePrueba !== 'FINALIZADO') {
+                btnStartPunteo.disabled = estaBloqueadoPorDistancia;
             }
         }
 
@@ -868,6 +913,7 @@
             if (fasePrueba === 'DEMO') {
                 fasePrueba = 'PAUSA_OFICIAL';
                 btnStartPunteo.style.display = 'block';
+                btnStartPunteo.disabled = estaBloqueadoPorDistancia;
                 btnStartPunteo.textContent = 'INICIAR EVALUACIÓN OFICIAL B2B (30s)';
                 btnStartPunteo.style.background = 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
                 badgeText.textContent = 'Calibración Completada';
@@ -881,6 +927,11 @@
                 );
             } else if (fasePrueba === 'OFICIAL') {
                 fasePrueba = 'FINALIZADO';
+                btnStartPunteo.style.display = 'block';
+                btnStartPunteo.disabled = false;
+                btnStartPunteo.textContent = 'VOLVER AL MENÚ PLANES B2B →';
+                btnStartPunteo.style.background = '#10b981';
+                btnStartPunteo.onclick = () => ejecutarRetornoMenu(false);
                 badgeText.textContent = 'Evaluación Concluida';
 
                 const aprobado = efectividadPct >= 75 && aciertos >= 18;
@@ -889,6 +940,7 @@
                     modulo: 'punteo',
                     ritmoVariable: true,
                     session: sessionId,
+                    cleanRut: cleanRut,
                     timestamp: new Date().toISOString(),
                     aciertos_count: aciertos,
                     fallos_count: fallos,
@@ -906,6 +958,12 @@
                 localStorage.setItem(`sensometrika_last_punteo_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
                 localStorage.setItem(`sensometrika_last_punteo_${cleanRut}`, JSON.stringify(registroData));
                 localStorage.setItem('sensometrika_punteo', JSON.stringify(registroData));
+
+                try {
+                    const mapSes = JSON.parse(localStorage.getItem(`sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`) || '{}');
+                    mapSes.punteo = true;
+                    localStorage.setItem(`sensometrika_b2b_modulos_rendidos_${cleanRut}_${sessionId}`, JSON.stringify(mapSes));
+                } catch (e) {}
 
                 try {
                     const rendidos = JSON.parse(localStorage.getItem('sensometrika_modulos_rendidos') || '{}');

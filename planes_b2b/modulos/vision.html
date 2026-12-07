@@ -169,6 +169,12 @@
             background: #030712 !important;
             box-shadow: 0 0 12px rgba(56, 189, 248, 0.3) !important;
             flex-shrink: 0 !important;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .cam-preview-pip-header.fuera-rango {
+            border-color: var(--accent-red) !important;
+            box-shadow: 0 0 12px rgba(239, 68, 68, 0.55) !important;
         }
 
         .cam-preview-pip-header video {
@@ -193,6 +199,11 @@
             text-transform: uppercase !important;
             letter-spacing: 0.3px !important;
             z-index: 5 !important;
+        }
+
+        .cam-preview-pip-header.fuera-rango .cam-tag-header {
+            background: rgba(239, 68, 68, 0.95) !important;
+            color: #ffffff !important;
         }
 
         .status-badge-container { display: flex; justify-content: center; }
@@ -325,8 +336,15 @@
             transition: transform 0.15s ease;
         }
 
-        .btn-start:hover {
+        .btn-start:hover:not(:disabled) {
             transform: translateY(-1px);
+        }
+
+        .btn-start:disabled {
+            opacity: 0.42;
+            cursor: not-allowed;
+            background: #1e293b;
+            box-shadow: none;
         }
 
         .metrics-grid {
@@ -389,11 +407,11 @@
 
         <div class="eval-card">
             <div class="top-nav">
-                <button type="button" id="btnVolverNav" onclick="ejecutarRetornoMenu(false)">← Menú B2B</button>
+                <button type="button" id="btnVolverNav" onclick="ejecutarRetornoMenu(false)">← Menú Planes B2B</button>
 
-                <div class="cam-preview-pip-header" title="Telemetría Biométrica MediaPipe (45–65 cm)">
+                <div class="cam-preview-pip-header fuera-rango" id="camPipVisual" title="Telemetría Biométrica MediaPipe (45–65 cm)">
                     <video id="webcamVideo" autoplay playsinline muted></video>
-                    <div class="cam-tag-header">Biometría</div>
+                    <div class="cam-tag-header" id="camTagVisual">Biometría</div>
                 </div>
 
                 <button type="button" id="btnInfo">? ¿Cómo funciona?</button>
@@ -429,7 +447,7 @@
 
             <div id="gridOpciones" class="options-grid"></div>
 
-            <button type="button" id="btnStartVisual" class="btn-start" onclick="iniciarTamizajeVisual()">INICIAR DEMO (3) + SIMULACIÓN (9)</button>
+            <button type="button" id="btnStartVisual" class="btn-start" disabled onclick="iniciarTamizajeVisual()">INICIAR DEMO (3) + SIMULACIÓN (9)</button>
 
             <div class="metrics-grid">
                 <div class="metric-item">
@@ -450,7 +468,7 @@
                 </div>
                 <div class="metric-item">
                     <span class="metric-label">DISTANCIA</span>
-                    <span id="metricaDistancia" class="metric-value" style="color:#10b981;">-- cm</span>
+                    <span id="metricaDistancia" class="metric-value" style="color:#ef4444;">-- cm</span>
                 </div>
             </div>
         </div>
@@ -465,6 +483,8 @@
     </div>
 
     <script>
+        localStorage.removeItem('sensometrika_b2c_mode');
+
         (function initLogoFallback() {
             const img = document.getElementById("logoSensometrika");
             const fallback = document.getElementById("logoSensometrikaFallback");
@@ -499,6 +519,8 @@
         const canvas = document.getElementById('lienzo-visual');
         const ctx = canvas.getContext('2d');
         const videoElement = document.getElementById('webcamVideo');
+        const camPipVisual = document.getElementById('camPipVisual');
+        const camTagVisual = document.getElementById('camTagVisual');
         const instructionText = document.getElementById('instructionText');
         const btnStartVisual = document.getElementById('btnStartVisual');
         const gridOpciones = document.getElementById('gridOpciones');
@@ -541,7 +563,6 @@
             || `SESION_B2B_${cleanRut}`
         ).trim();
 
-        // Respaldo y sincronización de sesión activa para que el menú lea exactamente el mismo sessionId
         try {
             localStorage.setItem('sensometrika_rut_activo', rutEvaluado);
             localStorage.setItem('sensometrika_rut', rutEvaluado);
@@ -576,18 +597,21 @@
             if (returnUrlParam) {
                 try {
                     const dec = decodeURIComponent(returnUrlParam);
-                    const u = new URL(dec, window.location.origin);
-                    u.searchParams.set('rut', rutEvaluado);
-                    u.searchParams.set('session', sessionId);
-                    if (!u.searchParams.get('mode')) u.searchParams.set('mode', 'b2b');
-                    return `${u.pathname}${u.search}`;
+                    if (!dec.includes('/planes_b2b/planes_b2b/')) {
+                        const u = new URL(dec, window.location.origin);
+                        u.searchParams.set('rut', rutEvaluado);
+                        u.searchParams.set('session', sessionId);
+                        if (!u.searchParams.get('mode')) u.searchParams.set('mode', 'b2b');
+                        return `${u.pathname}${u.search}`;
+                    }
                 } catch (e) {
-                    return decodeURIComponent(returnUrlParam);
+                    const dec = decodeURIComponent(returnUrlParam);
+                    if (!dec.includes('/planes_b2b/planes_b2b/')) return dec;
                 }
             }
             const destinoBase = irAInforme
-                ? '../planes_b2b/informe_b2b_planes.html'
-                : '../planes_b2b/menu_b2b_planes.html';
+                ? '../informe_b2b_planes.html'
+                : '../menu_b2b_planes.html';
             return `${destinoBase}${construirQueryB2B()}`;
         }
 
@@ -596,8 +620,8 @@
         const TOTAL_SIMULACION_ESTIMULOS = 9;
 
         let distanciaMedidaCm = 55;
-        let estaBloqueadoPorDistancia = false;
-        let rostroDetectado = true;
+        let estaBloqueadoPorDistancia = true;
+        let rostroDetectado = false;
 
         let etapaActual = 'DEMO';
         let pasoActual = 0;
@@ -671,6 +695,7 @@
         }
 
         function ejecutarRetornoMenu(irAInforme = false) {
+            detenerLoopEstimulo();
             try {
                 localStorage.setItem('sensometrika_session_activa', sessionId);
                 sessionStorage.setItem('sensometrika_b2b_tab_session', sessionId);
@@ -680,8 +705,7 @@
 
         function iniciarMediaPipeFaceMesh() {
             if (typeof FaceMesh === 'undefined' || !navigator.mediaDevices) {
-                distanciaMedidaCm = 55;
-                evaluarReglasBiometricas(true, 55);
+                evaluarReglasBiometricas(false, distanciaMedidaCm);
                 return;
             }
 
@@ -706,8 +730,7 @@
                 });
 
                 camera.start().catch(() => {
-                    distanciaMedidaCm = 55;
-                    evaluarReglasBiometricas(true, 55);
+                    evaluarReglasBiometricas(false, distanciaMedidaCm);
                 });
             }
         }
@@ -742,15 +765,21 @@
                 metricaDistancia.textContent = 'SIN ROSTRO';
                 metricaDistancia.style.color = 'var(--accent-red)';
                 estaBloqueadoPorDistancia = true;
+                if (camPipVisual) camPipVisual.classList.add('fuera-rango');
+                if (camTagVisual) camTagVisual.textContent = 'Sin rostro';
                 if (lblDetalle) lblDetalle.textContent = 'Rostro no detectado';
             } else {
                 metricaDistancia.textContent = `${distCm} cm`;
                 if (dentroRango) {
                     metricaDistancia.style.color = 'var(--accent-green)';
                     estaBloqueadoPorDistancia = false;
+                    if (camPipVisual) camPipVisual.classList.remove('fuera-rango');
+                    if (camTagVisual) camTagVisual.textContent = 'Biometría';
                 } else {
                     metricaDistancia.style.color = 'var(--accent-red)';
                     estaBloqueadoPorDistancia = true;
+                    if (camPipVisual) camPipVisual.classList.add('fuera-rango');
+                    if (camTagVisual) camTagVisual.textContent = 'Fuera';
                     if (lblDetalle) lblDetalle.textContent = `${distCm} cm`;
                 }
             }
@@ -758,6 +787,10 @@
             if (overlayBlock) {
                 overlayBlock.style.display = estaBloqueadoPorDistancia ? 'flex' : 'none';
                 overlayBlock.style.pointerEvents = estaBloqueadoPorDistancia ? 'auto' : 'none';
+            }
+
+            if (btnStartVisual && !simulacionActiva) {
+                btnStartVisual.disabled = estaBloqueadoPorDistancia;
             }
 
             if (simulacionActiva && inicioEstimuloMs > 0) {
@@ -1064,7 +1097,6 @@
                 fecha: new Date().toISOString()
             };
 
-            // Persistencia inmediata antes de cualquier llamada de red
             persistirEjecucionVisualLocal(registroData);
 
             if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
