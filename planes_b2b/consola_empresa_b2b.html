@@ -520,10 +520,8 @@
 
     <div class="top-nav">
       <div class="top-nav-group">
-        <a id="linkPlanesB2B" href="planes_b2b.html" class="btn-nav">← Planes y Bolsa B2B</a>
         <button type="button" class="btn-nav" onclick="abrirGuiaConsola()">? Qué encontrarás aquí</button>
       </div>
-      <a id="linkMenuB2B" href="menu_b2b_planes.html" class="btn-nav">Consola Trabajador →</a>
     </div>
 
     <section class="panel-box">
@@ -859,6 +857,7 @@
     let filtroNominaActual = 'TODOS';
     let ultimoEnlaceGenerado = '';
     let ultimoRegistroEmitido = null;
+    let estadosRemotosPorRut = {};
 
     function obtenerNomina() {
       return parseJsonSafe(localStorage.getItem(claveNomina)) || [];
@@ -870,6 +869,74 @@
 
     function limpiarRut(rut) {
       return (rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+    }
+
+    function obtenerClienteSupabase() {
+      if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
+        return window.SmkSupabaseTelemetry.client;
+      }
+      if (window.supabaseClient) return window.supabaseClient;
+      if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
+        return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+      }
+      return null;
+    }
+
+    async function sincronizarEstadosDesdeSupabase() {
+      const nomina = obtenerNomina();
+      if (!nomina.length) return;
+      const sb = obtenerClienteSupabase();
+      if (!sb) return;
+
+      try {
+        const [{ data: evals }, { data: certs }] = await Promise.all([
+          sb
+            .from('evaluaciones_pro_b2b')
+            .select('evaluated_rut, module_code, metrics, is_valid_test, created_at')
+            .ilike('company_id', `%${empresaNombre.slice(0, 12)}%`)
+            .order('created_at', { ascending: false })
+            .limit(120),
+          sb
+            .from('certificados_folios')
+            .select('rut, folio, dictamen, aprobado, created_at')
+            .ilike('empresa', `%${empresaNombre.slice(0, 12)}%`)
+            .order('created_at', { ascending: false })
+            .limit(60)
+        ]);
+
+        const mapa = {};
+        if (Array.isArray(evals)) {
+          evals.forEach((row) => {
+            const cRut = limpiarRut(row.evaluated_rut);
+            if (!cRut) return;
+            const mod = String(row.module_code || '').toUpperCase();
+            if (mod === 'EMISION_ENLACE_B2B') return;
+            mapa[cRut] = mapa[cRut] || { ejecutado: false, enEjecucion: false };
+            mapa[cRut].enEjecucion = true;
+            const m = row.metrics || {};
+            if (m.sesion_completa === true || (mod === 'INFORME_B2B_VISUALIZADO' && m.sesion_completa)) {
+              mapa[cRut].ejecutado = true;
+            }
+          });
+        }
+
+        if (Array.isArray(certs)) {
+          certs.forEach((c) => {
+            const cRut = limpiarRut(c.rut);
+            if (!cRut) return;
+            mapa[cRut] = mapa[cRut] || { ejecutado: false, enEjecucion: false };
+            mapa[cRut].ejecutado = true;
+            mapa[cRut].enEjecucion = true;
+            const dict = String(c.dictamen || '').toUpperCase();
+            const est = c.aprobado === false || dict.includes('NO APTO') ? 'NO_APTO' : 'APROBADO';
+            localStorage.setItem(`sensometrika_dictamen_estado_${cRut}`, est);
+          });
+        }
+
+        estadosRemotosPorRut = mapa;
+      } catch (err) {
+        console.warn('No se pudo sincronizar nómina con Supabase:', err);
+      }
     }
 
     window.cambiarConsolaPorOrden = function (urlDestino) {
@@ -1016,6 +1083,11 @@
     function evaluarEstadoTrabajador(item) {
       const cRut = limpiarRut(item.rut);
       const sId = item.session;
+      const remoto = estadosRemotosPorRut[cRut];
+
+      if (remoto && remoto.ejecutado) {
+        return { categoria: 'EJECUTADO', label: 'EJECUTADO', cls: 'b-ok' };
+      }
 
       const dictamenGuardado = leerDictamenPorRutOSesion(cRut, sId);
       if (dictamenGuardado) {
@@ -1041,7 +1113,7 @@
         tieneClaveCoincidente(`medico_${mod}_${cRut}`, sId)
       );
 
-      if (tieneAlgunaEv) {
+      if (tieneAlgunaEv || (remoto && remoto.enEjecucion)) {
         return { categoria: 'EN_EJECUCION', label: 'EN EJECUCIÓN', cls: 'b-warn' };
       }
 
@@ -1176,6 +1248,12 @@
         `;
         tbody.appendChild(tr);
       });
+    }
+
+    async function refrescarConsolaCompleta() {
+      renderizarConsola();
+      await sincronizarEstadosDesdeSupabase();
+      renderizarConsola();
     }
 
     window.setFiltroNomina = function (filtro, btnEl) {
@@ -1381,25 +1459,11 @@
       }
     };
 
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', async () => {
       vincularAutoFormatoRutTrabajador();
       sincronizarConsolaIndependienteUI();
-      const qsParams = {
-        plan: planBase,
-        orden: ordenActual,
-        empresa: empresaNombre,
-        rutEmpresa,
-        cupos: String(totalCupos),
-        session: sessionBase,
-        mode: 'b2b'
-      };
-      if (correoEncargadoAPR) qsParams.correo_apr = correoEncargadoAPR;
-      const qs = new URLSearchParams(qsParams).toString();
 
-      document.getElementById('linkPlanesB2B').href = `planes_b2b.html?${qs}`;
-      document.getElementById('linkMenuB2B').href = `menu_b2b_planes.html?${qs}`;
-
-      renderizarConsola();
+      await refrescarConsolaCompleta();
 
       if (!localStorage.getItem(claveGuiaVista)) {
         abrirGuiaConsola();
@@ -1407,15 +1471,15 @@
     });
 
     window.addEventListener('pageshow', () => {
-      renderizarConsola();
+      refrescarConsolaCompleta();
     });
 
     window.addEventListener('focus', () => {
-      renderizarConsola();
+      refrescarConsolaCompleta();
     });
 
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) renderizarConsola();
+      if (!document.hidden) refrescarConsolaCompleta();
     });
   </script>
 </body>

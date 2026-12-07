@@ -546,6 +546,148 @@
             memoria_trabajo: ['memoria_trabajo', 'memoria', 'fatiga']
         };
 
+        let cacheRemotoModulos = {};
+        let cacheRemotoMeta = {
+            ingresoConfirmado: false,
+            latenciaMs: null,
+            folio: null,
+            dictamenCert: null,
+            aprobadoCert: null,
+            tsInicio: null,
+            tsTermino: null,
+            foto: null,
+            firma: null
+        };
+
+        function mapearCodigoRemotoAModulo(moduleCode) {
+            const c = String(moduleCode || '').toUpperCase();
+            if (!c || c.includes('EMISION_ENLACE') || c.includes('INFORME_B2B')) return null;
+            if (c.includes('REACT') || c.includes('REACCION')) return 'reactimetro';
+            if (c.includes('PALANCA') || c.includes('BIMANUAL')) return 'palancas';
+            if (c.includes('PUNTEO') || c.includes('VISOMOTRIZ')) return 'punteo';
+            if (c.includes('AUDI')) return 'audicion';
+            if (c.includes('VISI') || c.includes('OFTALMO') || c.includes('ISHIHARA') || c.includes('SNELLEN')) return 'vision';
+            if (c.includes('ANTICIP') || c.includes('VELOCIDAD')) return 'anticipacion';
+            if (c.includes('ESTEREO') || c.includes('3D') || c.includes('PROFUNDIDAD')) return 'estereopsis';
+            if (c.includes('MEMORIA') || c.includes('FATIGA')) return 'memoria_trabajo';
+            return null;
+        }
+
+        function obtenerClienteSupabase() {
+            if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
+                return window.SmkSupabaseTelemetry.client;
+            }
+            if (window.supabaseClient) return window.supabaseClient;
+            if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
+                return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+            }
+            return null;
+        }
+
+        async function hidratarDesdeSupabaseSiFalta() {
+            if (esModoInvite || !cleanRut) return;
+            const sb = obtenerClienteSupabase();
+            if (!sb) return;
+
+            try {
+                const { data: filasEval } = await sb
+                    .from('evaluaciones_pro_b2b')
+                    .select('*')
+                    .ilike('evaluated_rut', `%${cleanRut.slice(0, -1)}%`)
+                    .order('created_at', { ascending: true })
+                    .limit(60);
+
+                if (Array.isArray(filasEval)) {
+                    const baseSes = sessionId.replace(`_${cleanRut}`, '');
+                    const relevantes = filasEval.filter((r) => {
+                        const rRut = String(r.evaluated_rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+                        if (rRut !== cleanRut) return false;
+                        const m = r.metrics || {};
+                        const rSes = String(m.session_id || m.session || '');
+                        if (!rSes) return true;
+                        return rSes === sessionId || rSes.includes(baseSes) || sessionId.includes(rSes);
+                    });
+
+                    relevantes.forEach((r) => {
+                        const m = r.metrics || {};
+                        const modCode = String(r.module_code || '').toUpperCase();
+                        const tsMs = r.created_at ? new Date(r.created_at).getTime() : null;
+
+                        if (modCode.includes('VERIFICACION_IDENTIDAD') || modCode.includes('BIOMETRIA_REINGRESO')) {
+                            cacheRemotoMeta.ingresoConfirmado = true;
+                            if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
+                            if (tsMs && !cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = tsMs;
+                        }
+
+                        if (m.telemetria_8_modulos && typeof m.telemetria_8_modulos === 'object') {
+                            Object.entries(m.telemetria_8_modulos).forEach(([k, val]) => {
+                                if (val && typeof val === 'object') {
+                                    cacheRemotoModulos[k] = val;
+                                    cacheRemotoMeta.ingresoConfirmado = true;
+                                }
+                            });
+                        }
+
+                        const modKey = mapearCodigoRemotoAModulo(modCode);
+                        if (modKey) {
+                            cacheRemotoMeta.ingresoConfirmado = true;
+                            if (tsMs && !cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = tsMs;
+                            if (tsMs) cacheRemotoMeta.tsTermino = tsMs;
+                            const payloadMod = {
+                                ...m,
+                                aprobado: m.aprobado !== undefined ? m.aprobado : r.is_valid_test,
+                                session: m.session_id || sessionId
+                            };
+                            cacheRemotoModulos[modKey] = payloadMod;
+                            try {
+                                localStorage.setItem(`sensometrika_${modKey}_${cleanRut}_${sessionId}`, JSON.stringify(payloadMod));
+                            } catch (_e) {}
+                        }
+                    });
+                }
+
+                const { data: filasCert } = await sb
+                    .from('certificados_folios')
+                    .select('*')
+                    .ilike('rut', `%${cleanRut.slice(0, -1)}%`)
+                    .order('created_at', { ascending: false })
+                    .limit(10);
+
+                if (Array.isArray(filasCert) && filasCert.length > 0) {
+                    const cert = filasCert.find((c) => String(c.rut || '').replace(/[^0-9Kk]/g, '').toUpperCase() === cleanRut);
+                    if (cert) {
+                        cacheRemotoMeta.ingresoConfirmado = true;
+                        if (cert.folio) cacheRemotoMeta.folio = cert.folio;
+                        if (cert.dictamen) cacheRemotoMeta.dictamenCert = cert.dictamen;
+                        if (cert.aprobado !== undefined && cert.aprobado !== null) cacheRemotoMeta.aprobadoCert = Boolean(cert.aprobado);
+                        if (cert.created_at && !cacheRemotoMeta.tsTermino) {
+                            cacheRemotoMeta.tsTermino = new Date(cert.created_at).getTime();
+                        }
+                        if (cert.reactimetro_ms !== null && cert.reactimetro_ms !== undefined && !cacheRemotoModulos.reactimetro) {
+                            cacheRemotoModulos.reactimetro = {
+                                tiempoReaccionMs: cert.reactimetro_ms,
+                                aprobado: Number(cert.reactimetro_ms) <= 400
+                            };
+                        }
+                        if (cert.palancas_toques !== null && cert.palancas_toques !== undefined && !cacheRemotoModulos.palancas) {
+                            cacheRemotoModulos.palancas = {
+                                metricas: { toques: cert.palancas_toques },
+                                aprobado: cert.aprobado !== false
+                            };
+                        }
+                        if (cert.punteo_pct !== null && cert.punteo_pct !== undefined && !cacheRemotoModulos.punteo) {
+                            cacheRemotoModulos.punteo = {
+                                efectividad: cert.punteo_pct,
+                                aprobado: Number(cert.punteo_pct) >= 80
+                            };
+                        }
+                    }
+                }
+            } catch (err) {
+                console.warn('No se pudo hidratar informe desde Supabase:', err);
+            }
+        }
+
         function obtenerSesionesCandidatas() {
             return Array.from(new Set([
                 sessionId,
@@ -671,6 +813,10 @@
                         }
                     } catch (e) {}
                 }
+            }
+
+            if (cacheRemotoModulos[key]) {
+                return cacheRemotoModulos[key];
             }
             return null;
         }
@@ -982,10 +1128,12 @@
             }
         }
 
-        document.addEventListener('DOMContentLoaded', () => {
+        document.addEventListener('DOMContentLoaded', async () => {
             if (esModoInvite) {
                 marcarInvitacionCompletadaEnConsola();
             }
+
+            await hidratarDesdeSupabaseSiFalta();
 
             document.getElementById('lblSubtituloPlan').textContent = `INFORME PERICIAL SENSOMÉTRICO B2B • PLAN ${etiquetaPlan}`;
             document.getElementById('lblNombre').textContent = safeDecode(rawNombre).toUpperCase();
@@ -996,6 +1144,7 @@
 
             const latenciaMedida = urlParams.get('latenciaMs')
                 || (usrSesCoincide ? usrSes.latenciaEquipoMs : null)
+                || cacheRemotoMeta.latenciaMs
                 || localStorage.getItem(`sensometrika_latencia_ms_${cleanRut}_${sessionId}`)
                 || localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_latencia_ms`);
             if (latenciaMedida) {
@@ -1091,24 +1240,32 @@
             });
 
             const fotoGuardada = (usrSesCoincide ? usrSes.foto : null)
+                || cacheRemotoMeta.foto
                 || localStorage.getItem(`sensometrika_foto_${cleanRut}_${sessionId}`)
                 || (evaluadosObligatorios > 0 ? localStorage.getItem(`sensometrika_foto_${cleanRut}`) : null);
 
             const firmaGuardada = (usrSesCoincide ? usrSes.firma : null)
+                || cacheRemotoMeta.firma
                 || localStorage.getItem(`sensometrika_firma_${cleanRut}_${sessionId}`)
                 || (evaluadosObligatorios > 0 ? localStorage.getItem(`sensometrika_firma_${cleanRut}`) : null);
 
             const keyTsInicio = `sensometrika_ts_inicio_${cleanRut}_${sessionId}`;
             const keyTsTermino = `sensometrika_ts_termino_${cleanRut}_${sessionId}`;
-            const tsInicioGuardado = localStorage.getItem(keyTsInicio);
-            const tieneIngresoConfirmado = Boolean(tsInicioGuardado) || Boolean(fotoGuardada && fotoGuardada.length > 50) || evaluadosObligatorios > 0 || esModoInvite;
+            const tsInicioGuardado = localStorage.getItem(keyTsInicio) || (cacheRemotoMeta.tsInicio ? String(cacheRemotoMeta.tsInicio) : null);
+            const tieneIngresoConfirmado = Boolean(tsInicioGuardado)
+                || Boolean(fotoGuardada && fotoGuardada.length > 50)
+                || evaluadosObligatorios > 0
+                || cacheRemotoMeta.ingresoConfirmado
+                || esModoInvite;
 
             let tsInicio = tsInicioGuardado;
             if (!tsInicio && tieneIngresoConfirmado) {
                 tsInicio = Date.now().toString();
                 localStorage.setItem(keyTsInicio, tsInicio);
             }
-            let tsTermino = localStorage.getItem(keyTsTermino) || localStorage.getItem(`sensometrika_ts_fin_${cleanRut}_${sessionId}`);
+            let tsTermino = localStorage.getItem(keyTsTermino)
+                || localStorage.getItem(`sensometrika_ts_fin_${cleanRut}_${sessionId}`)
+                || (cacheRemotoMeta.tsTermino ? String(cacheRemotoMeta.tsTermino) : null);
 
             const formatFecha = (ts) => {
                 if (!ts) return 'Pendiente de ingreso';
@@ -1120,11 +1277,11 @@
             document.getElementById('lblFechaInicio').textContent = tieneIngresoConfirmado ? formatFecha(tsInicio) : 'Pendiente de ingreso';
 
             const keyFolio = `sensometrika_folio_${cleanRut}_${sessionId}`;
-            let folioCert = localStorage.getItem(keyFolio);
+            let folioCert = cacheRemotoMeta.folio || localStorage.getItem(keyFolio);
             if (!folioCert) {
                 folioCert = `SMK-B2B-${planActivo}-${cleanRut.substring(0, 6)}-${Math.floor(Math.random() * 899 + 100)}`;
-                localStorage.setItem(keyFolio, folioCert);
             }
+            localStorage.setItem(keyFolio, folioCert);
 
             const imgBio = document.getElementById('imgBiometrica');
             const placeholderBio = document.getElementById('placeholderBiometria');
@@ -1149,10 +1306,16 @@
             } else {
                 imgBio.removeAttribute('src');
                 imgBio.style.display = 'none';
-                if (placeholderBio) placeholderBio.style.display = 'flex';
+                if (placeholderBio) {
+                    placeholderBio.style.display = 'flex';
+                    const txtBio = placeholderBio.querySelector('.biometric-placeholder-text');
+                    if (txtBio && tieneIngresoConfirmado) {
+                        txtBio.textContent = 'Identidad verificada en origen';
+                    }
+                }
                 if (tagBio) {
-                    tagBio.textContent = 'VALIDACIÓN PENDIENTE';
-                    tagBio.classList.add('tag-pend');
+                    tagBio.textContent = tieneIngresoConfirmado ? 'IDENTIDAD VERIFICADA' : 'VALIDACIÓN PENDIENTE';
+                    tagBio.classList.toggle('tag-pend', !tieneIngresoConfirmado);
                 }
             }
 
@@ -1182,7 +1345,7 @@
             const cupoDemo = Math.max(1, parseInt(inviteMaxModParam, 10) || 2);
             const sesionCompleta = esModoInvite
                 ? evaluadosObligatorios >= cupoDemo
-                : evaluadosObligatorios >= totalObligatoriosPlan;
+                : (evaluadosObligatorios >= totalObligatoriosPlan || Boolean(cacheRemotoMeta.dictamenCert));
 
             if (esModoInvite) {
                 if (!tsTermino) {
@@ -1212,7 +1375,7 @@
                 lblEstadoVigencia.textContent = "PENDIENTE DE INGRESO";
                 lblEstadoVigencia.className = "vigencia-orange";
                 document.getElementById('lblFechaTermino').textContent = "--";
-            } else if (modulosReprobados.length > 0 && sesionCompleta) {
+            } else if ((modulosReprobados.length > 0 && sesionCompleta) || (cacheRemotoMeta.dictamenCert && cacheRemotoMeta.aprobadoCert === false)) {
                 if (!tsTermino) {
                     tsTermino = Date.now().toString();
                     localStorage.setItem(keyTsTermino, tsTermino);
@@ -1220,12 +1383,12 @@
                 document.getElementById('lblFechaTermino').textContent = formatFecha(tsTermino);
 
                 estadoGlobalQr = 'NO_APTO';
-                dictamenCorreo = `NO APTO (${modulosReprobados.join(', ')})`;
+                dictamenCorreo = cacheRemotoMeta.dictamenCert || `NO APTO (${modulosReprobados.join(', ')})`;
                 boxDictamen.className = "banner-dictamen dictamen-rechazado";
                 boxDictamen.innerHTML = `
                     ✖ DICTAMEN PERICIAL SENSOMÉTRICO: NO APTO PARA OPERACIÓN (${cargoFormateado})
                     <div style="font-size: 0.52rem; font-weight: 700; margin-top: 3px;">
-                        Incumplimiento de estándar exigible en: ${modulosReprobados.join(', ')}. Requiere recalibración o evaluación APR.
+                        ${modulosReprobados.length > 0 ? `Incumplimiento de estándar exigible en: ${modulosReprobados.join(', ')}.` : dictamenCorreo} Requiere recalibración o evaluación APR.
                     </div>
                 `;
                 lblEstadoVigencia.textContent = "NO HABILITADO / OBSERVADO";
@@ -1268,7 +1431,7 @@
                 document.getElementById('lblFechaTermino').textContent = formatFecha(tsTermino);
 
                 estadoGlobalQr = 'APROBADO';
-                dictamenCorreo = 'APTO PARA OPERACIÓN Y CONDUCCIÓN';
+                dictamenCorreo = cacheRemotoMeta.dictamenCert || 'APTO PARA OPERACIÓN Y CONDUCCIÓN';
                 boxDictamen.className = "banner-dictamen dictamen-aprobado";
                 boxDictamen.innerHTML = `
                     ✔ DICTAMEN PERICIAL SENSOMÉTRICO: CERTIFICADO APTO PARA OPERACIÓN Y CONDUCCIÓN (${cargoFormateado})
