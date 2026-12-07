@@ -871,13 +871,16 @@
       return (rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
     }
 
-    function obtenerClienteSupabase() {
-      if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
-        return window.SmkSupabaseTelemetry.client;
-      }
-      if (window.supabaseClient) return window.supabaseClient;
-      if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
-        return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+    async function esperarClienteSupabase(maxIntentos = 15) {
+      for (let i = 0; i < maxIntentos; i++) {
+        if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
+          return window.SmkSupabaseTelemetry.client;
+        }
+        if (window.supabaseClient) return window.supabaseClient;
+        if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
+          return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+        }
+        await new Promise((r) => setTimeout(r, 120));
       }
       return null;
     }
@@ -885,23 +888,34 @@
     async function sincronizarEstadosDesdeSupabase() {
       const nomina = obtenerNomina();
       if (!nomina.length) return;
-      const sb = obtenerClienteSupabase();
+      const sb = await esperarClienteSupabase();
       if (!sb) return;
+
+      const rutsBusqueda = [];
+      nomina.forEach((item) => {
+        const limpio = limpiarRut(item.rut);
+        const formateado = formatearRutChileno(item.rut);
+        if (limpio) rutsBusqueda.push(limpio);
+        if (formateado) rutsBusqueda.push(formateado);
+      });
+
+      const unicos = Array.from(new Set(rutsBusqueda));
+      if (!unicos.length) return;
 
       try {
         const [{ data: evals }, { data: certs }] = await Promise.all([
           sb
             .from('evaluaciones_pro_b2b')
             .select('evaluated_rut, module_code, metrics, is_valid_test, created_at')
-            .ilike('company_id', `%${empresaNombre.slice(0, 12)}%`)
+            .in('evaluated_rut', unicos)
             .order('created_at', { ascending: false })
-            .limit(120),
+            .limit(150),
           sb
             .from('certificados_folios')
             .select('rut, folio, dictamen, aprobado, created_at')
-            .ilike('empresa', `%${empresaNombre.slice(0, 12)}%`)
+            .in('rut', unicos)
             .order('created_at', { ascending: false })
-            .limit(60)
+            .limit(80)
         ]);
 
         const mapa = {};
@@ -914,7 +928,11 @@
             mapa[cRut] = mapa[cRut] || { ejecutado: false, enEjecucion: false };
             mapa[cRut].enEjecucion = true;
             const m = row.metrics || {};
-            if (m.sesion_completa === true || (mod === 'INFORME_B2B_VISUALIZADO' && m.sesion_completa)) {
+            if (
+              m.sesion_completa === true ||
+              mod === 'INFORME_B2B_VISUALIZADO' ||
+              mod === 'INFORME_B2B_IMPRIMIR_PDF'
+            ) {
               mapa[cRut].ejecutado = true;
             }
           });
@@ -967,6 +985,7 @@
       const rutFormateado = formatearRutChileno(item.rut);
       const url = new URL('informe_b2b_planes.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
+      url.searchParams.set('vista', 'empresa');
       url.searchParams.set('plan', planBase);
       url.searchParams.set('orden', ordenActual);
       url.searchParams.set('nombre', item.nombre);

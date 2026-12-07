@@ -471,6 +471,7 @@
 
         const urlParams = new URLSearchParams(window.location.search);
         const esModoInvite = (urlParams.get('mode') || '').toLowerCase() === 'invite' || Boolean(urlParams.get('invite_id'));
+        const esVistaEmpresa = (urlParams.get('vista') || '').toLowerCase() === 'empresa';
         const inviteIdParam = urlParams.get('invite_id') || '';
         const inviteBlocksParam = urlParams.get('blocks') || '';
         const inviteMaxModParam = urlParams.get('max_mod') || '2';
@@ -559,6 +560,13 @@
             firma: null
         };
 
+        function formatearRutConPuntos(rutLimpio) {
+            const clean = String(rutLimpio || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+            if (clean.length <= 1) return clean;
+            const cuerpo = clean.slice(0, -1).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            return `${cuerpo}-${clean.slice(-1)}`;
+        }
+
         function mapearCodigoRemotoAModulo(moduleCode) {
             const c = String(moduleCode || '').toUpperCase();
             if (!c || c.includes('EMISION_ENLACE') || c.includes('INFORME_B2B')) return null;
@@ -573,29 +581,36 @@
             return null;
         }
 
-        function obtenerClienteSupabase() {
-            if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
-                return window.SmkSupabaseTelemetry.client;
-            }
-            if (window.supabaseClient) return window.supabaseClient;
-            if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
-                return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+        async function esperarClienteSupabase(maxIntentos = 15) {
+            for (let i = 0; i < maxIntentos; i++) {
+                if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
+                    return window.SmkSupabaseTelemetry.client;
+                }
+                if (window.supabaseClient) return window.supabaseClient;
+                if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
+                    return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+                }
+                await new Promise((r) => setTimeout(r, 120));
             }
             return null;
         }
 
         async function hidratarDesdeSupabaseSiFalta() {
             if (esModoInvite || !cleanRut) return;
-            const sb = obtenerClienteSupabase();
+            const sb = await esperarClienteSupabase();
             if (!sb) return;
+
+            const rutFormateado = formatearRutConPuntos(cleanRut);
+            const rutSinGuion = cleanRut;
+            const cuerpoRut = cleanRut.slice(0, -1);
 
             try {
                 const { data: filasEval } = await sb
                     .from('evaluaciones_pro_b2b')
                     .select('*')
-                    .ilike('evaluated_rut', `%${cleanRut.slice(0, -1)}%`)
+                    .or(`evaluated_rut.eq.${rutFormateado},evaluated_rut.eq.${rutSinGuion},evaluated_rut.ilike.%${cuerpoRut.slice(-4)}%`)
                     .order('created_at', { ascending: true })
-                    .limit(60);
+                    .limit(100);
 
                 if (Array.isArray(filasEval)) {
                     const baseSes = sessionId.replace(`_${cleanRut}`, '');
@@ -608,16 +623,23 @@
                         return rSes === sessionId || rSes.includes(baseSes) || sessionId.includes(rSes);
                     });
 
-                    relevantes.forEach((r) => {
+                    const listaFinalEval = relevantes.length > 0
+                        ? relevantes
+                        : filasEval.filter((r) => String(r.evaluated_rut || '').replace(/[^0-9Kk]/g, '').toUpperCase() === cleanRut);
+
+                    listaFinalEval.forEach((r) => {
                         const m = r.metrics || {};
                         const modCode = String(r.module_code || '').toUpperCase();
                         const tsMs = r.created_at ? new Date(r.created_at).getTime() : null;
 
-                        if (modCode.includes('VERIFICACION_IDENTIDAD') || modCode.includes('BIOMETRIA_REINGRESO')) {
+                        if (modCode !== 'EMISION_ENLACE_B2B') {
                             cacheRemotoMeta.ingresoConfirmado = true;
-                            if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
                             if (tsMs && !cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = tsMs;
+                            if (tsMs) cacheRemotoMeta.tsTermino = tsMs;
                         }
+
+                        if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
+                        if (m.folio && !cacheRemotoMeta.folio) cacheRemotoMeta.folio = m.folio;
 
                         if (m.telemetria_8_modulos && typeof m.telemetria_8_modulos === 'object') {
                             Object.entries(m.telemetria_8_modulos).forEach(([k, val]) => {
@@ -630,9 +652,6 @@
 
                         const modKey = mapearCodigoRemotoAModulo(modCode);
                         if (modKey) {
-                            cacheRemotoMeta.ingresoConfirmado = true;
-                            if (tsMs && !cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = tsMs;
-                            if (tsMs) cacheRemotoMeta.tsTermino = tsMs;
                             const payloadMod = {
                                 ...m,
                                 aprobado: m.aprobado !== undefined ? m.aprobado : r.is_valid_test,
@@ -649,9 +668,9 @@
                 const { data: filasCert } = await sb
                     .from('certificados_folios')
                     .select('*')
-                    .ilike('rut', `%${cleanRut.slice(0, -1)}%`)
+                    .or(`rut.eq.${rutFormateado},rut.eq.${rutSinGuion},rut.ilike.%${cuerpoRut.slice(-4)}%`)
                     .order('created_at', { ascending: false })
-                    .limit(10);
+                    .limit(15);
 
                 if (Array.isArray(filasCert) && filasCert.length > 0) {
                     const cert = filasCert.find((c) => String(c.rut || '').replace(/[^0-9Kk]/g, '').toUpperCase() === cleanRut);
@@ -660,8 +679,9 @@
                         if (cert.folio) cacheRemotoMeta.folio = cert.folio;
                         if (cert.dictamen) cacheRemotoMeta.dictamenCert = cert.dictamen;
                         if (cert.aprobado !== undefined && cert.aprobado !== null) cacheRemotoMeta.aprobadoCert = Boolean(cert.aprobado);
-                        if (cert.created_at && !cacheRemotoMeta.tsTermino) {
-                            cacheRemotoMeta.tsTermino = new Date(cert.created_at).getTime();
+                        if (cert.created_at) {
+                            if (!cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = new Date(cert.created_at).getTime();
+                            if (!cacheRemotoMeta.tsTermino) cacheRemotoMeta.tsTermino = new Date(cert.created_at).getTime();
                         }
                         if (cert.reactimetro_ms !== null && cert.reactimetro_ms !== undefined && !cacheRemotoModulos.reactimetro) {
                             cacheRemotoModulos.reactimetro = {
@@ -1063,6 +1083,14 @@
                 if (banner) {
                     banner.classList.add('sent-ok');
                     banner.innerHTML = `✅ Informe Demo Consolidado para <strong>${safeDecode(rawEmpresa).toUpperCase()}</strong> • Vista ejecutiva de resultados SENSOMETRIKA.`;
+                }
+                return;
+            }
+
+            if (esVistaEmpresa) {
+                if (banner) {
+                    banner.classList.add('sent-ok');
+                    banner.innerHTML = `✅ Informe pericial sensométrico certificado para <strong>${safeDecode(rawEmpresa).toUpperCase()}</strong> • Trazabilidad telemétrica D.S. N° 170.`;
                 }
                 return;
             }
@@ -1504,6 +1532,7 @@
                 urlInforme.searchParams.set('session', sessionId);
                 urlInforme.searchParams.set('correo_apr', correoEncargadoAPR);
                 urlInforme.searchParams.set('mode', 'b2b');
+                urlInforme.searchParams.set('vista', 'empresa');
 
                 despacharInformeAutomaticoAPR({
                     dictamenTexto: dictamenCorreo,
