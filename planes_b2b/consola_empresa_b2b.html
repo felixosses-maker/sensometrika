@@ -754,6 +754,8 @@
     ).trim();
 
     const rutEmpresaKey = rutEmpresa.replace(/[^0-9Kk]/g, '').toUpperCase() || 'GENERAL';
+    const claveUltimaConsola = `sensometrika_b2b_ultima_consola_${rutEmpresaKey}`;
+    const ultimaConsolaGuardada = parseJsonSafe(localStorage.getItem(claveUltimaConsola)) || {};
 
     const correoEncargadoAPR = (
       urlParams.get('correo_apr')
@@ -763,6 +765,7 @@
       || datosEmpresa.correo
       || planPedido.correo_apr
       || planPedido.correo
+      || ultimaConsolaGuardada.correo_apr
       || localStorage.getItem('sensometrika_b2b_correo')
       || ''
     ).trim();
@@ -773,6 +776,7 @@
 
     const planBase = normalizarPlan(
       urlParams.get('plan')
+      || ultimaConsolaGuardada.plan
       || planPedido.plan
       || datosEmpresa.plan
       || localStorage.getItem('sensometrika_plan_activo')
@@ -784,6 +788,7 @@
       1,
       parseInt(
         urlParams.get('cupos')
+        || ultimaConsolaGuardada.cupos
         || planPedido.cantidad
         || planPedido.folios
         || datosEmpresa.bolsa
@@ -795,6 +800,7 @@
 
     const ordenActual = (
       urlParams.get('orden')
+      || ultimaConsolaGuardada.orden
       || planPedido.orden
       || planPedido.sessionId
       || datosEmpresa.codigo
@@ -805,6 +811,13 @@
     const claveNomina = `sensometrika_b2b_nomina_${rutEmpresaKey}_${ordenKey}`;
     const claveOrdenesEmpresa = `sensometrika_b2b_ordenes_${rutEmpresaKey}`;
     const claveGuiaVista = `sensometrika_b2b_guia_vista_${rutEmpresaKey}_${ordenKey}`;
+
+    localStorage.setItem(claveUltimaConsola, JSON.stringify({
+      orden: ordenActual,
+      plan: planBase,
+      cupos: totalCupos,
+      correo_apr: correoEncargadoAPR
+    }));
 
     window.abrirGuiaConsola = function () {
       const modal = document.getElementById('modalGuiaConsola');
@@ -965,22 +978,79 @@
       }
     }
 
+    function tieneClaveCoincidente(prefijo, sufijo) {
+      if (localStorage.getItem(`${prefijo}_${sufijo}`) !== null) return true;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (k.startsWith(prefijo) && k.includes(sufijo)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function leerDictamenPorRutOSesion(cRut, sId) {
+      const candidatos = [
+        localStorage.getItem(`sensometrika_dictamen_estado_${cRut}_${sId}`),
+        localStorage.getItem(`sensometrika_dictamen_estado_${cRut}`)
+      ];
+      for (const val of candidatos) {
+        if (val === 'APROBADO' || val === 'NO_APTO' || val === 'OBSERVADO' || val === 'DEMO_COMPLETADA') {
+          return val;
+        }
+      }
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (k.startsWith(`sensometrika_dictamen_estado_${cRut}`)) {
+          const val = localStorage.getItem(k);
+          if (val === 'APROBADO' || val === 'NO_APTO' || val === 'OBSERVADO' || val === 'DEMO_COMPLETADA') {
+            return val;
+          }
+        }
+      }
+      return null;
+    }
+
     function evaluarEstadoTrabajador(item) {
       const cRut = limpiarRut(item.rut);
       const sId = item.session;
-      const dictamenGuardado = localStorage.getItem(`sensometrika_dictamen_estado_${cRut}_${sId}`)
-        || localStorage.getItem(`sensometrika_dictamen_estado_${cRut}`);
 
-      if (dictamenGuardado === 'APROBADO' || dictamenGuardado === 'NO_APTO' || dictamenGuardado === 'OBSERVADO') {
+      const dictamenGuardado = leerDictamenPorRutOSesion(cRut, sId);
+      if (dictamenGuardado) {
         return { categoria: 'EJECUTADO', label: 'EJECUTADO', cls: 'b-ok' };
       }
 
-      const modulos = ['reactimetro', 'palancas', 'punteo', 'audicion', 'vision', 'anticipacion', 'estereopsis', 'fatiga', 'memoria_trabajo'];
-      const tieneAlgunaEv = modulos.some(
-        (mod) => localStorage.getItem(`sensometrika_${mod}_${cRut}_${sId}`) !== null
+      const modulos = [
+        'reactimetro', 'reaccion',
+        'palancas', 'bimanual',
+        'punteo', 'visomotriz',
+        'audicion', 'auditivo', 'audiometria',
+        'vision', 'visual', 'oftalmologico',
+        'anticipacion', 'velocidad', 'velocidad_anticipacion',
+        'estereopsis', 'estereopsis_3d', 'profundidad', '3d',
+        'fatiga', 'memoria_trabajo', 'memoria'
+      ];
+
+      const tieneAlgunaEv = modulos.some((mod) =>
+        localStorage.getItem(`sensometrika_${mod}_${cRut}_${sId}`) !== null ||
+        localStorage.getItem(`sensometrika_last_${mod}_${cRut}_${sId}`) !== null ||
+        localStorage.getItem(`sensometrika_${mod}_${cRut}`) !== null ||
+        tieneClaveCoincidente(`sensometrika_${mod}_${cRut}`, sId) ||
+        tieneClaveCoincidente(`medico_${mod}_${cRut}`, sId)
       );
 
       if (tieneAlgunaEv) {
+        return { categoria: 'EN_EJECUCION', label: 'EN EJECUCIÓN', cls: 'b-warn' };
+      }
+
+      const ingresoIniciado =
+        localStorage.getItem(`sensometrika_ts_inicio_${cRut}_${sId}`) !== null ||
+        localStorage.getItem(`smk_psicosensometrico_${cRut}_${sId}_verificado`) === 'true' ||
+        tieneClaveCoincidente(`sensometrika_ts_inicio_${cRut}`, sId);
+
+      if (ingresoIniciado) {
         return { categoria: 'EN_EJECUCION', label: 'EN EJECUCIÓN', cls: 'b-warn' };
       }
 
@@ -1334,6 +1404,18 @@
       if (!localStorage.getItem(claveGuiaVista)) {
         abrirGuiaConsola();
       }
+    });
+
+    window.addEventListener('pageshow', () => {
+      renderizarConsola();
+    });
+
+    window.addEventListener('focus', () => {
+      renderizarConsola();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) renderizarConsola();
     });
   </script>
 </body>
