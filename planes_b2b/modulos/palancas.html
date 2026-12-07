@@ -388,7 +388,7 @@
       <div class="top-nav">
         <a id="linkVolverMenu" href="../menu_b2b_planes.html">← Menú Planes B2B</a>
 
-        <div class="cam-preview-pip-header" id="camPipBox" title="Telemetría facial y distancia (45–65 cm)">
+        <div class="cam-preview-pip-header fuera-rango" id="camPipBox" title="Telemetría facial y distancia (45–65 cm)">
           <video id="webcamVideo" autoplay playsinline muted></video>
           <div class="cam-tag-header" id="camPipTag">Biometría</div>
         </div>
@@ -417,7 +417,7 @@
         Flujo: 1 Demo + 1 Simulación Oficial. Mantén 45–65 cm de distancia y sigue el ritmo del aro ámbar.
       </p>
 
-      <button type="button" class="btn-principal" id="btnIniciar">
+      <button type="button" class="btn-principal" id="btnIniciar" disabled>
         Iniciar Calibración Demo (20 s)
       </button>
 
@@ -440,7 +440,7 @@
         </div>
         <div class="col-m">
           <span>Distancia</span>
-          <strong id="m-distancia" style="color: var(--verde-ok);">-- cm</strong>
+          <strong id="m-distancia" style="color: var(--rojo-error);">-- cm</strong>
         </div>
       </div>
 
@@ -482,6 +482,7 @@
         <li><strong style="color:#fff;">Mano Izquierda:</strong> Movimiento horizontal (◄ / ► o teclas A / D).</li>
         <li><strong style="color:#fff;">Mano Derecha:</strong> Movimiento vertical (▲ / ▼ o teclas W / S).</li>
         <li><strong style="color:#f59e0b;">Aro Ámbar:</strong> Avanza hacia la meta verde; mantén el ritmo sin quedar rezagado.</li>
+        <li><strong style="color:#10b981;">Estándar Exigible:</strong> Alcanzar la meta verde dentro del tiempo límite con efectividad ≥ 75%.</li>
       </ul>
       <button type="button" id="btnCerrarGuia" style="width: 100%; background: var(--azul-btn); color: #fff; border: none; border-radius: 10px; padding: 10px; font-weight: 700; cursor: pointer;">
         Entendido
@@ -611,10 +612,12 @@
 
         const returnUrlRaw = urlParams.get("returnUrl");
         if (returnUrlRaw) {
-          const decoded = decodeURIComponent(returnUrlRaw);
-          if (!decoded.includes("/planes_b2b/planes_b2b/")) {
-            return decoded;
-          }
+          try {
+            const decoded = decodeURIComponent(returnUrlRaw);
+            if (!decoded.includes("/planes_b2b/planes_b2b/")) {
+              return decoded;
+            }
+          } catch (_e) {}
         }
         return qs ? `../menu_b2b_planes.html?${qs}` : "../menu_b2b_planes.html";
       }
@@ -817,6 +820,7 @@
           biometria: payloadModulo.biometria,
           metricas: {
             simulacion: payloadModulo.simulacion,
+            llegoMeta: payloadModulo.llegoMeta,
             toques: payloadModulo.toques,
             contactos: payloadModulo.contactos,
             tiempo: payloadModulo.tiempo,
@@ -854,6 +858,7 @@
 
         await enviarTelemetriaSupabase("PALANCAS_BIMANUAL_RONDA", {
           simulacion: payloadModulo.simulacion,
+          llego_meta: payloadModulo.llegoMeta,
           contactos: payloadModulo.contactos,
           tiempo_s: payloadModulo.tiempo,
           tiempo_error_s: payloadModulo.tiempoError,
@@ -1053,13 +1058,15 @@
         return pts[0];
       }
 
-      function configurarRonda() {
+      function configurarRonda(preservarTextoFinal = false) {
         if (simConsumidas >= maxSimulaciones) {
           btnIniciar.disabled = true;
           btnIniciar.textContent = "Simulación Oficial Completada (1/1)";
           badgeFase.textContent = "🟢 Evaluación Completa (1 Demo + 1 Oficial)";
           badgeFase.className = "badge-fase oficial";
-          textoEstado.textContent = "Ya completaste la demo y la simulación oficial. Pulsa el botón inferior para volver al menú de Planes B2B.";
+          if (!preservarTextoFinal) {
+            textoEstado.textContent = "Ya completaste la demo y la simulación oficial. Pulsa el botón inferior para volver al menú de Planes B2B.";
+          }
           if (btnVolverMenuAbajo) btnVolverMenuAbajo.style.display = "block";
           generarCircuitoAntiMemorizacion(true);
           dibujar();
@@ -1096,13 +1103,17 @@
         if (esOficial) {
           badgeFase.textContent = "🔴 Simulación Oficial (1 de 1)";
           badgeFase.className = "badge-fase oficial";
-          textoEstado.textContent = "Ronda oficial: el marcador avanza a alta velocidad, mantén el ritmo sin quedar rezagado.";
+          if (!preservarTextoFinal) {
+            textoEstado.textContent = "Ronda oficial: el marcador avanza a alta velocidad, mantén el ritmo sin quedar rezagado.";
+          }
           btnIniciar.style.backgroundColor = "var(--verde-ok)";
           btnIniciar.textContent = "Iniciar Simulación Oficial (1/1)";
         } else {
           badgeFase.textContent = "🟡 Demo Calibración (1 Demo · 20 s)";
           badgeFase.className = "badge-fase";
-          textoEstado.textContent = "Demo (1/1): practica ambos ejes y sigue el aro ámbar a ritmo exigente.";
+          if (!preservarTextoFinal) {
+            textoEstado.textContent = "Demo (1/1): practica ambos ejes y sigue el aro ámbar a ritmo exigente.";
+          }
           btnIniciar.style.backgroundColor = "var(--azul-btn)";
           btnIniciar.textContent = "Iniciar Demo (20 s)";
         }
@@ -1214,7 +1225,7 @@
         if (faseActual === "DEMO") {
           faseActual = "OFICIAL";
           textoEstado.textContent = `Demo completada (${contactos} toques · ${pctAtraso}% tras aro). Lista la simulación oficial (1/1).`;
-          configurarRonda();
+          configurarRonda(true);
           return;
         }
 
@@ -1222,12 +1233,13 @@
         localStorage.setItem(keySimSesion, "1");
 
         const bioCapturada = capturarCheckpointBiometrico();
-        const aprobado = llegoMeta && contactos <= 3 && segError <= 2.5 && pctAtraso <= 45;
+        const aprobado = llegoMeta && efectividad >= 75;
         const tiempoEmpleado = Math.max(1, duracionRonda - Math.max(0, tiempoRestante));
 
         const payload = {
           simulacion: 1,
           totalSimulaciones: 1,
+          llegoMeta,
           toques: contactos,
           contactos,
           tiempo: tiempoEmpleado,
@@ -1251,9 +1263,11 @@
 
         textoEstado.textContent = aprobado
           ? `Simulación oficial (1/1) aprobada (${efectividad}% · ${distanciaMedidaCm} cm).`
-          : `Simulación oficial (1/1) registrada (${efectividad}% · ${distanciaMedidaCm} cm).`;
+          : !llegoMeta
+            ? `Tiempo agotado sin alcanzar la meta (${efectividad}% · ${contactos} roces · ${distanciaMedidaCm} cm).`
+            : `Simulación oficial (1/1) observada (${efectividad}% < 75% · ${contactos} roces · ${distanciaMedidaCm} cm).`;
 
-        configurarRonda();
+        configurarRonda(true);
       }
 
       function dibujar() {
