@@ -12,8 +12,6 @@
     if (clientInstance) return clientInstance;
     if (global.supabase && typeof global.supabase.createClient === "function") {
       clientInstance = global.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-      global.SmkSupabaseTelemetry = global.SmkSupabaseTelemetry || {};
-      global.SmkSupabaseTelemetry.client = clientInstance;
     }
     return clientInstance;
   }
