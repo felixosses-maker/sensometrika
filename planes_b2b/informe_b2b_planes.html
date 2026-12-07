@@ -492,34 +492,73 @@
             return null;
         }
 
-        function buscarFotoEnLocalStorage(rutLimpio, sid) {
-            const clavesPrioritarias = [
-                sid ? localStorage.getItem(`sensometrika_foto_${rutLimpio}_${sid}`) : null,
-                localStorage.getItem(`sensometrika_cp1_${rutLimpio}`),
-                localStorage.getItem(`sensometrika_foto_${rutLimpio}`),
-                localStorage.getItem('sensometrika_cp1_img'),
-                localStorage.getItem('sensometrika_checkpoint_1'),
-                sid ? localStorage.getItem(`smk_psicosensometrico_${rutLimpio}_${sid}_cp1`) : null,
-                localStorage.getItem('sensometrika_foto_biometrica'),
-                localStorage.getItem('sensometrika_foto_perfil'),
-                localStorage.getItem('sensometrika_foto')
-            ];
+        function buscarFotoEnLocalStorage(rutLimpio, sid, planActual) {
+            if (!rutLimpio) return null;
 
-            for (const raw of clavesPrioritarias) {
-                const img = extraerImagenDeRaw(raw);
-                if (img) return img;
+            const baseSid = sid ? sid.replace(`_${rutLimpio}`, '') : '';
+            const sesionConRut = (sid && !sid.includes(rutLimpio)) ? `${sid}_${rutLimpio}` : sid;
+            const sesionesPosibles = Array.from(new Set([sid, sesionConRut, baseSid].filter(Boolean)));
+
+            for (const s of sesionesPosibles) {
+                const rawIdentidad = localStorage.getItem(`smk_psicosensometrico_${rutLimpio}_${s}_identidad`);
+                if (rawIdentidad) {
+                    try {
+                        const objId = JSON.parse(rawIdentidad);
+                        const planId = String(objId.plan || '').toUpperCase();
+                        if (!planActual || !planId || planId === planActual) {
+                            const imgId = extraerImagenDeRaw(rawIdentidad);
+                            if (imgId) return imgId;
+                        }
+                    } catch (_e) {}
+                }
+
+                const clavesSesion = [
+                    localStorage.getItem(`sensometrika_foto_${rutLimpio}_${s}`),
+                    localStorage.getItem(`smk_psicosensometrico_${rutLimpio}_${s}_cp1`)
+                ];
+                for (const raw of clavesSesion) {
+                    const img = extraerImagenDeRaw(raw);
+                    if (img) return img;
+                }
             }
 
-            try {
-                for (let i = 0; i < localStorage.length; i++) {
-                    const key = localStorage.key(i);
-                    if (!key) continue;
-                    if (/foto|cp1|biometr|rostro|camara|facial/i.test(key) && (!rutLimpio || key.toUpperCase().includes(rutLimpio) || !key.includes('_'))) {
-                        const img = extraerImagenDeRaw(localStorage.getItem(key));
-                        if (img) return img;
+            // Respaldo por RUT solo si no hay conflicto de sesión o plan en el usuario activo
+            const rawUsrGlobal = localStorage.getItem('smk_psicosensometrico_usuario');
+            if (rawUsrGlobal) {
+                try {
+                    const usrObj = JSON.parse(rawUsrGlobal);
+                    const usrRut = normalizarRutLimpio(usrObj.rut || '');
+                    const usrSesStr = String(usrObj.session || '');
+                    const usrPlan = String(usrObj.plan || '').toUpperCase();
+                    const coincideRut = usrRut === rutLimpio;
+                    const coincideSes = !sid || !usrSesStr || sesionesPosibles.some((s) => usrSesStr === s || usrSesStr.includes(s) || s.includes(usrSesStr));
+                    const coincidePlan = !planActual || !usrPlan || usrPlan === planActual;
+                    if (coincideRut && coincideSes && coincidePlan) {
+                        const imgUsr = extraerImagenDeRaw(rawUsrGlobal);
+                        if (imgUsr) return imgUsr;
                     }
+                } catch (_e) {}
+            }
+
+            // Solo usar respaldo general por RUT si la sesión coincide o no hay otra sesión distinta registrada
+            const sesionActivaLocal = localStorage.getItem('sensometrika_session_activa') || '';
+            const rutActivoLocal = normalizarRutLimpio(localStorage.getItem('sensometrika_rut_activo') || '');
+            const planActivoLocal = String(localStorage.getItem('sensometrika_plan_activo') || '').toUpperCase();
+            const esMismaEjecucionLocal = (!rutActivoLocal || rutActivoLocal === rutLimpio)
+                && (!sid || !sesionActivaLocal || sesionesPosibles.some((s) => sesionActivaLocal === s || sesionActivaLocal.includes(s) || s.includes(sesionActivaLocal)))
+                && (!planActual || !planActivoLocal || planActivoLocal === planActual);
+
+            if (esMismaEjecucionLocal) {
+                const clavesPorRut = [
+                    localStorage.getItem(`sensometrika_cp1_${rutLimpio}`),
+                    localStorage.getItem(`sensometrika_foto_${rutLimpio}`)
+                ];
+                for (const raw of clavesPorRut) {
+                    const img = extraerImagenDeRaw(raw);
+                    if (img) return img;
                 }
-            } catch (_e) {}
+            }
+
             return null;
         }
 
@@ -553,7 +592,11 @@
         ).trim();
 
         const usrSesRut = normalizarRutLimpio(usrSes.rut || '');
-        const usrSesCoincide = Boolean(cleanRut) && usrSesRut === cleanRut;
+        const usrSesSession = String(usrSes.session || '');
+        const usrSesPlan = String(usrSes.plan || '').toUpperCase();
+        const usrSesCoincide = Boolean(cleanRut)
+            && usrSesRut === cleanRut
+            && (!usrSesSession || usrSesSession === sessionId || usrSesSession.includes(sessionId) || sessionId.includes(usrSesSession));
 
         const correoEncargadoAPR = (
             urlParams.get('correo_apr') ||
@@ -671,12 +714,14 @@
 
                     const listaFinalEval = filasSesion.length > 0 ? filasSesion : filasDelRut;
 
-                    const procesarFilas = (filas) => {
+                    const procesarFilas = (filas, permitirFoto = true) => {
                         filas.forEach((r) => {
                             const m = r.metrics || {};
                             const hw = r.hardware_telemetry || {};
                             const modCode = String(r.module_code || '').toUpperCase();
                             const tsMs = r.created_at ? new Date(r.created_at).getTime() : null;
+                            const rPlan = String(m.plan || r.modality_code || '').toUpperCase();
+                            const mismoPlanFila = !rPlan || rPlan.includes(planActivo);
 
                             if (
                                 modCode !== 'EMISION_ENLACE_B2B' &&
@@ -692,14 +737,16 @@
                             if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
                             if (m.folio && !cacheRemotoMeta.folio) cacheRemotoMeta.folio = m.folio;
 
-                            const fotoRemota =
-                                m.foto || m.foto_url || m.foto_biometrica || m.biometria_foto || m.imagen_rostro || m.foto_facial || m.imagen ||
-                                hw.foto || hw.foto_url || hw.foto_biometrica || hw.biometria_foto || hw.imagen_rostro || hw.foto_facial;
+                            if (permitirFoto && mismoPlanFila) {
+                                const fotoRemota =
+                                    m.foto || m.foto_url || m.foto_biometrica || m.biometria_foto || m.imagen_rostro || m.foto_facial || m.imagen ||
+                                    hw.foto || hw.foto_url || hw.foto_biometrica || hw.biometria_foto || hw.imagen_rostro || hw.foto_facial;
+                                if (esImagenValida(fotoRemota)) cacheRemotoMeta.foto = fotoRemota.trim();
+                            }
+
                             const firmaRemota =
                                 m.firma || m.firma_url || m.firma_base64 || m.firma_digital ||
                                 hw.firma || hw.firma_url || hw.firma_base64;
-
-                            if (esImagenValida(fotoRemota) && !cacheRemotoMeta.foto) cacheRemotoMeta.foto = fotoRemota.trim();
                             if (esImagenValida(firmaRemota) && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = firmaRemota.trim();
 
                             if (m.telemetria_8_modulos && typeof m.telemetria_8_modulos === 'object') {
@@ -726,10 +773,10 @@
                         });
                     };
 
-                    procesarFilas(listaFinalEval);
+                    procesarFilas(listaFinalEval, filasSesion.length > 0);
 
                     if (Object.keys(cacheRemotoModulos).length < 3 && filasDelRut.length > listaFinalEval.length) {
-                        procesarFilas(filasDelRut);
+                        procesarFilas(filasDelRut, false);
                     }
                 }
 
@@ -741,7 +788,8 @@
                     .limit(20);
 
                 if (Array.isArray(filasCert) && filasCert.length > 0) {
-                    const cert = filasCert.find((c) => normalizarRutLimpio(c.rut) === cleanRut);
+                    const cert = filasCert.find((c) => normalizarRutLimpio(c.rut) === cleanRut && (!c.folio || String(c.folio).toUpperCase().includes(planActivo)))
+                        || filasCert.find((c) => normalizarRutLimpio(c.rut) === cleanRut);
                     if (cert) {
                         cacheRemotoMeta.ingresoConfirmado = true;
                         if (cert.folio) cacheRemotoMeta.folio = cert.folio;
@@ -1402,11 +1450,12 @@
                 tbody.appendChild(tr);
             });
 
-            const fotoGuardada = (usrSesCoincide && esImagenValida(usrSes.foto) ? usrSes.foto.trim() : null)
+            const coincidePlanUsr = !usrSesPlan || usrSesPlan === planActivo;
+            const fotoGuardada = (usrSesCoincide && coincidePlanUsr && esImagenValida(usrSes.foto) ? usrSes.foto.trim() : null)
                 || (esImagenValida(cacheRemotoMeta.foto) ? cacheRemotoMeta.foto.trim() : null)
-                || buscarFotoEnLocalStorage(cleanRut, sessionId);
+                || buscarFotoEnLocalStorage(cleanRut, sessionId, planActivo);
 
-            const firmaGuardada = (usrSesCoincide && esImagenValida(usrSes.firma) ? usrSes.firma.trim() : null)
+            const firmaGuardada = (usrSesCoincide && coincidePlanUsr && esImagenValida(usrSes.firma) ? usrSes.firma.trim() : null)
                 || (esImagenValida(cacheRemotoMeta.firma) ? cacheRemotoMeta.firma.trim() : null)
                 || localStorage.getItem(`sensometrika_firma_${cleanRut}_${sessionId}`)
                 || localStorage.getItem(`sensometrika_firma_${cleanRut}`)
