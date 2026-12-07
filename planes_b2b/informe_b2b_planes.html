@@ -469,6 +469,10 @@
             try { return decodeURIComponent(str); } catch (_e) { return String(str); }
         }
 
+        function normalizarRutLimpio(r) {
+            return String(r || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+        }
+
         const urlParams = new URLSearchParams(window.location.search);
         const esModoInvite = (urlParams.get('mode') || '').toLowerCase() === 'invite' || Boolean(urlParams.get('invite_id'));
         const esVistaEmpresa = (urlParams.get('vista') || '').toLowerCase() === 'empresa';
@@ -487,9 +491,10 @@
         const rawRut = urlParams.get('rut') || usrSes.rut || datosUsuario.rut || localStorage.getItem('sensometrika_rut_activo') || '12.345.678-K';
         const rawCargo = urlParams.get('cargo') || usrSes.cargo || datosUsuario.cargo || localStorage.getItem('sensometrika_cargo_activo') || localStorage.getItem('sensometrika_cargo') || 'OPERADOR DE MAQUINARIA';
         const rawEmpresa = urlParams.get('empresa') || usrSes.empresa || datosUsuario.empresa || localStorage.getItem('sensometrika_empresa_activo') || localStorage.getItem('sensometrika_b2b_empresa') || 'EMPRESA MANDANTE';
-        const cleanRut = rawRut.replace(/[^0-9Kk]/g, '').toUpperCase();
+        const cleanRut = normalizarRutLimpio(rawRut);
         const sessionId = (
             urlParams.get('session')
+            || urlParams.get('orden')
             || inviteIdParam
             || sessionStorage.getItem('sensometrika_b2b_tab_session')
             || localStorage.getItem(`sensometrika_active_session_${cleanRut}`)
@@ -497,7 +502,7 @@
             || `SESION_B2B_${cleanRut}_${Date.now()}`
         ).trim();
 
-        const usrSesRut = String(usrSes.rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+        const usrSesRut = normalizarRutLimpio(usrSes.rut || '');
         const usrSesCoincide = Boolean(cleanRut) && usrSesRut === cleanRut && (!usrSes.session || usrSes.session === sessionId);
 
         const correoEncargadoAPR = (
@@ -593,21 +598,18 @@
             const sb = await esperarClienteSupabase();
             if (!sb) return;
 
-            const cuerpoRut = cleanRut.slice(0, -1);
+            const ultimos3SinPuntos = cleanRut.slice(-4, -1); // 3 dígitos antes del DV, sin puntos intermedios
 
             try {
                 const { data: filasEval } = await sb
                     .from('evaluaciones_pro_b2b')
                     .select('*')
-                    .ilike('evaluated_rut', `%${cuerpoRut.slice(-4)}%`)
-                    .order('created_at', { ascending: true })
-                    .limit(150);
+                    .ilike('evaluated_rut', `%${ultimos3SinPuntos}%`)
+                    .order('id', { ascending: true })
+                    .limit(200);
 
                 if (Array.isArray(filasEval)) {
-                    const filasDelRut = filasEval.filter((r) => {
-                        const rRut = String(r.evaluated_rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
-                        return rRut === cleanRut;
-                    });
+                    const filasDelRut = filasEval.filter((r) => normalizarRutLimpio(r.evaluated_rut) === cleanRut);
 
                     const baseSes = sessionId.replace(`_${cleanRut}`, '');
                     const filasSesion = filasDelRut.filter((r) => {
@@ -638,6 +640,8 @@
 
                             if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
                             if (m.folio && !cacheRemotoMeta.folio) cacheRemotoMeta.folio = m.folio;
+                            if (m.foto_url && !cacheRemotoMeta.foto) cacheRemotoMeta.foto = m.foto_url;
+                            if (m.firma_url && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = m.firma_url;
 
                             if (m.telemetria_8_modulos && typeof m.telemetria_8_modulos === 'object') {
                                 Object.entries(m.telemetria_8_modulos).forEach(([k, val]) => {
@@ -652,7 +656,7 @@
                             if (modKey) {
                                 const payloadMod = {
                                     ...m,
-                                    aprobado: m.aprobado !== undefined ? m.aprobado : r.is_valid_test,
+                                    aprobado: m.aprobado !== undefined ? m.aprobado : (m.approved !== undefined ? m.approved : r.is_valid_test),
                                     session: m.session_id || sessionId
                                 };
                                 cacheRemotoModulos[modKey] = payloadMod;
@@ -673,20 +677,24 @@
                 const { data: filasCert } = await sb
                     .from('certificados_folios')
                     .select('*')
-                    .ilike('rut', `%${cuerpoRut.slice(-4)}%`)
+                    .ilike('rut', `%${ultimos3SinPuntos}%`)
                     .order('id', { ascending: false })
                     .limit(20);
 
                 if (Array.isArray(filasCert) && filasCert.length > 0) {
-                    const cert = filasCert.find((c) => String(c.rut || '').replace(/[^0-9Kk]/g, '').toUpperCase() === cleanRut);
+                    const cert = filasCert.find((c) => normalizarRutLimpio(c.rut) === cleanRut);
                     if (cert) {
                         cacheRemotoMeta.ingresoConfirmado = true;
                         if (cert.folio) cacheRemotoMeta.folio = cert.folio;
                         if (cert.dictamen) cacheRemotoMeta.dictamenCert = cert.dictamen;
                         if (cert.aprobado !== undefined && cert.aprobado !== null) cacheRemotoMeta.aprobadoCert = Boolean(cert.aprobado);
-                        if (cert.created_at) {
-                            if (!cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = new Date(cert.created_at).getTime();
-                            if (!cacheRemotoMeta.tsTermino) cacheRemotoMeta.tsTermino = new Date(cert.created_at).getTime();
+                        if (cert.firma_url && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = cert.firma_url;
+                        if (cert.fecha_emision) {
+                            const feMs = new Date(cert.fecha_emision).getTime();
+                            if (!isNaN(feMs)) {
+                                if (!cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = feMs;
+                                if (!cacheRemotoMeta.tsTermino) cacheRemotoMeta.tsTermino = feMs;
+                            }
                         }
                         if (cert.reactimetro_ms !== null && cert.reactimetro_ms !== undefined && !cacheRemotoModulos.reactimetro) {
                             cacheRemotoModulos.reactimetro = {
@@ -694,16 +702,31 @@
                                 aprobado: Number(cert.reactimetro_ms) <= 400
                             };
                         }
-                        if (cert.palancas_toques !== null && cert.palancas_toques !== undefined && !cacheRemotoModulos.palancas) {
+                        if ((cert.palancas_toques !== null || cert.palancas_pct !== null) && !cacheRemotoModulos.palancas) {
                             cacheRemotoModulos.palancas = {
-                                metricas: { toques: cert.palancas_toques },
-                                aprobado: cert.aprobado !== false
+                                efectividad: cert.palancas_pct ?? undefined,
+                                metricas: { toques: cert.palancas_toques ?? 0 },
+                                aprobado: cert.palancas_pct !== null && cert.palancas_pct !== undefined
+                                    ? Number(cert.palancas_pct) >= 75
+                                    : cert.aprobado !== false
                             };
                         }
                         if (cert.punteo_pct !== null && cert.punteo_pct !== undefined && !cacheRemotoModulos.punteo) {
                             cacheRemotoModulos.punteo = {
                                 efectividad: cert.punteo_pct,
                                 aprobado: Number(cert.punteo_pct) >= 80
+                            };
+                        }
+                        if (cert.auditivo_pct !== null && cert.auditivo_pct !== undefined && !cacheRemotoModulos.audicion) {
+                            cacheRemotoModulos.audicion = {
+                                efectividad_pct: cert.auditivo_pct,
+                                aprobado: Number(cert.auditivo_pct) >= 75
+                            };
+                        }
+                        if (cert.visual_pct !== null && cert.visual_pct !== undefined && !cacheRemotoModulos.vision) {
+                            cacheRemotoModulos.vision = {
+                                efectividad_pct: cert.visual_pct,
+                                aprobado: Number(cert.visual_pct) >= 80
                             };
                         }
                     }
@@ -719,6 +742,7 @@
                 sessionStorage.getItem('sensometrika_b2b_tab_session'),
                 localStorage.getItem(`sensometrika_active_session_${cleanRut}`),
                 localStorage.getItem('sensometrika_session_activa'),
+                `SESION_B2B_${cleanRut}`,
                 `B2B_${cleanRut}`
             ].filter(Boolean)));
         }
@@ -803,6 +827,7 @@
                     const porSesion = [
                         localStorage.getItem(`sensometrika_${k}_${cleanRut}_${sid}`),
                         localStorage.getItem(`sensometrika_last_${k}_${cleanRut}_${sid}`),
+                        localStorage.getItem(`sensometrika_b2b_${k}_${cleanRut}_${sid}`),
                         localStorage.getItem(`sensometrika_historial_${k}_${cleanRut}_${sid}`),
                         localStorage.getItem(`sensometrika_${k}_${sid}`),
                         localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sid}_${k}`)
@@ -823,6 +848,8 @@
             for (const k of claves) {
                 const genericos = [
                     localStorage.getItem(`sensometrika_last_${k}_${cleanRut}`),
+                    localStorage.getItem(`sensometrika_b2b_${k}_${cleanRut}`),
+                    localStorage.getItem(`sensometrika_modulo_${k}_${cleanRut}`),
                     localStorage.getItem(`sensometrika_${k}_${cleanRut}`),
                     esModoInvite ? localStorage.getItem(`sensometrika_${k}`) : null
                 ];
@@ -851,6 +878,7 @@
 
             if (
                 telData.aprobado === false ||
+                telData.approved === false ||
                 telData.go_no_go_flag === false ||
                 telData.estado === 'NO APTO' ||
                 telData.estado === 'REPROBADO' ||
@@ -863,26 +891,27 @@
                 case 'reactimetro': {
                     const ms = numVal(telData.tiempoReaccionMs ?? telData.tiempo_reaccion_promedio_ms ?? telData.tiempoReaccion ?? telData.tiempo ?? telData.promedioMs);
                     if (ms !== null) return ms > 0 && ms <= 400;
-                    return telData.aprobado === true || telData.go_no_go_flag === true;
+                    return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
                 }
                 case 'palancas': {
                     const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
                     const m = telData.metricas || telData;
                     if (m.llegoMeta === false) return false;
                     if (ef !== null) return ef >= 75;
-                    return telData.aprobado === true || telData.go_no_go_flag === true;
+                    return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
                 }
                 case 'punteo': {
                     const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
                     if (ef !== null) return ef >= 80;
-                    return telData.aprobado === true || telData.go_no_go_flag === true;
+                    return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
                 }
                 case 'audicion': {
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
+                    if (telData.approved !== undefined) return Boolean(telData.approved);
                     if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
                     const aciertos = numVal(telData.aciertos ?? telData.aciertos_totales ?? telData.correctas);
                     if (aciertos !== null) {
-                        const tot = numVal(telData.total ?? telData.total_ensayos ?? telData.preguntas) || 8;
+                        const tot = numVal(telData.total ?? telData.total_tonos ?? telData.total_ensayos ?? telData.preguntas) || 8;
                         return (aciertos / tot) >= 0.75;
                     }
                     const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.porcentaje);
@@ -892,18 +921,20 @@
                 case 'vision': {
                     if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
+                    if (telData.approved !== undefined) return Boolean(telData.approved);
                     if (telData.ishihara && String(telData.ishihara).toUpperCase().includes('ALTERAD')) return false;
                     const ef = numVal(telData.efectividad_pct ?? telData.precision ?? telData.efectividad ?? telData.porcentaje);
                     if (ef !== null) return ef >= 80;
                     const aciertos = numVal(telData.aciertos_totales ?? telData.aciertos ?? telData.correctas);
                     if (aciertos !== null) {
-                        const tot = numVal(telData.total ?? telData.total_ensayos) || 6;
+                        const tot = numVal(telData.total ?? telData.simulacion_estimulos ?? telData.total_ensayos) || 9;
                         return (aciertos / tot) >= 0.80;
                     }
                     return telData.estado === 'APTO' || telData.estado === 'APROBADO';
                 }
                 case 'anticipacion': {
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
+                    if (telData.approved !== undefined) return Boolean(telData.approved);
                     const margen = numVal(telData.margenError ?? telData.margenMs ?? telData.desviacionMs ?? telData.margen_error_s ?? telData.errorPromedio);
                     if (margen !== null) {
                         return margen > 5 ? margen <= 260 : margen <= 0.26;
@@ -914,6 +945,7 @@
                 }
                 case 'estereopsis': {
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
+                    if (telData.approved !== undefined) return Boolean(telData.approved);
                     if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
                     const ef = numVal(telData.precision ?? telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.profundidad_pct ?? telData.porcentaje);
                     const lat = numVal(telData.latenciaPromedio ?? telData.tiempoReaccion);
@@ -928,6 +960,7 @@
                 }
                 case 'memoria_trabajo': {
                     if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
+                    if (telData.approved !== undefined) return Boolean(telData.approved);
                     if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
                     const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
                     if (ef !== null) return ef >= 75;
@@ -939,7 +972,7 @@
                     return telData.estado === 'APTO' || telData.estado === 'APROBADO';
                 }
                 default:
-                    return telData.aprobado === true;
+                    return telData.aprobado === true || telData.approved === true;
             }
         }
 
@@ -1034,7 +1067,7 @@
 
             const valAciertos = telData.aciertos_totales ?? telData.aciertos ?? telData.correctas;
             if (valAciertos !== undefined && valAciertos !== null) {
-                const totalPreguntas = telData.total ?? telData.total_ensayos ?? telData.preguntas ?? (key === 'vision' ? 9 : key === 'audicion' ? 8 : null);
+                const totalPreguntas = telData.total ?? telData.total_tonos ?? telData.simulacion_estimulos ?? telData.total_ensayos ?? telData.preguntas ?? (key === 'vision' ? 9 : key === 'audicion' ? 8 : null);
                 lineas.push(totalPreguntas ? `Aciertos: <b style="${colorMal}">${valAciertos}/${totalPreguntas}</b>` : `Aciertos: <b style="${colorMal}">${valAciertos}</b>`);
             }
 
@@ -1061,14 +1094,26 @@
             const palancasToques = telPal
                 ? numVal((telPal.metricas && telPal.metricas.toques) ?? telPal.toques ?? telPal.roces ?? telPal.errores)
                 : null;
+            const palancasPct = telPal
+                ? numVal(telPal.efectividad_pct ?? telPal.efectividad ?? telPal.precision ?? telPal.score)
+                : null;
             const punteoPct = telPunt
                 ? numVal(telPunt.efectividad_pct ?? telPunt.efectividad ?? telPunt.precision ?? telPunt.score)
+                : null;
+            const visualPct = telVis
+                ? numVal(telVis.efectividad_pct ?? telVis.efectividad ?? telVis.precision ?? telVis.score)
+                : null;
+            const auditivoPct = telAud
+                ? numVal(telAud.efectividad_pct ?? telAud.efectividad ?? telAud.precision ?? telAud.score)
                 : null;
 
             return {
                 reactimetroMs,
                 palancasToques,
+                palancasPct,
                 punteoPct,
+                visualPct,
+                auditivoPct,
                 resumen8Modulos: {
                     reactimetro: telReact || null,
                     palancas: telPal || null,
@@ -1080,6 +1125,32 @@
                     memoria_trabajo: telMem || null
                 }
             };
+        }
+
+        async function guardarCertificadoFolioSupabase(registroCert) {
+            const sb = await esperarClienteSupabase();
+            if (!sb) return;
+
+            try {
+                const { data: existentes } = await sb
+                    .from('certificados_folios')
+                    .select('id')
+                    .eq('folio', registroCert.folio)
+                    .limit(1);
+
+                if (Array.isArray(existentes) && existentes.length > 0) {
+                    await sb
+                        .from('certificados_folios')
+                        .update(registroCert)
+                        .eq('id', existentes[0].id);
+                } else {
+                    await sb
+                        .from('certificados_folios')
+                        .insert([registroCert]);
+                }
+            } catch (e) {
+                console.warn('Error guardando en certificados_folios:', e);
+            }
         }
 
         async function despacharInformeAutomaticoAPR({ dictamenTexto, folioCert, urlInformeDirecto }) {
@@ -1492,7 +1563,7 @@
                 imgQr.src = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(urlValidacion.toString())}`;
             }
 
-            const { reactimetroMs, palancasToques, punteoPct, resumen8Modulos } = extraerMetricasParaSupabase();
+            const { reactimetroMs, palancasToques, palancasPct, punteoPct, visualPct, auditivoPct, resumen8Modulos } = extraerMetricasParaSupabase();
 
             const claveAuditInforme = `sensometrika_audit_informe_b2b_${cleanRut}_${sessionId}`;
             if (!localStorage.getItem(claveAuditInforme)) {
@@ -1514,19 +1585,23 @@
                 localStorage.setItem(`sensometrika_dictamen_estado_${cleanRut}_${sessionId}`, estadoGlobalQr);
                 localStorage.setItem(`sensometrika_dictamen_estado_${cleanRut}`, estadoGlobalQr);
 
-                if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
-                    window.SmkSupabaseTelemetry.registrarTelemetria('certificados_folios', {
-                        folio: folioCert,
-                        evaluado: safeDecode(rawNombre).toUpperCase(),
-                        rut: rawRut,
-                        empresa: safeDecode(rawEmpresa).toUpperCase(),
-                        dictamen: dictamenCorreo,
-                        reactimetro_ms: reactimetroMs,
-                        palancas_toques: palancasToques,
-                        punteo_pct: punteoPct,
-                        aprobado: estadoGlobalQr === 'APROBADO'
-                    }, { onConflict: 'folio' });
-                }
+                await guardarCertificadoFolioSupabase({
+                    folio: folioCert,
+                    evaluado: safeDecode(rawNombre).toUpperCase(),
+                    rut: rawRut,
+                    empresa: safeDecode(rawEmpresa).toUpperCase(),
+                    correo: correoEncargadoAPR,
+                    dictamen: dictamenCorreo,
+                    reactimetro_ms: reactimetroMs,
+                    palancas_toques: palancasToques,
+                    palancas_pct: palancasPct,
+                    punteo_pct: punteoPct,
+                    visual_pct: visualPct,
+                    auditivo_pct: auditivoPct,
+                    aprobado: estadoGlobalQr === 'APROBADO',
+                    firma_url: (firmaGuardada && firmaGuardada.startsWith('data:image')) ? firmaGuardada : null,
+                    fecha_emision: new Date().toISOString()
+                });
 
                 const urlInforme = new URL('informe_b2b_planes.html', window.location.href);
                 urlInforme.searchParams.set('rut', rawRut);
