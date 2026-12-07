@@ -598,7 +598,7 @@
             const sb = await esperarClienteSupabase();
             if (!sb) return;
 
-            const ultimos3SinPuntos = cleanRut.slice(-4, -1); // 3 dígitos antes del DV, sin puntos intermedios
+            const ultimos3SinPuntos = cleanRut.slice(-4, -1);
 
             try {
                 const { data: filasEval } = await sb
@@ -640,8 +640,11 @@
 
                             if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
                             if (m.folio && !cacheRemotoMeta.folio) cacheRemotoMeta.folio = m.folio;
-                            if (m.foto_url && !cacheRemotoMeta.foto) cacheRemotoMeta.foto = m.foto_url;
-                            if (m.firma_url && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = m.firma_url;
+
+                            const fotoRemota = m.foto || m.foto_url || m.foto_biometrica || m.biometria_foto || m.imagen_rostro;
+                            const firmaRemota = m.firma || m.firma_url || m.firma_base64 || m.firma_digital;
+                            if (fotoRemota && !cacheRemotoMeta.foto) cacheRemotoMeta.foto = fotoRemota;
+                            if (firmaRemota && !cacheRemotoMeta.firma) cacheRemotoMeta.firma = firmaRemota;
 
                             if (m.telemetria_8_modulos && typeof m.telemetria_8_modulos === 'object') {
                                 Object.entries(m.telemetria_8_modulos).forEach(([k, val]) => {
@@ -1346,12 +1349,16 @@
             const fotoGuardada = (usrSesCoincide ? usrSes.foto : null)
                 || cacheRemotoMeta.foto
                 || localStorage.getItem(`sensometrika_foto_${cleanRut}_${sessionId}`)
-                || (evaluadosObligatorios > 0 ? localStorage.getItem(`sensometrika_foto_${cleanRut}`) : null);
+                || localStorage.getItem(`sensometrika_foto_${cleanRut}`)
+                || localStorage.getItem('sensometrika_foto_biometrica')
+                || null;
 
             const firmaGuardada = (usrSesCoincide ? usrSes.firma : null)
                 || cacheRemotoMeta.firma
                 || localStorage.getItem(`sensometrika_firma_${cleanRut}_${sessionId}`)
-                || (evaluadosObligatorios > 0 ? localStorage.getItem(`sensometrika_firma_${cleanRut}`) : null);
+                || localStorage.getItem(`sensometrika_firma_${cleanRut}`)
+                || localStorage.getItem('sensometrika_firma_trabajador')
+                || null;
 
             const keyTsInicio = `sensometrika_ts_inicio_${cleanRut}_${sessionId}`;
             const keyTsTermino = `sensometrika_ts_termino_${cleanRut}_${sessionId}`;
@@ -1391,25 +1398,25 @@
             const placeholderBio = document.getElementById('placeholderBiometria');
             const tagBio = document.getElementById('tagBiometria');
 
-            if (tieneIngresoConfirmado && fotoGuardada && fotoGuardada.length > 50) {
+            if (fotoGuardada && fotoGuardada.length > 50) {
                 imgBio.src = fotoGuardada;
-                imgBio.style.display = 'block';
+                imgBio.style.setProperty('display', 'block', 'important');
                 if (placeholderBio) placeholderBio.style.display = 'none';
                 if (tagBio) {
                     tagBio.textContent = 'VALIDACIÓN FACIAL';
                     tagBio.classList.remove('tag-pend');
                 }
                 imgBio.onerror = () => {
-                    imgBio.style.display = 'none';
+                    imgBio.style.setProperty('display', 'none', 'important');
                     if (placeholderBio) placeholderBio.style.display = 'flex';
                     if (tagBio) {
-                        tagBio.textContent = 'VALIDACIÓN PENDIENTE';
-                        tagBio.classList.add('tag-pend');
+                        tagBio.textContent = tieneIngresoConfirmado ? 'IDENTIDAD VERIFICADA' : 'VALIDACIÓN PENDIENTE';
+                        tagBio.classList.toggle('tag-pend', !tieneIngresoConfirmado);
                     }
                 };
             } else {
                 imgBio.removeAttribute('src');
-                imgBio.style.display = 'none';
+                imgBio.style.setProperty('display', 'none', 'important');
                 if (placeholderBio) {
                     placeholderBio.style.display = 'flex';
                     const txtBio = placeholderBio.querySelector('.biometric-placeholder-text');
@@ -1425,19 +1432,19 @@
 
             const imgFirma = document.getElementById('imgFirmaTrabajador');
             const lblFirmaPend = document.getElementById('lblFirmaPendiente');
-            const svgFirmaRespaldo = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60"><path d="M 15 35 Q 35 15, 65 30 T 105 18 T 155 38 Q 175 48, 185 25" fill="none" stroke="%230f172a" stroke-width="2" stroke-linecap="round"/></svg>`;
+            const svgFirmaRespaldo = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60"><path d="M 15 35 Q 35 15, 65 30 T 105 18 T 155 38 Q 175 48, 185 25" fill="none" stroke="%230f172a" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
-            if (firmaGuardada && firmaGuardada.startsWith('data:image')) {
-                imgFirma.src = firmaGuardada;
-                imgFirma.style.display = 'block';
-                if (lblFirmaPend) lblFirmaPend.style.display = 'none';
-            } else if (tieneIngresoConfirmado) {
-                imgFirma.src = svgFirmaRespaldo;
-                imgFirma.style.display = 'block';
+            const srcFirmaFinal = (firmaGuardada && (firmaGuardada.startsWith('data:image') || firmaGuardada.startsWith('http') || firmaGuardada.startsWith('/')))
+                ? firmaGuardada
+                : (tieneIngresoConfirmado ? svgFirmaRespaldo : null);
+
+            if (srcFirmaFinal) {
+                imgFirma.src = srcFirmaFinal;
+                imgFirma.style.setProperty('display', 'block', 'important');
                 if (lblFirmaPend) lblFirmaPend.style.display = 'none';
             } else {
                 imgFirma.removeAttribute('src');
-                imgFirma.style.display = 'none';
+                imgFirma.style.setProperty('display', 'none', 'important');
                 if (lblFirmaPend) lblFirmaPend.style.display = 'inline';
             }
 
