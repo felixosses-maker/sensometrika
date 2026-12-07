@@ -54,13 +54,22 @@
   }
 
   async function ejecutarEscritura(client, tabla, payload, conflictoCol) {
+    const registro = { ...payload };
+    if (tabla === "evaluaciones_pro_b2b" && registro.hardware_telemetry === undefined) {
+      registro.hardware_telemetry = {
+        userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "web",
+        platform: typeof navigator !== "undefined" ? (navigator.platform || "web") : "web",
+        ts: new Date().toISOString()
+      };
+    }
+
     if (conflictoCol) {
       return await client
         .from(tabla)
-        .upsert([payload], { onConflict: conflictoCol })
+        .upsert([registro], { onConflict: conflictoCol })
         .select();
     }
-    return await client.from(tabla).insert([payload]).select();
+    return await client.from(tabla).insert([registro]).select();
   }
 
   async function registrarTelemetria(tabla, payload, opciones = {}) {
