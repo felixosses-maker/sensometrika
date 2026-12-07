@@ -601,59 +601,73 @@
                     .select('*')
                     .ilike('evaluated_rut', `%${cuerpoRut.slice(-4)}%`)
                     .order('created_at', { ascending: true })
-                    .limit(100);
+                    .limit(150);
 
                 if (Array.isArray(filasEval)) {
-                    const baseSes = sessionId.replace(`_${cleanRut}`, '');
-                    const relevantes = filasEval.filter((r) => {
+                    const filasDelRut = filasEval.filter((r) => {
                         const rRut = String(r.evaluated_rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
-                        if (rRut !== cleanRut) return false;
+                        return rRut === cleanRut;
+                    });
+
+                    const baseSes = sessionId.replace(`_${cleanRut}`, '');
+                    const filasSesion = filasDelRut.filter((r) => {
                         const m = r.metrics || {};
                         const rSes = String(m.session_id || m.session || '');
-                        if (!rSes) return true;
+                        if (!rSes) return false;
                         return rSes === sessionId || rSes.includes(baseSes) || sessionId.includes(rSes);
                     });
 
-                    const listaFinalEval = relevantes.length > 0
-                        ? relevantes
-                        : filasEval.filter((r) => String(r.evaluated_rut || '').replace(/[^0-9Kk]/g, '').toUpperCase() === cleanRut);
+                    const listaFinalEval = filasSesion.length > 0 ? filasSesion : filasDelRut;
 
-                    listaFinalEval.forEach((r) => {
-                        const m = r.metrics || {};
-                        const modCode = String(r.module_code || '').toUpperCase();
-                        const tsMs = r.created_at ? new Date(r.created_at).getTime() : null;
+                    const procesarFilas = (filas) => {
+                        filas.forEach((r) => {
+                            const m = r.metrics || {};
+                            const modCode = String(r.module_code || '').toUpperCase();
+                            const tsMs = r.created_at ? new Date(r.created_at).getTime() : null;
 
-                        if (modCode !== 'EMISION_ENLACE_B2B') {
-                            cacheRemotoMeta.ingresoConfirmado = true;
-                            if (tsMs && !cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = tsMs;
-                            if (tsMs) cacheRemotoMeta.tsTermino = tsMs;
-                        }
+                            if (
+                                modCode !== 'EMISION_ENLACE_B2B' &&
+                                modCode !== 'INFORME_B2B_VISUALIZADO' &&
+                                modCode !== 'INFORME_B2B_VOLVER_MENU' &&
+                                modCode !== 'INFORME_B2B_IMPRIMIR_PDF'
+                            ) {
+                                cacheRemotoMeta.ingresoConfirmado = true;
+                                if (tsMs && !cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = tsMs;
+                                if (tsMs) cacheRemotoMeta.tsTermino = tsMs;
+                            }
 
-                        if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
-                        if (m.folio && !cacheRemotoMeta.folio) cacheRemotoMeta.folio = m.folio;
+                            if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
+                            if (m.folio && !cacheRemotoMeta.folio) cacheRemotoMeta.folio = m.folio;
 
-                        if (m.telemetria_8_modulos && typeof m.telemetria_8_modulos === 'object') {
-                            Object.entries(m.telemetria_8_modulos).forEach(([k, val]) => {
-                                if (val && typeof val === 'object') {
-                                    cacheRemotoModulos[k] = val;
-                                    cacheRemotoMeta.ingresoConfirmado = true;
-                                }
-                            });
-                        }
+                            if (m.telemetria_8_modulos && typeof m.telemetria_8_modulos === 'object') {
+                                Object.entries(m.telemetria_8_modulos).forEach(([k, val]) => {
+                                    if (val && typeof val === 'object') {
+                                        cacheRemotoModulos[k] = val;
+                                        cacheRemotoMeta.ingresoConfirmado = true;
+                                    }
+                                });
+                            }
 
-                        const modKey = mapearCodigoRemotoAModulo(modCode);
-                        if (modKey) {
-                            const payloadMod = {
-                                ...m,
-                                aprobado: m.aprobado !== undefined ? m.aprobado : r.is_valid_test,
-                                session: m.session_id || sessionId
-                            };
-                            cacheRemotoModulos[modKey] = payloadMod;
-                            try {
-                                localStorage.setItem(`sensometrika_${modKey}_${cleanRut}_${sessionId}`, JSON.stringify(payloadMod));
-                            } catch (_e) {}
-                        }
-                    });
+                            const modKey = mapearCodigoRemotoAModulo(modCode);
+                            if (modKey) {
+                                const payloadMod = {
+                                    ...m,
+                                    aprobado: m.aprobado !== undefined ? m.aprobado : r.is_valid_test,
+                                    session: m.session_id || sessionId
+                                };
+                                cacheRemotoModulos[modKey] = payloadMod;
+                                try {
+                                    localStorage.setItem(`sensometrika_${modKey}_${cleanRut}_${sessionId}`, JSON.stringify(payloadMod));
+                                } catch (_e) {}
+                            }
+                        });
+                    };
+
+                    procesarFilas(listaFinalEval);
+
+                    if (Object.keys(cacheRemotoModulos).length < 3 && filasDelRut.length > listaFinalEval.length) {
+                        procesarFilas(filasDelRut);
+                    }
                 }
 
                 const { data: filasCert } = await sb
@@ -661,7 +675,7 @@
                     .select('*')
                     .ilike('rut', `%${cuerpoRut.slice(-4)}%`)
                     .order('id', { ascending: false })
-                    .limit(15);
+                    .limit(20);
 
                 if (Array.isArray(filasCert) && filasCert.length > 0) {
                     const cert = filasCert.find((c) => String(c.rut || '').replace(/[^0-9Kk]/g, '').toUpperCase() === cleanRut);
