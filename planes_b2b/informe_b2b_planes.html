@@ -522,7 +522,6 @@
                 }
             }
 
-            // Respaldo estricto por RUT: solo si el registro pertenece al mismo RUT y no contradice el plan actual
             const rawUsrGlobal = localStorage.getItem('smk_psicosensometrico_usuario');
             if (rawUsrGlobal) {
                 try {
@@ -697,7 +696,7 @@
 
                     const listaFinalEval = filasSesion.length > 0 ? filasSesion : filasDelRut;
 
-                    const procesarFilas = (filas, permitirFoto = true) => {
+                    const procesarFilas = (filas, permitirFoto = true, actualizarTiempos = true) => {
                         filas.forEach((r) => {
                             const m = r.metrics || {};
                             const hw = r.hardware_telemetry || {};
@@ -713,8 +712,14 @@
                                 modCode !== 'INFORME_B2B_IMPRIMIR_PDF'
                             ) {
                                 cacheRemotoMeta.ingresoConfirmado = true;
-                                if (tsMs && !cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = tsMs;
-                                if (tsMs) cacheRemotoMeta.tsTermino = tsMs;
+                                if (actualizarTiempos && tsMs) {
+                                    if (!cacheRemotoMeta.tsInicio || tsMs < cacheRemotoMeta.tsInicio) {
+                                        cacheRemotoMeta.tsInicio = tsMs;
+                                    }
+                                    if (!cacheRemotoMeta.tsTermino || tsMs > cacheRemotoMeta.tsTermino) {
+                                        cacheRemotoMeta.tsTermino = tsMs;
+                                    }
+                                }
                             }
 
                             if (m.latencia_equipo_ms) cacheRemotoMeta.latenciaMs = m.latencia_equipo_ms;
@@ -756,10 +761,10 @@
                         });
                     };
 
-                    procesarFilas(listaFinalEval, true);
+                    procesarFilas(listaFinalEval, true, true);
 
                     if (Object.keys(cacheRemotoModulos).length < 3 && filasDelRut.length > listaFinalEval.length) {
-                        procesarFilas(filasDelRut, false);
+                        procesarFilas(filasDelRut, false, false);
                     }
                 }
 
@@ -782,8 +787,12 @@
                         if (cert.fecha_emision) {
                             const feMs = new Date(cert.fecha_emision).getTime();
                             if (!isNaN(feMs)) {
-                                if (!cacheRemotoMeta.tsInicio) cacheRemotoMeta.tsInicio = feMs;
-                                if (!cacheRemotoMeta.tsTermino) cacheRemotoMeta.tsTermino = feMs;
+                                if (!cacheRemotoMeta.tsInicio) {
+                                    cacheRemotoMeta.tsInicio = feMs;
+                                }
+                                if (!cacheRemotoMeta.tsTermino || feMs >= cacheRemotoMeta.tsInicio) {
+                                    cacheRemotoMeta.tsTermino = Math.max(feMs, cacheRemotoMeta.tsTermino || 0);
+                                }
                             }
                         }
                         if (cert.reactimetro_ms !== null && cert.reactimetro_ms !== undefined && !cacheRemotoModulos.reactimetro) {
@@ -1459,9 +1468,16 @@
                 tsInicio = Date.now().toString();
                 localStorage.setItem(keyTsInicio, tsInicio);
             }
-            let tsTermino = localStorage.getItem(keyTsTermino)
+            const tsInicioNum = parseInt(tsInicio || '0', 10) || 0;
+
+            let tsTerminoRaw = localStorage.getItem(keyTsTermino)
                 || localStorage.getItem(`sensometrika_ts_fin_${cleanRut}_${sessionId}`)
                 || (cacheRemotoMeta.tsTermino ? String(cacheRemotoMeta.tsTermino) : null);
+            let tsTerminoNum = parseInt(tsTerminoRaw || '0', 10) || 0;
+            if (tsInicioNum > 0 && tsTerminoNum > 0 && tsTerminoNum < tsInicioNum) {
+                tsTerminoNum = 0;
+            }
+            let tsTermino = tsTerminoNum > 0 ? String(tsTerminoNum) : null;
 
             const formatFecha = (ts) => {
                 if (!ts) return 'Pendiente de ingreso';
@@ -1547,7 +1563,7 @@
 
             if (esModoInvite) {
                 if (!tsTermino) {
-                    tsTermino = Date.now().toString();
+                    tsTermino = String(Math.max(Date.now(), tsInicioNum));
                     localStorage.setItem(keyTsTermino, tsTermino);
                 }
                 document.getElementById('lblFechaTermino').textContent = formatFecha(tsTermino);
@@ -1575,7 +1591,7 @@
                 document.getElementById('lblFechaTermino').textContent = "--";
             } else if ((modulosReprobados.length > 0 && sesionCompleta) || (cacheRemotoMeta.dictamenCert && cacheRemotoMeta.aprobadoCert === false)) {
                 if (!tsTermino) {
-                    tsTermino = Date.now().toString();
+                    tsTermino = String(Math.max(Date.now(), tsInicioNum));
                     localStorage.setItem(keyTsTermino, tsTermino);
                 }
                 document.getElementById('lblFechaTermino').textContent = formatFecha(tsTermino);
@@ -1623,7 +1639,7 @@
 
             } else {
                 if (!tsTermino) {
-                    tsTermino = Date.now().toString();
+                    tsTermino = String(Math.max(Date.now(), tsInicioNum));
                     localStorage.setItem(keyTsTermino, tsTermino);
                 }
                 document.getElementById('lblFechaTermino').textContent = formatFecha(tsTermino);
@@ -1675,6 +1691,11 @@
             }
 
             if (sesionCompleta && !esModoInvite) {
+                const cierreMs = Math.max(Date.now(), parseInt(tsTermino || '0', 10) || 0, tsInicioNum);
+                tsTermino = String(cierreMs);
+                localStorage.setItem(keyTsTermino, tsTermino);
+                document.getElementById('lblFechaTermino').textContent = formatFecha(tsTermino);
+
                 localStorage.setItem(`sensometrika_informe_emitido_${cleanRut}_${sessionId}`, 'true');
                 localStorage.setItem(`sensometrika_informe_emitido_${cleanRut}`, 'true');
                 localStorage.setItem(`sensometrika_dictamen_estado_${cleanRut}_${sessionId}`, estadoGlobalQr);
@@ -1695,7 +1716,7 @@
                     auditivo_pct: auditivoPct,
                     aprobado: estadoGlobalQr === 'APROBADO',
                     firma_url: (firmaGuardada && firmaGuardada.startsWith('data:image')) ? firmaGuardada : null,
-                    fecha_emision: new Date().toISOString()
+                    fecha_emision: new Date(cierreMs).toISOString()
                 });
 
                 const urlInforme = new URL('informe_b2b_planes.html', window.location.href);
