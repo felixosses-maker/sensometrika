@@ -730,6 +730,18 @@
       return p === 'ALTO_DESEMPENO' ? 'ALTO DESEMPEÑO' : p;
     }
 
+    function limpiarRut(rut) {
+      return String(rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+    }
+
+    function normalizarTextoComparacion(txt) {
+      return String(txt || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toUpperCase();
+    }
+
     const urlParams = new URLSearchParams(window.location.search);
     const planPedido = parseJsonSafe(localStorage.getItem('sensometrika_plan_pedido')) || {};
     const datosEmpresa = parseJsonSafe(localStorage.getItem('sensometrika_datos_empresa')) || {};
@@ -751,7 +763,7 @@
       || ''
     ).trim();
 
-    const rutEmpresaKey = rutEmpresa.replace(/[^0-9Kk]/g, '').toUpperCase() || 'GENERAL';
+    const rutEmpresaKey = limpiarRut(rutEmpresa) || 'GENERAL';
     const claveUltimaConsola = `sensometrika_b2b_ultima_consola_${rutEmpresaKey}`;
     const ultimaConsolaGuardada = parseJsonSafe(localStorage.getItem(claveUltimaConsola)) || {};
 
@@ -782,7 +794,7 @@
       || 'BASICO'
     );
 
-    const totalCupos = Math.max(
+    let totalCupos = Math.max(
       1,
       parseInt(
         urlParams.get('cupos')
@@ -810,12 +822,16 @@
     const claveOrdenesEmpresa = `sensometrika_b2b_ordenes_${rutEmpresaKey}`;
     const claveGuiaVista = `sensometrika_b2b_guia_vista_${rutEmpresaKey}_${ordenKey}`;
 
-    localStorage.setItem(claveUltimaConsola, JSON.stringify({
-      orden: ordenActual,
-      plan: planBase,
-      cupos: totalCupos,
-      correo_apr: correoEncargadoAPR
-    }));
+    function guardarConfigConsolaActual() {
+      localStorage.setItem(claveUltimaConsola, JSON.stringify({
+        orden: ordenActual,
+        plan: planBase,
+        cupos: totalCupos,
+        correo_apr: correoEncargadoAPR
+      }));
+    }
+
+    guardarConfigConsolaActual();
 
     window.abrirGuiaConsola = function () {
       const modal = document.getElementById('modalGuiaConsola');
@@ -828,18 +844,38 @@
       try { localStorage.setItem(claveGuiaVista, '1'); } catch (_e) {}
     };
 
-    function registrarOrdenEnHistorial() {
+    function construirUrlConsolaParaOrden(ordObj) {
+      const u = new URL('consola_empresa_b2b.html', window.location.href);
+      u.searchParams.set('empresa', empresaNombre);
+      if (rutEmpresa) u.searchParams.set('rut', formatearRutChileno(rutEmpresa));
+      if (correoEncargadoAPR || ordObj.correo_apr) {
+        u.searchParams.set('correo_apr', ordObj.correo_apr || correoEncargadoAPR);
+      }
+      u.searchParams.set('plan', normalizarPlan(ordObj.plan || planBase));
+      u.searchParams.set('cupos', String(Math.max(1, parseInt(ordObj.cupos || totalCupos, 10) || 10)));
+      u.searchParams.set('orden', ordObj.orden || ordenActual);
+      return u.toString();
+    }
+
+    function registrarOrdenEnHistorial(datosExtra = {}) {
       const lista = parseJsonSafe(localStorage.getItem(claveOrdenesEmpresa)) || [];
-      const urlConsolaActual = window.location.href;
+      const ordTarget = datosExtra.orden || ordenActual;
+      const planTarget = normalizarPlan(datosExtra.plan || planBase);
+      const cuposTarget = Math.max(1, parseInt(datosExtra.cupos || totalCupos, 10) || 10);
       const itemOrden = {
-        orden: ordenActual,
-        plan: planBase,
-        cupos: totalCupos,
-        correo_apr: correoEncargadoAPR || '',
-        url: urlConsolaActual,
-        fecha: new Date().toISOString()
+        orden: ordTarget,
+        plan: planTarget,
+        cupos: cuposTarget,
+        correo_apr: datosExtra.correo_apr || correoEncargadoAPR || '',
+        url: construirUrlConsolaParaOrden({
+          orden: ordTarget,
+          plan: planTarget,
+          cupos: cuposTarget,
+          correo_apr: datosExtra.correo_apr || correoEncargadoAPR || ''
+        }),
+        fecha: datosExtra.fecha || new Date().toISOString()
       };
-      const idx = lista.findIndex((x) => x.orden === ordenActual);
+      const idx = lista.findIndex((x) => x.orden === ordTarget);
       if (idx >= 0) {
         lista[idx] = { ...lista[idx], ...itemOrden };
       } else {
@@ -849,7 +885,7 @@
       return lista;
     }
 
-    const listaOrdenesEmpresa = registrarOrdenEnHistorial();
+    let listaOrdenesEmpresa = registrarOrdenEnHistorial();
 
     const sessionBase = urlParams.get('session')
       || `${ordenKey}_${Date.now()}`;
@@ -867,10 +903,6 @@
       localStorage.setItem(claveNomina, JSON.stringify(lista));
     }
 
-    function limpiarRut(rut) {
-      return (rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
-    }
-
     async function esperarClienteSupabase(maxIntentos = 15) {
       for (let i = 0; i < maxIntentos; i++) {
         if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
@@ -885,73 +917,231 @@
       return null;
     }
 
+    function fusionarRegistrosNomina(nominaLocal, registrosRemotos) {
+      const mapa = new Map();
+
+      const claveUnica = (item) => {
+        const cRut = limpiarRut(item.rut);
+        const sId = String(item.session || '').trim();
+        return cRut ? `RUT_${cRut}` : `SES_${sId}`;
+      };
+
+      const incorporar = (item, desdeRemoto) => {
+        if (!item) return;
+        const cRut = limpiarRut(item.rut);
+        const sId = String(item.session || '').trim();
+        if (!cRut && !sId) return;
+
+        const key = claveUnica(item);
+        const previo = mapa.get(key);
+        const normalizado = {
+          nombre: (item.nombre || (previo && previo.nombre) || 'TRABAJADOR').trim(),
+          rut: formatearRutChileno(item.rut || (previo && previo.rut) || ''),
+          cargo: (item.cargo || (previo && previo.cargo) || 'Conductor Transporte Carga / Pasajeros').trim(),
+          correo: (item.correo || (previo && previo.correo) || '').trim(),
+          telefono: (item.telefono || (previo && previo.telefono) || '').trim(),
+          correo_apr: (item.correo_apr || (previo && previo.correo_apr) || correoEncargadoAPR || '').trim(),
+          plan: normalizarPlan(item.plan || (previo && previo.plan) || planBase),
+          orden: (item.orden || (previo && previo.orden) || ordenActual).trim(),
+          session: sId || (previo && previo.session) || `${ordenKey}_${cRut || Date.now()}`,
+          correoEnviado: Boolean(item.correoEnviado || (previo && previo.correoEnviado)),
+          canalCorreo: (item.correoEnviado || (previo && previo.correoEnviado))
+            ? 'Enviado (sensometrika.com)'
+            : (item.canalCorreo || (previo && previo.canalCorreo) || (item.correo ? 'Pendiente / Reintentar' : 'Sin correo')),
+          correoError: item.correoError || (previo && previo.correoError) || '',
+          fecha: item.fecha || (previo && previo.fecha) || new Date().toISOString()
+        };
+
+        if (!previo) {
+          mapa.set(key, normalizado);
+          return;
+        }
+
+        const fPrev = new Date(previo.fecha || 0).getTime() || 0;
+        const fCurr = new Date(normalizado.fecha || 0).getTime() || 0;
+        const masReciente = fCurr >= fPrev ? normalizado : previo;
+
+        mapa.set(key, {
+          ...previo,
+          ...normalizado,
+          nombre: normalizado.nombre || previo.nombre,
+          rut: normalizado.rut || previo.rut,
+          cargo: normalizado.cargo || previo.cargo,
+          correo: normalizado.correo || previo.correo,
+          telefono: normalizado.telefono || previo.telefono,
+          session: desdeRemoto && previo.session && previo.session.startsWith(ordenKey)
+            ? previo.session
+            : (normalizado.session || previo.session),
+          correoEnviado: Boolean(previo.correoEnviado || normalizado.correoEnviado),
+          canalCorreo: (previo.correoEnviado || normalizado.correoEnviado)
+            ? 'Enviado (sensometrika.com)'
+            : masReciente.canalCorreo,
+          fecha: fCurr >= fPrev ? normalizado.fecha : previo.fecha
+        });
+      };
+
+      registrosRemotos.forEach((r) => incorporar(r, true));
+      nominaLocal.forEach((l) => incorporar(l, false));
+
+      return Array.from(mapa.values()).sort((a, b) => {
+        const ta = new Date(a.fecha || 0).getTime() || 0;
+        const tb = new Date(b.fecha || 0).getTime() || 0;
+        return tb - ta;
+      });
+    }
+
     async function sincronizarEstadosDesdeSupabase() {
-      const nomina = obtenerNomina();
-      if (!nomina.length) return;
       const sb = await esperarClienteSupabase();
       if (!sb) return;
 
-      const rutsBusqueda = [];
-      nomina.forEach((item) => {
-        const limpio = limpiarRut(item.rut);
-        const formateado = formatearRutChileno(item.rut);
-        if (limpio) rutsBusqueda.push(limpio);
-        if (formateado) rutsBusqueda.push(formateado);
-      });
-
-      const unicos = Array.from(new Set(rutsBusqueda));
-      if (!unicos.length) return;
+      const nominaLocal = obtenerNomina();
+      const empComp = normalizarTextoComparacion(empresaNombre);
+      const ordComp = normalizarTextoComparacion(ordenActual);
 
       try {
-        const [{ data: evals }, { data: certs }] = await Promise.all([
-          sb
+        let filasEmpresa = [];
+        if (empresaNombre && empresaNombre !== 'EMPRESA MANDANTE') {
+          const { data } = await sb
             .from('evaluaciones_pro_b2b')
-            .select('evaluated_rut, module_code, metrics, is_valid_test, created_at')
-            .in('evaluated_rut', unicos)
+            .select('evaluated_rut, evaluated_name, company_id, module_code, modality_code, metrics, is_valid_test, created_at')
+            .ilike('company_id', `%${empresaNombre.trim()}%`)
             .order('created_at', { ascending: false })
-            .limit(150),
-          sb
-            .from('certificados_folios')
-            .select('id, rut, folio, dictamen, aprobado')
-            .in('rut', unicos)
-            .order('id', { ascending: false })
-            .limit(80)
-        ]);
-
-        const mapa = {};
-        if (Array.isArray(evals)) {
-          evals.forEach((row) => {
-            const cRut = limpiarRut(row.evaluated_rut);
-            if (!cRut) return;
-            const mod = String(row.module_code || '').toUpperCase();
-            if (mod === 'EMISION_ENLACE_B2B') return;
-            mapa[cRut] = mapa[cRut] || { ejecutado: false, enEjecucion: false };
-            mapa[cRut].enEjecucion = true;
-            const m = row.metrics || {};
-            if (
-              m.sesion_completa === true ||
-              mod === 'INFORME_B2B_VISUALIZADO' ||
-              mod === 'INFORME_B2B_IMPRIMIR_PDF'
-            ) {
-              mapa[cRut].ejecutado = true;
-            }
-          });
+            .limit(250);
+          if (Array.isArray(data)) filasEmpresa = data;
         }
 
-        if (Array.isArray(certs)) {
-          certs.forEach((c) => {
+        const rutsBusqueda = [];
+        nominaLocal.forEach((item) => {
+          const limpio = limpiarRut(item.rut);
+          const formateado = formatearRutChileno(item.rut);
+          if (limpio) rutsBusqueda.push(limpio);
+          if (formateado) rutsBusqueda.push(formateado);
+        });
+        filasEmpresa.forEach((row) => {
+          const limpio = limpiarRut(row.evaluated_rut);
+          const formateado = formatearRutChileno(row.evaluated_rut);
+          if (limpio) rutsBusqueda.push(limpio);
+          if (formateado) rutsBusqueda.push(formateado);
+        });
+
+        const unicosRuts = Array.from(new Set(rutsBusqueda));
+
+        let filasPorRut = [];
+        let filasCerts = [];
+
+        if (unicosRuts.length > 0) {
+          const [{ data: evalsRut }, { data: certsRut }] = await Promise.all([
+            sb
+              .from('evaluaciones_pro_b2b')
+              .select('evaluated_rut, evaluated_name, company_id, module_code, modality_code, metrics, is_valid_test, created_at')
+              .in('evaluated_rut', unicosRuts)
+              .order('created_at', { ascending: false })
+              .limit(250),
+            sb
+              .from('certificados_folios')
+              .select('id, rut, folio, dictamen, aprobado, empresa')
+              .in('rut', unicosRuts)
+              .order('id', { ascending: false })
+              .limit(100)
+          ]);
+          if (Array.isArray(evalsRut)) filasPorRut = evalsRut;
+          if (Array.isArray(certsRut)) filasCerts = certsRut;
+        }
+
+        const mapaFilas = new Map();
+        [...filasEmpresa, ...filasPorRut].forEach((r, idx) => {
+          const k = `${limpiarRut(r.evaluated_rut)}_${r.module_code || ''}_${r.created_at || idx}`;
+          if (!mapaFilas.has(k)) mapaFilas.set(k, r);
+        });
+        const todasEvals = Array.from(mapaFilas.values());
+
+        const emisionesRemotas = [];
+        const ordenesDetectadas = [];
+        const mapaEstados = {};
+
+        todasEvals.forEach((row) => {
+          const cRut = limpiarRut(row.evaluated_rut);
+          const m = row.metrics || {};
+          const mod = String(row.module_code || '').toUpperCase();
+          const empFila = normalizarTextoComparacion(row.company_id);
+          const ordFila = normalizarTextoComparacion(m.orden || '');
+
+          if (m.orden) {
+            ordenesDetectadas.push({
+              orden: String(m.orden).trim(),
+              plan: normalizarPlan(m.plan || row.modality_code || planBase),
+              cupos: Math.max(1, parseInt(m.cupos_totales || totalCupos, 10) || totalCupos),
+              correo_apr: m.correo_apr || correoEncargadoAPR || '',
+              fecha: row.created_at || new Date().toISOString()
+            });
+          }
+
+          if (mod === 'EMISION_ENLACE_B2B') {
+            const coincideOrden = !ordComp || !ordFila || ordFila === ordComp;
+            const coincideEmpresa = !empComp || empComp === 'EMPRESA MANDANTE' || !empFila || empFila.includes(empComp) || empComp.includes(empFila);
+
+            if (coincideOrden && coincideEmpresa && (cRut || m.session_id)) {
+              if (m.cupos_totales && parseInt(m.cupos_totales, 10) > 0 && ordFila === ordComp) {
+                totalCupos = parseInt(m.cupos_totales, 10);
+              }
+              emisionesRemotas.push({
+                nombre: (row.evaluated_name || m.nombre || 'TRABAJADOR').trim(),
+                rut: formatearRutChileno(row.evaluated_rut || m.rut || ''),
+                cargo: (m.cargo || 'Conductor Transporte Carga / Pasajeros').trim(),
+                correo: (m.correo_trabajador || m.correo || '').trim(),
+                telefono: (m.telefono || '').trim(),
+                correo_apr: (m.correo_apr || correoEncargadoAPR || '').trim(),
+                plan: normalizarPlan(m.plan || row.modality_code || planBase),
+                orden: (m.orden || ordenActual).trim(),
+                session: (m.session_id || `${ordenKey}_${cRut || Date.now()}`).trim(),
+                correoEnviado: Boolean(m.correo_enviado),
+                canalCorreo: m.correo_enviado ? 'Enviado (sensometrika.com)' : 'Pendiente / Reintentar',
+                correoError: m.correo_error || '',
+                fecha: row.created_at || new Date().toISOString()
+              });
+            }
+            return;
+          }
+
+          if (!cRut) return;
+          mapaEstados[cRut] = mapaEstados[cRut] || { ejecutado: false, enEjecucion: false };
+          mapaEstados[cRut].enEjecucion = true;
+
+          if (
+            m.sesion_completa === true ||
+            mod === 'INFORME_B2B_VISUALIZADO' ||
+            mod === 'INFORME_B2B_IMPRIMIR_PDF'
+          ) {
+            mapaEstados[cRut].ejecutado = true;
+          }
+        });
+
+        if (Array.isArray(filasCerts)) {
+          filasCerts.forEach((c) => {
             const cRut = limpiarRut(c.rut);
             if (!cRut) return;
-            mapa[cRut] = mapa[cRut] || { ejecutado: false, enEjecucion: false };
-            mapa[cRut].ejecutado = true;
-            mapa[cRut].enEjecucion = true;
+            mapaEstados[cRut] = mapaEstados[cRut] || { ejecutado: false, enEjecucion: false };
+            mapaEstados[cRut].ejecutado = true;
+            mapaEstados[cRut].enEjecucion = true;
             const dict = String(c.dictamen || '').toUpperCase();
             const est = c.aprobado === false || dict.includes('NO APTO') ? 'NO_APTO' : 'APROBADO';
             localStorage.setItem(`sensometrika_dictamen_estado_${cRut}`, est);
           });
         }
 
-        estadosRemotosPorRut = mapa;
+        estadosRemotosPorRut = mapaEstados;
+
+        if (ordenesDetectadas.length > 0) {
+          ordenesDetectadas.forEach((od) => registrarOrdenEnHistorial(od));
+          listaOrdenesEmpresa = parseJsonSafe(localStorage.getItem(claveOrdenesEmpresa)) || listaOrdenesEmpresa;
+        }
+
+        guardarConfigConsolaActual();
+
+        if (emisionesRemotas.length > 0 || nominaLocal.length > 0) {
+          const nominaFusionada = fusionarRegistrosNomina(nominaLocal, emisionesRemotas);
+          guardarNomina(nominaFusionada);
+        }
       } catch (err) {
         console.warn('No se pudo sincronizar nómina con Supabase:', err);
       }
@@ -1178,7 +1368,7 @@
         selOrden.innerHTML = '';
         listaOrdenesEmpresa.forEach((o) => {
           const opt = document.createElement('option');
-          opt.value = o.url;
+          opt.value = o.url || construirUrlConsolaParaOrden(o);
           opt.textContent = `${o.orden} · Plan ${etiquetaPlanLegible(o.plan)} (${o.cupos} cupos)`;
           if (o.orden === ordenActual) opt.selected = true;
           selOrden.appendChild(opt);
@@ -1339,6 +1529,31 @@
       nomina[idx] = item;
       guardarNomina(nomina);
       renderizarConsola();
+
+      if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
+        await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
+          company_id: empresaNombre || 'B2B_PLANES',
+          evaluator_id: 'CONSOLA_EMPRESA_B2B',
+          evaluated_rut: item.rut,
+          evaluated_name: item.nombre,
+          module_code: 'EMISION_ENLACE_B2B',
+          modality_code: `PLAN_${planBase}`,
+          metrics: {
+            plan: planBase,
+            orden: ordenActual,
+            cargo: item.cargo,
+            session_id: item.session,
+            correo_trabajador: item.correo || null,
+            correo_apr: correoEncargadoAPR || null,
+            correo_enviado: res.ok,
+            correo_error: res.error || null,
+            cupos_totales: totalCupos,
+            enlaces_emitidos: nomina.length
+          },
+          integrity_hash: 'SHA256_ENLACE_B2B_OK',
+          is_valid_test: true
+        });
+      }
 
       const box = document.getElementById('boxEnlaceGenerado');
       box.style.display = 'block';
