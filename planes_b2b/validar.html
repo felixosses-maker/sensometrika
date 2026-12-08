@@ -30,7 +30,7 @@
       width: 100%;
       max-width: 440px;
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
       align-items: center;
       gap: 8px;
     }
@@ -184,6 +184,18 @@
       color: #b91c1c;
     }
 
+    .aviso-ventana {
+      width: 100%;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.64rem;
+      color: #475569;
+      text-align: center;
+      line-height: 1.35;
+    }
+
     .legal-foot {
       border-top: 1px solid #e2e8f0;
       padding-top: 14px;
@@ -208,7 +220,6 @@
 </head>
 <body>
   <div class="top-bar">
-    <a href="informe_b2b_planes.html" id="lnkInforme" class="btn-top">← Volver al Informe B2B</a>
     <button type="button" class="btn-top" onclick="window.print()">Imprimir / Guardar</button>
   </div>
 
@@ -261,11 +272,19 @@
           <td id="valVencimiento">--</td>
         </tr>
         <tr>
+          <th>Vigencia Asignada:</th>
+          <td id="valVigenciaDias">--</td>
+        </tr>
+        <tr>
           <th>Estado Vigencia:</th>
           <td><span class="verdict-pill observaciones" id="valVigenciaPill">● PENDIENTE</span></td>
         </tr>
       </tbody>
     </table>
+
+    <div class="aviso-ventana" id="lblAvisoVentana">
+      Aviso automático 35 días antes del vencimiento al correo registrado en la compra / encargado.
+    </div>
 
     <footer class="legal-foot">
       <div><strong>SENSOMETRIKA SpA</strong> · Sistema Oficial de Trazabilidad Sensométrica y Factores Humanos.</div>
@@ -276,12 +295,21 @@
 
   <script>
     (function () {
-      const VIGENCIA_DIAS = 365;
+      const VIGENCIA_ALTA_DIAS = 365;     // 1 año en rangos más altos
+      const VIGENCIA_ESTANDAR_DIAS = 180; // 6 meses según resultados aprobados estándar
+      const VENTANA_CONSOLA_DIAS = 35;    // 35 días restantes para ir a consola y validar
+      const MS_POR_DIA = 24 * 60 * 60 * 1000;
       const params = new URLSearchParams(window.location.search);
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
         try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      function numVal(v) {
+        if (v === undefined || v === null || v === "") return null;
+        const parsed = parseFloat(String(v).replace(/[^0-9.-]/g, ""));
+        return Number.isNaN(parsed) ? null : parsed;
       }
 
       function fmtFecha(d) {
@@ -291,7 +319,132 @@
         return `${dd}-${mm}-${yyyy}`;
       }
 
+      function parseFechaEmision(rawVal) {
+        if (!rawVal) return new Date();
+        const num = Number(rawVal);
+        if (!Number.isNaN(num) && num > 0) {
+          const dNum = new Date(num);
+          if (!Number.isNaN(dNum.getTime())) return dNum;
+        }
+        const str = String(rawVal).trim();
+        const matchDmy = str.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+        if (matchDmy) {
+          const d = new Date(Number(matchDmy[3]), Number(matchDmy[2]) - 1, Number(matchDmy[1]));
+          if (!Number.isNaN(d.getTime())) return d;
+        }
+        const dIso = new Date(str);
+        if (!Number.isNaN(dIso.getTime())) return dIso;
+        return new Date();
+      }
+
+      function leerModuloLocal(aliases, rutLimpio, sid) {
+        const sesiones = Array.from(new Set([
+          sid,
+          rutLimpio ? localStorage.getItem(`sensometrika_active_session_${rutLimpio}`) : null,
+          localStorage.getItem("sensometrika_session_activa")
+        ].filter(Boolean)));
+
+        for (const s of sesiones) {
+          for (const k of aliases) {
+            const raw = rutLimpio ? localStorage.getItem(`sensometrika_${k}_${rutLimpio}_${s}`) : null;
+            const parsed = parseJsonSafe(raw);
+            if (parsed && typeof parsed === "object") {
+              return Array.isArray(parsed) ? parsed[parsed.length - 1] : parsed;
+            }
+          }
+        }
+        for (const k of aliases) {
+          const raw = rutLimpio
+            ? (localStorage.getItem(`sensometrika_last_${k}_${rutLimpio}`) || localStorage.getItem(`sensometrika_${k}_${rutLimpio}`))
+            : null;
+          const parsed = parseJsonSafe(raw);
+          if (parsed && typeof parsed === "object") {
+            return Array.isArray(parsed) ? parsed[parsed.length - 1] : parsed;
+          }
+        }
+        return null;
+      }
+
+      function estaEnRangoMasAlto(rutLimpio, sid, estadoEval) {
+        const esAprobado = estadoEval.includes("APROB") || estadoEval === "APTO";
+        if (!esAprobado) return { enRangoAlto: false, motivo: "Sin dictamen aprobado" };
+
+        const paramRango = (params.get("rango_alto") || params.get("rangoAlto") || "").toLowerCase();
+        if (paramRango === "1" || paramRango === "true" || paramRango === "alto") {
+          return { enRangoAlto: true, motivo: "Rango alto confirmado" };
+        }
+        if (paramRango === "0" || paramRango === "false" || paramRango === "bajo" || paramRango === "estandar") {
+          return { enRangoAlto: false, motivo: "Rango estándar (6 meses)" };
+        }
+
+        const modulos = [
+          { key: "reactimetro", aliases: ["reactimetro", "reaccion"] },
+          { key: "palancas", aliases: ["palancas", "bimanual"] },
+          { key: "punteo", aliases: ["punteo", "visomotriz"] },
+          { key: "audicion", aliases: ["audicion", "auditivo", "audiometria"] },
+          { key: "vision", aliases: ["vision", "visual", "oftalmologico"] },
+          { key: "anticipacion", aliases: ["anticipacion", "velocidad", "velocidad_anticipacion"] },
+          { key: "estereopsis", aliases: ["estereopsis", "estereopsis_3d", "profundidad", "3d"] },
+          { key: "memoria_trabajo", aliases: ["memoria_trabajo", "memoria", "fatiga"] }
+        ];
+
+        let modulosEvaluados = 0;
+
+        for (const m of modulos) {
+          const data = leerModuloLocal(m.aliases, rutLimpio, sid);
+          if (!data) continue;
+          modulosEvaluados++;
+
+          if (m.key === "reactimetro") {
+            const ms = numVal(data.tiempoReaccionMs ?? data.tiempo_reaccion_promedio_ms ?? data.tiempoReaccion ?? data.tiempo ?? data.promedioMs);
+            if (ms === null || ms <= 0 || ms > 280) {
+              return { enRangoAlto: false, motivo: "Reactímetro fuera del rango superior (<= 280 ms)" };
+            }
+          } else if (m.key === "palancas") {
+            const ef = numVal(data.efectividad ?? data.efectividad_pct ?? data.porcentaje ?? data.precision ?? data.score);
+            const mSub = data.metricas || {};
+            if (ef === null || ef < 90 || mSub.llegoMeta === false) {
+              return { enRangoAlto: false, motivo: "Palancas fuera del rango superior (>= 90%)" };
+            }
+          } else if (m.key === "punteo") {
+            const ef = numVal(data.efectividad ?? data.efectividad_pct ?? data.porcentaje ?? data.precision ?? data.score);
+            if (ef === null || ef < 92) {
+              return { enRangoAlto: false, motivo: "Punteo fuera del rango superior (>= 92%)" };
+            }
+          } else if (m.key === "anticipacion") {
+            const margen = numVal(data.margenError ?? data.margenMs ?? data.desviacionMs ?? data.margen_error_s ?? data.errorPromedio);
+            if (margen === null) return { enRangoAlto: false, motivo: "Anticipación sin métrica de margen" };
+            const limite = margen > 5 ? 120 : 0.12;
+            if (margen > limite) {
+              return { enRangoAlto: false, motivo: "Anticipación fuera del rango superior" };
+            }
+          } else if (m.key === "estereopsis") {
+            const prec = numVal(data.precision ?? data.efectividad ?? data.score ?? data.profundidad_pct ?? data.porcentaje);
+            if (prec === null || prec < 90) {
+              return { enRangoAlto: false, motivo: "Estereopsis fuera del rango superior (>= 90%)" };
+            }
+          } else if (m.key === "memoria_trabajo") {
+            const ef = numVal(data.efectividad ?? data.efectividad_pct ?? data.precision ?? data.score ?? data.porcentaje);
+            if (ef === null || ef < 90) {
+              return { enRangoAlto: false, motivo: "Memoria de trabajo fuera del rango superior (>= 90%)" };
+            }
+          } else {
+            const ef = numVal(data.efectividad_pct ?? data.efectividad ?? data.precision ?? data.score ?? data.porcentaje);
+            if (ef !== null && ef < 90) {
+              return { enRangoAlto: false, motivo: `${m.key} bajo rango superior (>= 90%)` };
+            }
+          }
+        }
+
+        if (modulosEvaluados === 0) {
+          return { enRangoAlto: false, motivo: "Vigencia semestral (6 meses) por defecto sin detalle de rangos altos" };
+        }
+        return { enRangoAlto: true, motivo: "Todos los módulos evaluados en rango alto (1 año)" };
+      }
+
       const datosUsuario = parseJsonSafe(localStorage.getItem("sensometrika_datos_usuario")) || {};
+      const planPedido = parseJsonSafe(localStorage.getItem("sensometrika_plan_pedido") || localStorage.getItem("sensometrika_plan_empresa")) || {};
+
       const rut = (params.get("rut") ? decodeURIComponent(params.get("rut")) : "") || datosUsuario.rut || localStorage.getItem("sensometrika_rut_activo") || "--";
       const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
       const sessionId = params.get("session") || localStorage.getItem("sensometrika_session_activa") || datosUsuario.session || "";
@@ -302,7 +455,21 @@
       const nombre = (params.get("nombre") ? decodeURIComponent(params.get("nombre")) : "") || datosUsuario.nombre || localStorage.getItem("sensometrika_nombre_activo") || "Trabajador Evaluado";
       const cargo = (params.get("cargo") ? decodeURIComponent(params.get("cargo")) : "") || datosUsuario.cargo || localStorage.getItem("sensometrika_cargo_activo") || "Operador / Conductor";
       const empresa = (params.get("empresa") ? decodeURIComponent(params.get("empresa")) : "") || datosUsuario.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "Empresa Mandante";
-      const correoApr = params.get("correo_apr") || localStorage.getItem("sensometrika_b2b_correo") || "";
+
+      const correoDestino = (
+        params.get("correo_compra")
+        || params.get("correo_apr")
+        || params.get("correoEncargado")
+        || planPedido.correo
+        || planPedido.correo_compra
+        || planPedido.email
+        || (planPedido.responsable && (planPedido.responsable.correo || planPedido.responsable.email))
+        || datosUsuario.correo_compra
+        || datosUsuario.correoEncargado
+        || datosUsuario.correo_apr
+        || localStorage.getItem("sensometrika_b2b_correo")
+        || ""
+      ).trim();
 
       let planRaw = (params.get("plan") || localStorage.getItem("sensometrika_plan_activo") || localStorage.getItem("sensometrika_b2b_plan") || datosUsuario.plan || "BASICO").toUpperCase();
       if (planRaw.includes("ALTO") || planRaw.includes("COMPLEJIDAD")) planRaw = "ALTO_DESEMPENO";
@@ -314,11 +481,30 @@
       const estadoGuardado = cleanRut ? localStorage.getItem(`sensometrika_dictamen_estado_${cleanRut}`) : null;
       const estadoParam = (params.get("estado") || estadoGuardado || "INCOMPLETO").toUpperCase();
       const hashParam = params.get("hash") || folioParam;
-      const vigenciaDias = Math.max(1, parseInt(params.get("vigenciaDias") || String(VIGENCIA_DIAS), 10) || VIGENCIA_DIAS);
+
+      const evaluacionRango = estaEnRangoMasAlto(cleanRut, sessionId, estadoParam);
+      const vigenciaCalculada = evaluacionRango.enRangoAlto ? VIGENCIA_ALTA_DIAS : VIGENCIA_ESTANDAR_DIAS;
+      const vigenciaDias = Math.max(1, parseInt(params.get("vigenciaDias") || String(vigenciaCalculada), 10) || vigenciaCalculada);
+      const vigenciaEtiqueta = vigenciaDias >= 365 ? "1 AÑO (365 DÍAS)" : "6 MESES (180 DÍAS)";
+
+      const ventanaConsolaDias = Math.min(vigenciaDias - 1, Math.max(1, parseInt(params.get("ventanaConsolaDias") || String(VENTANA_CONSOLA_DIAS), 10) || VENTANA_CONSOLA_DIAS));
+      const hitoAvisoDias = Math.max(1, vigenciaDias - ventanaConsolaDias);
+
+      const keyEmision = `sensometrika_fecha_emision_${cleanRut || "SINRUT"}_${folioParam}`;
+      const fechaEmisionGuardada = localStorage.getItem(keyEmision);
+      const fechaEmision = params.get("fecha_emision")
+        ? parseFechaEmision(params.get("fecha_emision"))
+        : (fechaEmisionGuardada ? parseFechaEmision(fechaEmisionGuardada) : new Date());
+      if (!fechaEmisionGuardada) {
+        localStorage.setItem(keyEmision, String(fechaEmision.getTime()));
+      }
 
       const ahora = new Date();
-      const vencimiento = new Date(ahora.getTime() + vigenciaDias * 24 * 60 * 60 * 1000);
-      const diasRestantes = Math.max(0, Math.ceil((vencimiento.getTime() - ahora.getTime()) / (24 * 60 * 60 * 1000)));
+      const vencimiento = new Date(fechaEmision.getTime() + vigenciaDias * MS_POR_DIA);
+      const diasTranscurridos = Math.max(0, Math.floor((ahora.getTime() - fechaEmision.getTime()) / MS_POR_DIA));
+      const diasRestantes = Math.max(0, Math.ceil((vencimiento.getTime() - ahora.getTime()) / MS_POR_DIA));
+      const forzarHito = params.get("forzarHito35d") === "1";
+      const cumplioHitoPrevio = forzarHito || diasTranscurridos >= hitoAvisoDias;
 
       document.getElementById("lblKicker").textContent = `Verificación Oficial · Plan ${planEtiqueta}`;
       document.getElementById("valTrabajador").textContent = nombre.toUpperCase();
@@ -327,9 +513,19 @@
       document.getElementById("valEmpresa").textContent = empresa.toUpperCase();
       document.getElementById("valPlan").textContent = planEtiqueta;
       document.getElementById("valFolio").textContent = folioParam;
-      document.getElementById("valFechaEmision").textContent = fmtFecha(ahora);
+      document.getElementById("valFechaEmision").textContent = fmtFecha(fechaEmision);
       document.getElementById("valVencimiento").textContent = fmtFecha(vencimiento);
-      document.getElementById("valHashLine").textContent = `Plan: ${planEtiqueta} · Estado: ${estadoParam} · Hash: ${hashParam}`;
+      document.getElementById("valVigenciaDias").textContent = `${vigenciaEtiqueta} · ${diasRestantes}d restantes`;
+      document.getElementById("valHashLine").textContent = `Vigencia: ${vigenciaEtiqueta} · Hito: ${hitoAvisoDias}d (${ventanaConsolaDias}d consola) · Hash: ${hashParam}`;
+
+      const avisoEl = document.getElementById("lblAvisoVentana");
+      if (correoDestino) {
+        avisoEl.textContent = cumplioHitoPrevio
+          ? `Hito de ${hitoAvisoDias} días alcanzado (${diasRestantes}d restantes para validar en consola). Notificación a: ${correoDestino}.`
+          : `Aviso automático a los ${hitoAvisoDias} días (${ventanaConsolaDias}d restantes para validar en consola) hacia: ${correoDestino}.`;
+      } else {
+        avisoEl.textContent = `Aviso programado a los ${hitoAvisoDias} días (${ventanaConsolaDias}d restantes para validar en consola; sin correo de compra registrado).`;
+      }
 
       const statusBox = document.getElementById("statusBox");
       const statusTitulo = document.getElementById("statusTitulo");
@@ -340,11 +536,11 @@
       if (estadoParam.includes("APROB") || estadoParam === "APTO") {
         statusBox.className = "status-box";
         statusTitulo.textContent = "✓ EVALUACIÓN SENSOMÉTRICA APROBADA";
-        statusSub.textContent = `FOLIO VERIFICADO · VIGENCIA ${diasRestantes} DÍAS`;
+        statusSub.textContent = `VIGENCIA ${vigenciaEtiqueta} · ${diasRestantes} DÍAS RESTANTES`;
         verdictPill.className = "verdict-pill";
         verdictPill.textContent = "✓ APTO";
         vigPill.className = "verdict-pill";
-        vigPill.textContent = diasRestantes > 0 ? `◷ ${diasRestantes} DÍAS RESTANTES` : "VENCIDA";
+        vigPill.textContent = diasRestantes > 0 ? `◷ ${diasRestantes} DÍAS` : "VENCIDA (0 DÍAS)";
       } else if (estadoParam.includes("REPROB") || estadoParam.includes("NO_APTO") || estadoParam.includes("NO APTO")) {
         statusBox.className = "status-box reprobado";
         statusTitulo.textContent = "✕ EVALUACIÓN SENSOMÉTRICA NO APTA";
@@ -352,29 +548,59 @@
         verdictPill.className = "verdict-pill reprobado";
         verdictPill.textContent = "✕ NO APTO";
         vigPill.className = "verdict-pill reprobado";
-        vigPill.textContent = "NO VIGENTE";
+        vigPill.textContent = "NO VIGENTE (0 DÍAS)";
       } else {
         statusBox.className = "status-box observaciones";
         statusTitulo.textContent = `● ESTADO: ${estadoParam}`;
-        statusSub.textContent = `VIGENCIA REFERENCIAL: ${vigenciaDias} DÍAS (${diasRestantes}d) · VERIFICACIÓN B2B`;
+        statusSub.textContent = `VIGENCIA ${vigenciaEtiqueta} · ${diasRestantes}d RESTANTES · VERIFICACIÓN B2B`;
         verdictPill.className = "verdict-pill observaciones";
         verdictPill.textContent = `● ${estadoParam}`;
         vigPill.className = "verdict-pill observaciones";
         vigPill.textContent = `◷ ${diasRestantes} DÍAS`;
       }
 
-      const qsInf = new URLSearchParams({
-        folio: folioParam,
-        session: sessionId || folioParam,
-        nombre,
-        rut,
-        cargo,
-        empresa,
-        plan: planRaw,
-        mode: "b2b"
-      });
-      if (correoApr) qsInf.set("correo_apr", correoApr);
-      document.getElementById("lnkInforme").href = `informe_b2b_planes.html?${qsInf.toString()}`;
+      async function evaluarYEnviarAvisoPrevio() {
+        if (!cumplioHitoPrevio || !correoDestino) return;
+        const claveEnvio = `sensometrika_aviso_previo_${hitoAvisoDias}d_${cleanRut || "SINRUT"}_${folioParam}`;
+        if (localStorage.getItem(claveEnvio) === "true") return;
+
+        try {
+          const resp = await fetch("/api/enviar-correo", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              tipo: "b2b_aviso_previo_validacion",
+              emailDestino: correoDestino,
+              to: correoDestino,
+              correo_compra: correoDestino,
+              correo_apr: correoDestino,
+              soloEncargado: true,
+              nombreTrabajador: nombre.toUpperCase(),
+              rutTrabajador: rut,
+              cargo: cargo.toUpperCase(),
+              empresa: empresa.toUpperCase(),
+              planNombre: `PLAN ${planEtiqueta} B2B`,
+              folio: folioParam,
+              vigenciaDias,
+              vigenciaEtiqueta,
+              hitoAvisoDias,
+              ventanaConsolaDias,
+              diasTranscurridos,
+              diasRestantes,
+              fechaEmision: fmtFecha(fechaEmision),
+              fechaVencimiento: fmtFecha(vencimiento),
+              dictamen: estadoParam
+            })
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok && data.success !== false) {
+            localStorage.setItem(claveEnvio, "true");
+            avisoEl.textContent = `✅ Aviso enviado a ${correoDestino} a los ${hitoAvisoDias}d (${diasRestantes}d restantes para validar en consola).`;
+          }
+        } catch (err) {
+          console.warn("No se pudo enviar aviso previo de validación:", err);
+        }
+      }
 
       window.addEventListener("load", async () => {
         const keyAudit = `sensometrika_audit_verif_b2b_${cleanRut || "SINRUT"}_${folioParam}`;
@@ -390,14 +616,23 @@
             metrics: {
               folio: folioParam,
               estado: estadoParam,
+              en_rango_alto: evaluacionRango.enRangoAlto,
+              criterio_vigencia: evaluacionRango.motivo,
               vigencia_dias: vigenciaDias,
+              vigencia_etiqueta: vigenciaEtiqueta,
+              hito_aviso_dias: hitoAvisoDias,
+              ventana_consola_dias: ventanaConsolaDias,
+              dias_transcurridos: diasTranscurridos,
               dias_restantes: diasRestantes,
+              cumplio_hito_previo: cumplioHitoPrevio,
+              correo_notificacion: correoDestino || null,
               hash: hashParam
             },
             integrity_hash: hashParam || "SHA256_VERIF_B2B_OK",
             is_valid_test: true
           });
         }
+        await evaluarYEnviarAvisoPrevio();
       });
 
       const logoImg = document.getElementById("logoSensometrika");

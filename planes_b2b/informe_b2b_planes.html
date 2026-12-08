@@ -224,6 +224,7 @@
         .vigencia-blue { background-color: #0284c7; color: #ffffff; padding: 6px; }
         .vigencia-orange { background-color: #ea580c; color: #ffffff; padding: 6px; }
         .vigencia-green { background-color: #16a34a; color: #ffffff; padding: 6px; }
+        .vigencia-amber { background-color: #d97706; color: #ffffff; padding: 6px; }
         .vigencia-red { background-color: #dc2626; color: #ffffff; padding: 6px; }
 
         .banner-dictamen {
@@ -581,11 +582,14 @@
         const usrSesCoincide = Boolean(cleanRut) && usrSesRut === cleanRut;
 
         const correoEncargadoAPR = (
+            urlParams.get('correo_compra') ||
             urlParams.get('correo_apr') ||
             urlParams.get('correoEncargado') ||
             localStorage.getItem('sensometrika_b2b_correo') ||
+            datosUsuario.correo_compra ||
             datosUsuario.correoEncargado ||
             datosUsuario.correo_apr ||
+            planEmpresaObj.correo_compra ||
             planEmpresaObj.correo ||
             (planEmpresaObj.responsable && (planEmpresaObj.responsable.correo || planEmpresaObj.responsable.email)) ||
             usrSes.correo_apr ||
@@ -804,6 +808,7 @@
                         if ((cert.palancas_toques !== null || cert.palancas_pct !== null) && !cacheRemotoModulos.palancas) {
                             cacheRemotoModulos.palancas = {
                                 efectividad: cert.palancas_pct ?? undefined,
+                                toques: cert.palancas_toques ?? 0,
                                 metricas: { toques: cert.palancas_toques ?? 0 },
                                 aprobado: cert.palancas_pct !== null && cert.palancas_pct !== undefined
                                     ? Number(cert.palancas_pct) >= 75
@@ -917,6 +922,53 @@
             return isNaN(parsed) ? null : parsed;
         }
 
+        function obtenerMetricasPalancas(telData) {
+            if (!telData || typeof telData !== 'object') {
+                return {
+                    efectividad: null,
+                    toques: null,
+                    tiempoError: null,
+                    atrasoRitmo: null,
+                    llegoMeta: true
+                };
+            }
+
+            const m = (telData.metricas && typeof telData.metricas === 'object') ? telData.metricas : {};
+            const t = (telData.telemetria && typeof telData.telemetria === 'object') ? telData.telemetria : {};
+
+            const efectividad = numVal(
+                telData.efectividad ?? telData.efectividad_pct ?? telData.porcentaje ?? telData.precision ?? telData.score ??
+                m.efectividad ?? m.efectividad_pct ?? m.porcentaje ?? m.precision ?? m.score ??
+                t.efectividad ?? t.efectividad_pct ?? t.porcentaje ?? t.precision
+            );
+
+            const toques = numVal(
+                telData.toques ?? telData.contactos ?? telData.roces ?? telData.errores ??
+                m.toques ?? m.contactos ?? m.roces ?? m.errores ??
+                t.toques ?? t.contactos ?? t.roces ?? t.errores
+            );
+
+            const tiempoError = numVal(
+                telData.tiempoError ?? telData.tiempo_error ?? telData.tiempo_error_s ?? telData.tiempoFuera ?? telData.tiempoFueraSeg ??
+                m.tiempoError ?? m.tiempo_error ?? m.tiempo_error_s ?? m.tiempoFuera ?? m.tiempoFueraSeg ??
+                t.tiempoError ?? t.tiempo_error ?? t.tiempo_error_s ?? t.tiempoFuera
+            );
+
+            const atrasoRitmo = numVal(
+                telData.porcentajeAtrasoSeguidor ?? telData.porcentaje_atraso_seguidor ??
+                m.porcentajeAtrasoSeguidor ?? m.porcentaje_atraso_seguidor ??
+                t.porcentajeAtrasoSeguidor
+            );
+
+            let llegoMeta = true;
+            if (m.llegoMeta !== undefined) llegoMeta = Boolean(m.llegoMeta);
+            else if (m.llego_meta !== undefined) llegoMeta = Boolean(m.llego_meta);
+            else if (telData.llegoMeta !== undefined) llegoMeta = Boolean(telData.llegoMeta);
+            else if (telData.llego_meta !== undefined) llegoMeta = Boolean(telData.llego_meta);
+
+            return { efectividad, toques, tiempoError, atrasoRitmo, llegoMeta };
+        }
+
         function obtenerTelemetriaModulo(key) {
             const claves = ALIAS_MODULOS[key] || [key];
             const sesiones = obtenerSesionesCandidatas();
@@ -993,10 +1045,9 @@
                     return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
                 }
                 case 'palancas': {
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
-                    const m = telData.metricas || telData;
-                    if (m.llegoMeta === false) return false;
-                    if (ef !== null) return ef >= 75;
+                    const { efectividad, llegoMeta } = obtenerMetricasPalancas(telData);
+                    if (llegoMeta === false) return false;
+                    if (efectividad !== null) return efectividad >= 75;
                     return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
                 }
                 case 'punteo': {
@@ -1075,11 +1126,85 @@
             }
         }
 
+        function evaluarVigenciaPorRangos(modulosEvaluadosList) {
+            if (!Array.isArray(modulosEvaluadosList) || modulosEvaluadosList.length === 0) {
+                return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+            }
+
+            for (const item of modulosEvaluadosList) {
+                const { key, telData } = item;
+                if (!telData) {
+                    return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                }
+
+                if (key === 'reactimetro') {
+                    const ms = numVal(telData.tiempoReaccionMs ?? telData.tiempo_reaccion_promedio_ms ?? telData.tiempoReaccion ?? telData.tiempo ?? telData.promedioMs);
+                    if (ms === null || ms <= 0 || ms > 280) {
+                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                    }
+                } else if (key === 'palancas') {
+                    const { efectividad, llegoMeta } = obtenerMetricasPalancas(telData);
+                    if (efectividad === null || efectividad < 90 || llegoMeta === false) {
+                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                    }
+                } else if (key === 'punteo') {
+                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
+                    if (ef === null || ef < 92) {
+                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                    }
+                } else if (key === 'anticipacion') {
+                    const margen = numVal(telData.margenError ?? telData.margenMs ?? telData.desviacionMs ?? telData.margen_error_s ?? telData.errorPromedio);
+                    if (margen === null || (margen > 5 ? margen > 120 : margen > 0.12)) {
+                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                    }
+                } else if (key === 'estereopsis') {
+                    const prec = numVal(telData.precision ?? telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.profundidad_pct ?? telData.porcentaje);
+                    if (prec === null || prec < 90) {
+                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                    }
+                } else if (key === 'memoria_trabajo') {
+                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
+                    if (ef === null || ef < 90) {
+                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                    }
+                } else {
+                    const ef = numVal(telData.efectividad_pct ?? telData.efectividad ?? telData.precision ?? telData.score ?? telData.porcentaje);
+                    if (ef !== null && ef < 90) {
+                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                    }
+                }
+            }
+
+            return { enRangoAlto: true, vigenciaDias: 365, etiqueta: '1 AÑO (365 DÍAS)' };
+        }
+
         function construirDetalleTelemetria(key, telData, cumpleEstandar) {
             if (!telData) return `Biometría: <b>Conforme</b>`;
 
             const lineas = [];
             const colorMal = cumpleEstandar ? '' : 'color:#dc2626;';
+
+            if (key === 'palancas') {
+                const { efectividad, toques, tiempoError, atrasoRitmo, llegoMeta } = obtenerMetricasPalancas(telData);
+                const efNoCumple = efectividad !== null && efectividad < 75;
+
+                if (efectividad !== null && efectividad !== undefined) {
+                    lineas.push(`Efectividad: <b style="${efNoCumple ? 'color:#dc2626;' : ''}">${efectividad}%</b>`);
+                }
+                if (toques !== null && toques !== undefined) {
+                    lineas.push(`Roces/Toques: <b style="${!cumpleEstandar && toques > 0 ? 'color:#dc2626;' : ''}">${toques}</b>`);
+                }
+                if (tiempoError !== null && tiempoError !== undefined) {
+                    lineas.push(`T. Error Borde: <b style="${!cumpleEstandar && tiempoError > 0 ? 'color:#dc2626;' : ''}">${tiempoError} s</b>`);
+                }
+                if (atrasoRitmo !== null && atrasoRitmo !== undefined) {
+                    lineas.push(`Atraso Ritmo: <b>${atrasoRitmo}%</b>`);
+                }
+                if (llegoMeta === false) {
+                    lineas.push(`Meta: <b style="color:#dc2626;">No alcanzada</b>`);
+                }
+                return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
+            }
 
             if (key === 'anticipacion') {
                 const margen = telData.margenError ?? telData.margenMs ?? telData.desviacionMs ?? telData.margen_error_s ?? telData.errorPromedio;
@@ -1134,23 +1259,6 @@
                 lineas.push(`T. Reacción: <b style="${colorMal}">${valMs} ms</b>`);
             }
 
-            if (key === 'palancas') {
-                const m = telData.metricas || telData;
-                const toques = m.toques ?? m.contactos ?? telData.toques ?? telData.roces ?? telData.errores;
-                if (toques !== undefined && toques !== null) {
-                    lineas.push(`Roces/Toques: <b>${toques}</b>`);
-                }
-                if (m.tiempoError !== undefined && m.tiempoError !== null) {
-                    lineas.push(`T. Error Borde: <b>${m.tiempoError} s</b>`);
-                }
-                if (m.porcentajeAtrasoSeguidor !== undefined && m.porcentajeAtrasoSeguidor !== null) {
-                    lineas.push(`Atraso Ritmo: <b>${m.porcentajeAtrasoSeguidor}%</b>`);
-                }
-                if (m.llegoMeta === false) {
-                    lineas.push(`Meta: <b style="color:#dc2626;">No alcanzada</b>`);
-                }
-            }
-
             if (telData.tiempoTotal !== undefined && telData.tiempoTotal !== null) {
                 lineas.push(`Duración: <b>${telData.tiempoTotal} s</b>`);
             }
@@ -1190,12 +1298,9 @@
             const reactimetroMs = telReact
                 ? numVal(telReact.tiempoReaccionMs ?? telReact.tiempo_reaccion_promedio_ms ?? telReact.tiempoReaccion ?? telReact.tiempo ?? telReact.promedioMs)
                 : null;
-            const palancasToques = telPal
-                ? numVal((telPal.metricas && telPal.metricas.toques) ?? telPal.toques ?? telPal.roces ?? telPal.errores)
-                : null;
-            const palancasPct = telPal
-                ? numVal(telPal.efectividad_pct ?? telPal.efectividad ?? telPal.precision ?? telPal.score)
-                : null;
+            const palMetrics = obtenerMetricasPalancas(telPal);
+            const palancasToques = palMetrics.toques;
+            const palancasPct = palMetrics.efectividad;
             const punteoPct = telPunt
                 ? numVal(telPunt.efectividad_pct ?? telPunt.efectividad ?? telPunt.precision ?? telPunt.score)
                 : null;
@@ -1252,7 +1357,7 @@
             }
         }
 
-        async function despacharInformeAutomaticoAPR({ dictamenTexto, folioCert, urlInformeDirecto }) {
+        async function despacharInformeAutomaticoAPR({ dictamenTexto, folioCert, urlInformeDirecto, vigenciaDias, vigenciaEtiqueta }) {
             const banner = document.getElementById('lblBannerDespacho');
             if (esModoInvite) {
                 if (banner) {
@@ -1288,6 +1393,7 @@
                 tipo: 'b2b_dictamen',
                 emailDestino: correoEncargadoAPR,
                 to: correoEncargadoAPR,
+                correo_compra: correoEncargadoAPR,
                 correo_apr: correoEncargadoAPR,
                 soloEncargado: true,
                 evaluacionTipo: 'Evaluación Sensométrica',
@@ -1297,6 +1403,8 @@
                 empresa: safeDecode(rawEmpresa).toUpperCase(),
                 planNombre: `PLAN ${etiquetaPlan} B2B (EVALUACIÓN SENSOMÉTRICA)`,
                 dictamen: dictamenTexto,
+                vigenciaDias,
+                vigenciaEtiqueta,
                 folio: folioCert,
                 linkInforme: urlInformeDirecto,
                 linkAcceso: urlInformeDirecto
@@ -1387,6 +1495,7 @@
             let evaluadosObligatorios = 0;
             let totalObligatoriosPlan = 0;
             let modulosReprobados = [];
+            const modulosEvaluadosParaVigencia = [];
 
             modulosParrilla.forEach(m => {
                 const incluido = esPermitido(m.minPlan);
@@ -1413,6 +1522,7 @@
                     `;
                 } else if (isRendido) {
                     evaluadosObligatorios++;
+                    modulosEvaluadosParaVigencia.push({ key: m.key, telData });
                     const cumpleEstandar = evaluarCumplimientoModulo(m.key, telData);
                     if (!cumpleEstandar) {
                         modulosReprobados.push(m.title.replace(/^\d+\.\s*/, ''));
@@ -1561,6 +1671,8 @@
                 ? evaluadosObligatorios >= cupoDemo
                 : (evaluadosObligatorios >= totalObligatoriosPlan || Boolean(cacheRemotoMeta.dictamenCert));
 
+            const infoVigencia = evaluarVigenciaPorRangos(modulosEvaluadosParaVigencia);
+
             if (esModoInvite) {
                 if (!tsTermino) {
                     tsTermino = String(Math.max(Date.now(), tsInicioNum));
@@ -1650,11 +1762,16 @@
                 boxDictamen.innerHTML = `
                     ✔ DICTAMEN PERICIAL SENSOMÉTRICO: CERTIFICADO APTO PARA OPERACIÓN Y CONDUCCIÓN (${cargoFormateado})
                     <div style="font-size: 0.52rem; font-weight: 600; margin-top: 2px;">
-                        Aptitud sensométrica y sensorial verificada bajo D.S. N° 170 para el cargo de ${cargoFormateado}.
+                        Aptitud sensométrica y sensorial verificada bajo D.S. N° 170 para el cargo de ${cargoFormateado} · Vigencia ${infoVigencia.etiqueta}.
                     </div>
                 `;
-                lblEstadoVigencia.textContent = `VÁLIDO POR 1 AÑO (RECALIBRACIÓN A 6 MESES)`;
-                lblEstadoVigencia.className = "vigencia-green";
+                if (infoVigencia.enRangoAlto) {
+                    lblEstadoVigencia.textContent = `VÁLIDO POR 1 AÑO (365 DÍAS · RANGO ALTO)`;
+                    lblEstadoVigencia.className = "vigencia-green";
+                } else {
+                    lblEstadoVigencia.textContent = `VÁLIDO POR 6 MESES (180 DÍAS · RECALIBRACIÓN)`;
+                    lblEstadoVigencia.className = "vigencia-amber";
+                }
             }
 
             const imgQr = document.getElementById('imgQrVerificacion');
@@ -1669,6 +1786,14 @@
                 urlValidacion.searchParams.set('session', sessionId);
                 urlValidacion.searchParams.set('estado', estadoGlobalQr);
                 urlValidacion.searchParams.set('tipo_eval', 'sensometrica');
+                urlValidacion.searchParams.set('vigenciaDias', String(infoVigencia.vigenciaDias));
+                urlValidacion.searchParams.set('rango_alto', infoVigencia.enRangoAlto ? '1' : '0');
+                if (tsTermino) {
+                    urlValidacion.searchParams.set('fecha_emision', tsTermino);
+                }
+                if (correoEncargadoAPR && correoEncargadoAPR !== 'contacto@sensometrika.com') {
+                    urlValidacion.searchParams.set('correo_compra', correoEncargadoAPR);
+                }
 
                 imgQr.src = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(urlValidacion.toString())}`;
             }
@@ -1681,6 +1806,9 @@
                 registrarEventoInformeSupabase('INFORME_B2B_VISUALIZADO', {
                     folio: folioCert,
                     estado_global: estadoGlobalQr,
+                    vigencia_dias: infoVigencia.vigenciaDias,
+                    vigencia_etiqueta: infoVigencia.etiqueta,
+                    en_rango_alto: infoVigencia.enRangoAlto,
                     sesion_completa: sesionCompleta,
                     evaluados_obligatorios: evaluadosObligatorios,
                     total_obligatorios_plan: totalObligatoriosPlan,
@@ -1700,6 +1828,7 @@
                 localStorage.setItem(`sensometrika_informe_emitido_${cleanRut}`, 'true');
                 localStorage.setItem(`sensometrika_dictamen_estado_${cleanRut}_${sessionId}`, estadoGlobalQr);
                 localStorage.setItem(`sensometrika_dictamen_estado_${cleanRut}`, estadoGlobalQr);
+                localStorage.setItem(`sensometrika_vigencia_dias_${cleanRut}_${sessionId}`, String(infoVigencia.vigenciaDias));
 
                 await guardarCertificadoFolioSupabase({
                     folio: folioCert,
@@ -1733,7 +1862,9 @@
                 despacharInformeAutomaticoAPR({
                     dictamenTexto: dictamenCorreo,
                     folioCert,
-                    urlInformeDirecto: urlInforme.toString()
+                    urlInformeDirecto: urlInforme.toString(),
+                    vigenciaDias: infoVigencia.vigenciaDias,
+                    vigenciaEtiqueta: infoVigencia.etiqueta
                 });
             }
         });
