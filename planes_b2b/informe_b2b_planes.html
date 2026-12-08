@@ -752,8 +752,10 @@
 
                             const modKey = mapearCodigoRemotoAModulo(modCode);
                             if (modKey) {
+                                const promedioNormalizado = m.promedioMs ?? m.promedio_ms ?? m.tiempoReaccionMs ?? m.tiempo_reaccion_promedio_ms ?? m.tiempoReaccion ?? m.tiempo;
                                 const payloadMod = {
                                     ...m,
+                                    ...(promedioNormalizado !== undefined ? { promedioMs: promedioNormalizado, tiempoReaccionMs: promedioNormalizado } : {}),
                                     aprobado: m.aprobado !== undefined ? m.aprobado : (m.approved !== undefined ? m.approved : r.is_valid_test),
                                     session: m.session_id || sessionId
                                 };
@@ -801,8 +803,9 @@
                         }
                         if (cert.reactimetro_ms !== null && cert.reactimetro_ms !== undefined && !cacheRemotoModulos.reactimetro) {
                             cacheRemotoModulos.reactimetro = {
+                                promedioMs: cert.reactimetro_ms,
                                 tiempoReaccionMs: cert.reactimetro_ms,
-                                aprobado: Number(cert.reactimetro_ms) <= 400
+                                aprobado: Number(cert.reactimetro_ms) > 0 && Number(cert.reactimetro_ms) <= 650
                             };
                         }
                         if ((cert.palancas_toques !== null || cert.palancas_pct !== null) && !cacheRemotoModulos.palancas) {
@@ -920,6 +923,19 @@
             if (v === undefined || v === null || v === '') return null;
             const parsed = parseFloat(String(v).replace(/[^0-9.-]/g, ''));
             return isNaN(parsed) ? null : parsed;
+        }
+
+        function obtenerTiempoReaccionMs(telData) {
+            if (!telData || typeof telData !== 'object') return null;
+            const m = (telData.metricas && typeof telData.metricas === 'object') ? telData.metricas : {};
+            const t = (telData.telemetria && typeof telData.telemetria === 'object') ? telData.telemetria : {};
+            return numVal(
+                telData.promedioMs ?? telData.promedio_ms ??
+                telData.tiempoReaccionMs ?? telData.tiempo_reaccion_promedio_ms ??
+                telData.tiempoReaccion ?? telData.tiempo ?? telData.promedio ??
+                m.promedioMs ?? m.promedio_ms ?? m.tiempoReaccionMs ?? m.tiempo_reaccion_promedio_ms ?? m.tiempoReaccion ?? m.tiempo ??
+                t.promedioMs ?? t.promedio_ms ?? t.tiempoReaccionMs ?? t.tiempo_reaccion_promedio_ms ?? t.tiempoReaccion ?? t.tiempo
+            );
         }
 
         function obtenerMetricasPalancas(telData) {
@@ -1040,8 +1056,14 @@
 
             switch (key) {
                 case 'reactimetro': {
-                    const ms = numVal(telData.tiempoReaccionMs ?? telData.tiempo_reaccion_promedio_ms ?? telData.tiempoReaccion ?? telData.tiempo ?? telData.promedioMs);
-                    if (ms !== null) return ms > 0 && ms <= 400;
+                    const ms = obtenerTiempoReaccionMs(telData);
+                    const om = numVal(telData.omisiones ?? telData.no_freno);
+                    const errAm = numVal(telData.errorAmarillo ?? telData.error_amarillo);
+                    if (ms !== null) {
+                        const okOm = om === null ? true : om <= 1;
+                        const okAm = errAm === null ? true : errAm <= 1;
+                        return ms > 0 && ms <= 650 && okOm && okAm;
+                    }
                     return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
                 }
                 case 'palancas': {
@@ -1138,8 +1160,10 @@
                 }
 
                 if (key === 'reactimetro') {
-                    const ms = numVal(telData.tiempoReaccionMs ?? telData.tiempo_reaccion_promedio_ms ?? telData.tiempoReaccion ?? telData.tiempo ?? telData.promedioMs);
-                    if (ms === null || ms <= 0 || ms > 280) {
+                    const ms = obtenerTiempoReaccionMs(telData);
+                    const om = numVal(telData.omisiones ?? telData.no_freno) ?? 0;
+                    const errAm = numVal(telData.errorAmarillo ?? telData.error_amarillo) ?? 0;
+                    if (ms === null || ms <= 0 || ms > 280 || om > 0 || errAm > 0) {
                         return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
                     }
                 } else if (key === 'palancas') {
@@ -1183,6 +1207,27 @@
 
             const lineas = [];
             const colorMal = cumpleEstandar ? '' : 'color:#dc2626;';
+
+            if (key === 'reactimetro') {
+                const ms = obtenerTiempoReaccionMs(telData);
+                const om = telData.omisiones ?? telData.no_freno;
+                const errAm = telData.errorAmarillo ?? telData.error_amarillo;
+                const ant = telData.anticipaciones;
+
+                if (ms !== null && ms !== undefined) {
+                    lineas.push(`Latencia Prom.: <b style="${ms > 650 ? 'color:#dc2626;' : colorMal}">${ms} ms</b>`);
+                }
+                if (om !== undefined && om !== null) {
+                    lineas.push(`Omisiones: <b style="${numVal(om) > 1 ? 'color:#dc2626;' : ''}">${om}</b>`);
+                }
+                if (errAm !== undefined && errAm !== null) {
+                    lineas.push(`Err. Amarillo: <b style="${numVal(errAm) > 1 ? 'color:#dc2626;' : ''}">${errAm}</b>`);
+                }
+                if (ant !== undefined && ant !== null && numVal(ant) > 0) {
+                    lineas.push(`Anticipaciones: <b>${ant}</b>`);
+                }
+                return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
+            }
 
             if (key === 'palancas') {
                 const { efectividad, toques, tiempoError, atrasoRitmo, llegoMeta } = obtenerMetricasPalancas(telData);
@@ -1254,7 +1299,7 @@
                 return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
             }
 
-            const valMs = telData.tiempo_reaccion_promedio_ms ?? telData.tiempoReaccionMs ?? telData.tiempoReaccion ?? telData.promedioMs ?? (key === 'reactimetro' ? telData.tiempo : undefined);
+            const valMs = obtenerTiempoReaccionMs(telData);
             if (valMs !== undefined && valMs !== null) {
                 lineas.push(`T. Reacción: <b style="${colorMal}">${valMs} ms</b>`);
             }
@@ -1295,9 +1340,7 @@
             const telEst = obtenerTelemetriaModulo('estereopsis');
             const telMem = obtenerTelemetriaModulo('memoria_trabajo');
 
-            const reactimetroMs = telReact
-                ? numVal(telReact.tiempoReaccionMs ?? telReact.tiempo_reaccion_promedio_ms ?? telReact.tiempoReaccion ?? telReact.tiempo ?? telReact.promedioMs)
-                : null;
+            const reactimetroMs = obtenerTiempoReaccionMs(telReact);
             const palMetrics = obtenerMetricasPalancas(telPal);
             const palancasToques = palMetrics.toques;
             const palancasPct = palMetrics.efectividad;
@@ -1473,7 +1516,7 @@
             }
 
             const modulosParrilla = [
-                { key: 'reactimetro', title: '1. Reactímetro Simple ⚡', est: 'Reacción ≤ 400ms', minPlan: 'BASICO' },
+                { key: 'reactimetro', title: '1. Reactímetro Simple ⚡', est: 'Reacción ≤ 650ms', minPlan: 'BASICO' },
                 { key: 'palancas', title: '2. Test Palancas Bimanual 🕹️', est: 'Efectividad ≥ 75%', minPlan: 'BASICO' },
                 { key: 'punteo', title: '3. Punteo Viso-Motriz 🎯', est: 'Efectividad ≥ 80%', minPlan: 'BASICO' },
                 { key: 'audicion', title: '4. Tamizaje Auditivo 🔊', est: 'Tonal conversacional', minPlan: 'PLUS' },
