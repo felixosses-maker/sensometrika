@@ -840,6 +840,10 @@
         try { return JSON.parse(raw); } catch (e) { return null; }
       }
 
+      function sanitizarParteClave(val) {
+        return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
+      }
+
       const consolaEmpresa = parseJsonSafe(localStorage.getItem("smk_psico_consola_empresa")) || {};
       const planEmpresa = parseJsonSafe(localStorage.getItem("sensometrika_plan_empresa")) || {};
       const usuarioSesion = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
@@ -873,6 +877,12 @@
       );
       const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
 
+      const modeParam = (urlParams.get("mode") || usuarioSesion.mode || "b2b").trim();
+      const planParam = (urlParams.get("plan") || usuarioSesion.plan || "").trim();
+      const ordenParam = (urlParams.get("orden") || usuarioSesion.orden || "").trim();
+      const blocksParam = (urlParams.get("blocks") || usuarioSesion.blocks || "").trim();
+      const maxModParam = (urlParams.get("max_mod") || usuarioSesion.max_mod || "").trim();
+
       const rawSession = urlParams.get("session")
         || inviteIdParam
         || localStorage.getItem("sensometrika_session_activa")
@@ -888,12 +898,26 @@
         sessionId = sessionId.replace(/^SESION_B2B_/, "SESION_PSICO_");
       }
 
+      const planScope = sanitizarParteClave(
+        [modeParam, planParam, ordenParam, blocksParam, maxModParam]
+          .filter(Boolean)
+          .join("_") || "DEFAULT"
+      );
+
       const sesionesCandidatas = Array.from(new Set([
         rawSession,
         sessionId,
         localStorage.getItem("sensometrika_session_activa"),
         localStorage.getItem(`sensometrika_active_session_${cleanRut}`)
       ].filter(Boolean)));
+
+      const scopesCandidatos = Array.from(new Set(
+        sesionesCandidatas.flatMap((sKey) => [
+          sKey,
+          `${planScope}_${sanitizarParteClave(sKey)}`,
+          `b2b_DEFAULT_${sanitizarParteClave(sKey)}`
+        ])
+      ));
 
       const rutCandidatos = Array.from(new Set([cleanRut, "SINRUT", "SRUT"].filter(Boolean)));
 
@@ -943,9 +967,11 @@
 
       function extraerMetricasDeRegistro(rawObj) {
         if (!rawObj || typeof rawObj !== "object") return null;
-        const inner = (rawObj.metricas && typeof rawObj.metricas === "object")
-          ? { ...rawObj.metricas, ...rawObj }
-          : rawObj;
+        const inner = (rawObj.resumen && typeof rawObj.resumen === "object")
+          ? { ...rawObj.resumen, ...rawObj }
+          : (rawObj.metricas && typeof rawObj.metricas === "object")
+            ? { ...rawObj.metricas, ...rawObj }
+            : rawObj;
         const esCompleto =
           inner.estado === "completado" ||
           inner.completado === true ||
@@ -969,11 +995,11 @@
 
       function leerModuloSesion(modId) {
         for (const rKey of rutCandidatos) {
-          for (const sKey of sesionesCandidatas) {
-            const p1 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${sKey}_modulo_${modId}`)));
+          for (const scKey of scopesCandidatos) {
+            const p1 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulo_${modId}`)));
             if (p1) return p1;
 
-            const p2 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${modId}_${rKey}_${sKey}`)));
+            const p2 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${modId}_${rKey}_${scKey}`)));
             if (p2) return p2;
           }
           const p3 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${modId}_${rKey}`)));
@@ -993,14 +1019,14 @@
 
       function estaMarcadoEnSesion(modId) {
         for (const rKey of rutCandidatos) {
-          for (const sKey of sesionesCandidatas) {
-            const rendidos = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${sKey}_modulos_rendidos`));
+          for (const scKey of scopesCandidatos) {
+            const rendidos = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulos_rendidos`));
             if (rendidos && rendidos[modId] === true) return true;
 
-            const mapSes = parseJsonSafe(localStorage.getItem(`sensometrika_modulos_ejecutados_${rKey}_${sKey}`));
+            const mapSes = parseJsonSafe(localStorage.getItem(`sensometrika_modulos_ejecutados_${rKey}_${scKey}`));
             if (mapSes && mapSes[modId] === true) return true;
 
-            if (localStorage.getItem(`sensometrika_${modId}_${rKey}_${sKey}`) === "true") return true;
+            if (localStorage.getItem(`sensometrika_${modId}_${rKey}_${scKey}`) === "true") return true;
           }
           if (localStorage.getItem(`sensometrika_${modId}_${rKey}`) === "true") return true;
         }
@@ -1012,7 +1038,7 @@
       const palData = leerModuloSesion("palancas");
       const puntData = leerModuloSesion("punteo");
       const vigData = leerModuloSesion("vigilancia");
-      const dualData = leerModuloSesion("cargadual");
+      const dualData = leerModuloSesion("cargadual") || leerModuloSesion("carga_dual");
       const testData = leerModuloSesion("test_factores") || leerModuloSesion("factores_humanos");
 
       function normalizarPerfilCargo(raw) {
@@ -1051,8 +1077,8 @@
 
       const identidadGuardada = (() => {
         for (const rKey of rutCandidatos) {
-          for (const sKey of sesionesCandidatas) {
-            const idObj = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${sKey}_identidad`));
+          for (const scKey of scopesCandidatos) {
+            const idObj = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_identidad`));
             if (idObj) return idObj;
           }
         }
@@ -1080,8 +1106,8 @@
         const qLat = parseInt(urlParams.get("latenciaMs") || "0", 10);
         if (qLat > 0) return qLat;
         for (const rKey of rutCandidatos) {
-          for (const sKey of sesionesCandidatas) {
-            const sLat = parseInt(localStorage.getItem(`smk_psicosensometrico_${rKey}_${sKey}_latencia_ms`) || "0", 10);
+          for (const scKey of scopesCandidatos) {
+            const sLat = parseInt(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_latencia_ms`) || "0", 10);
             if (sLat > 0) return sLat;
           }
         }
@@ -1111,11 +1137,11 @@
           sesionObj?.biometria?.[`cp${num}`]
         ];
         for (const rKey of rutCandidatos) {
-          for (const sKey of sesionesCandidatas) {
+          for (const scKey of scopesCandidatos) {
             candidatos.push(
-              parseJsonSafe(localStorage.getItem(`sensometrika_cp_${rKey}_${sKey}_cp${num}`)),
-              parseJsonSafe(localStorage.getItem(`sensometrika_cp_palancas_${rKey}_${sKey}`)),
-              parseJsonSafe(localStorage.getItem(`sensometrika_foto_${rKey}_${sKey}`))
+              parseJsonSafe(localStorage.getItem(`sensometrika_cp_${rKey}_${scKey}_cp${num}`)),
+              parseJsonSafe(localStorage.getItem(`sensometrika_cp_palancas_${rKey}_${scKey}`)),
+              parseJsonSafe(localStorage.getItem(`sensometrika_foto_${rKey}_${scKey}`))
             );
           }
           candidatos.push(
@@ -1153,8 +1179,8 @@
           usuarioSesion?.firma
         ];
         for (const rKey of rutCandidatos) {
-          for (const sKey of sesionesCandidatas) {
-            candidatos.push(localStorage.getItem(`sensometrika_firma_${rKey}_${sKey}`));
+          for (const scKey of scopesCandidatos) {
+            candidatos.push(localStorage.getItem(`sensometrika_firma_${rKey}_${scKey}`));
           }
         }
         for (const item of candidatos) {
@@ -1245,7 +1271,7 @@
       }
 
       function normalizarModulo(nombreModulo, modId, data) {
-        const completado = Boolean(data) || estaMarcadoEnSesion(modId);
+        const completado = Boolean(data) || estaMarcadoEnSesion(modId) || (modId === "cargadual" && estaMarcadoEnSesion("carga_dual"));
         if (!completado && !data) {
           return {
             nombre: nombreModulo,
@@ -1868,11 +1894,17 @@
         if (!paramsVolver.get("cargo") && cargo) paramsVolver.set("cargo", cargo);
         if (!paramsVolver.get("perfilCargo") && perfilCargoDetectado) paramsVolver.set("perfilCargo", perfilCargoDetectado);
         if (!paramsVolver.get("empresa") && empresa) paramsVolver.set("empresa", empresa);
+        if (!paramsVolver.get("mode") && modeParam) paramsVolver.set("mode", modeParam);
+        if (!paramsVolver.get("plan") && planParam) paramsVolver.set("plan", planParam);
+        if (!paramsVolver.get("orden") && ordenParam) paramsVolver.set("orden", ordenParam);
+        if (!paramsVolver.get("blocks") && blocksParam) paramsVolver.set("blocks", blocksParam);
+        if (!paramsVolver.get("max_mod") && maxModParam) paramsVolver.set("max_mod", maxModParam);
         if (correoEncargado && !paramsVolver.get("correo_apr")) paramsVolver.set("correo_apr", correoEncargado);
         if (esModoInvite && !paramsVolver.get("mode")) paramsVolver.set("mode", "invite");
         if (inviteIdParam && !paramsVolver.get("invite_id")) paramsVolver.set("invite_id", inviteIdParam);
 
-        window.location.href = `menu.html?${paramsVolver.toString()}`;
+        const destinoMenu = urlParams.get("returnMenu") || (modeParam === "b2b" ? "menu_b2b.html" : "menu.html");
+        window.location.href = `${destinoMenu}?${paramsVolver.toString()}`;
       }
 
       document.getElementById("btnVolverMenu").addEventListener("click", volverMenuBase);

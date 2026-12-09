@@ -520,13 +520,27 @@
             urlParams.get('flujo') === 'demo' ||
             modeParam === 'demo' ||
             localStorage.getItem('sensometrika_flujo_demo_activo') === 'true';
-        const claveModulo = urlParams.get('modulo') || 'cargadual';
+        const claveModulo = urlParams.get('modulo') || 'carga_dual';
 
-        let datosUsuario = {};
-        try { datosUsuario = JSON.parse(localStorage.getItem('sensometrika_datos_usuario')) || {}; } catch(e){}
+        function parseJsonSafe(raw) {
+            if (!raw) return null;
+            try { return JSON.parse(raw); } catch (e) { return null; }
+        }
+
+        function sanitizarParteClave(val) {
+            return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
+        }
+
+        let datosUsuario = parseJsonSafe(localStorage.getItem('sensometrika_datos_usuario')) || {};
         const rutEvaluado = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || 'GENERICO';
         const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || 'GENERICO';
         const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `SESION_${cleanRut}_${Date.now()}`;
+        const planParam = (urlParams.get('plan') || '').trim();
+        const ordenParam = (urlParams.get('orden') || '').trim();
+        const blocksParam = (urlParams.get('blocks') || '').trim();
+        const maxModParam = (urlParams.get('max_mod') || '').trim();
+        const planScope = sanitizarParteClave([modeParam, planParam, ordenParam, blocksParam, maxModParam].filter(Boolean).join('_') || 'DEFAULT');
+        const runScope = `${cleanRut || 'SINRUT'}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
         const perfilCargoRaw = (
             urlParams.get('perfilCargo') ||
@@ -558,8 +572,96 @@
             return mapa[codigo] || codigo;
         }
 
+        const PERFILES_CARGA_DUAL = {
+            conductor_bus_interurbano: {
+                anchoRuta: 92,
+                velocidadCabina: 4.4,
+                ampCurva: 68,
+                velCurva: 0.032,
+                targetDelayBase: 1650,
+                targetDelayJitter: 1500,
+                audioDelayBase: 2900,
+                audioDelayJitter: 2600,
+                minPrecisionPct: 75,
+                minBlancosPct: 60,
+                maxAudioMs: 540,
+                enfoque: 'carril sostenido en ruta, vigilancia de eventos laterales y alerta auditiva'
+            },
+            operador: {
+                anchoRuta: 82,
+                velocidadCabina: 4.8,
+                ampCurva: 74,
+                velCurva: 0.036,
+                targetDelayBase: 1450,
+                targetDelayJitter: 1350,
+                audioDelayBase: 2700,
+                audioDelayJitter: 2400,
+                minPrecisionPct: 78,
+                minBlancosPct: 65,
+                maxAudioMs: 520,
+                enfoque: 'precisión motriz fina bajo carga simultánea y respuesta a alertas'
+            },
+            supervisor: {
+                anchoRuta: 96,
+                velocidadCabina: 4.2,
+                ampCurva: 60,
+                velCurva: 0.028,
+                targetDelayBase: 1550,
+                targetDelayJitter: 1450,
+                audioDelayBase: 2600,
+                audioDelayJitter: 2300,
+                minPrecisionPct: 74,
+                minBlancosPct: 60,
+                maxAudioMs: 510,
+                enfoque: 'consistencia atencional, discriminación de señales y control de impulsos'
+            },
+            conductor: {
+                anchoRuta: 95,
+                velocidadCabina: 4.5,
+                ampCurva: 65,
+                velCurva: 0.030,
+                targetDelayBase: 1800,
+                targetDelayJitter: 1800,
+                audioDelayBase: 3500,
+                audioDelayJitter: 3200,
+                minPrecisionPct: 70,
+                minBlancosPct: 55,
+                maxAudioMs: 580,
+                enfoque: 'estabilidad en ruta, atención dividida y tiempo de reacción auditiva'
+            },
+            brigadista: {
+                anchoRuta: 95,
+                velocidadCabina: 4.5,
+                ampCurva: 65,
+                velCurva: 0.030,
+                targetDelayBase: 1800,
+                targetDelayJitter: 1800,
+                audioDelayBase: 3500,
+                audioDelayJitter: 3200,
+                minPrecisionPct: 70,
+                minBlancosPct: 55,
+                maxAudioMs: 580,
+                enfoque: 'atención sostenida y respuesta oportuna ante señales de alerta'
+            },
+            general: {
+                anchoRuta: 95,
+                velocidadCabina: 4.5,
+                ampCurva: 65,
+                velCurva: 0.030,
+                targetDelayBase: 1800,
+                targetDelayJitter: 1800,
+                audioDelayBase: 3500,
+                audioDelayJitter: 3200,
+                minPrecisionPct: 70,
+                minBlancosPct: 55,
+                maxAudioMs: 580,
+                enfoque: 'coordinación dual y respuesta auditiva'
+            }
+        };
+
         const perfilCargo = normalizarPerfilCargo(perfilCargoRaw);
-        lblPerfilCargo.textContent = `Cargo: ${etiquetaPerfilCargo(perfilCargo)}`;
+        const cfgCargo = PERFILES_CARGA_DUAL[perfilCargo] || PERFILES_CARGA_DUAL.general;
+        lblPerfilCargo.textContent = `Cargo: ${etiquetaPerfilCargo(perfilCargo)} · ≥${cfgCargo.minPrecisionPct}% ruta`;
 
         const latenciaHardware = parseInt(localStorage.getItem('sensometrika_latencia_ms') || '0', 10);
 
@@ -576,6 +678,20 @@
             localStorage.setItem(`sensometrika_demo_completado_${claveModulo}_${cleanRut}_${sessionId}`, 'true');
         }
 
+        function marcarCompletadoOficialEnMenu(registroData) {
+            const modIdMenu = 'carga_dual';
+            localStorage.setItem(`smk_psicosensometrico_${runScope}_modulo_${modIdMenu}`, JSON.stringify({
+                estado: 'completado',
+                completado: true,
+                timestamp: registroData.timestamp,
+                resumen: registroData
+            }));
+            const rendidosKey = `smk_psicosensometrico_${runScope}_modulos_rendidos`;
+            const rendidosActual = parseJsonSafe(localStorage.getItem(rendidosKey)) || {};
+            rendidosActual[modIdMenu] = true;
+            localStorage.setItem(rendidosKey, JSON.stringify(rendidosActual));
+        }
+
         function resolverDestinoCargaDual() {
             const returnUrlParam = urlParams.get('returnUrl');
             if (returnUrlParam) {
@@ -590,7 +706,7 @@
                 return `demo_empresa/demo_menu_b2b.html?${paramsSalida.toString()}`;
             }
 
-            const menuDestino = esB2B ? 'menu_B2B.html' : 'menu_B2C.html';
+            const menuDestino = esB2B ? 'menu_b2b.html' : 'menu_B2C.html';
             return `${menuDestino}?${paramsSalida.toString()}`;
         }
 
@@ -612,12 +728,12 @@
         let timerInterval = null;
 
         // TAREA 1: RUTA Y CABINA
-        let jugador = { x: 200, y: 250, radio: 11, velocidad: 4.5 };
+        let jugador = { x: 200, y: 250, radio: 11, velocidad: cfgCargo.velocidadCabina };
         let teclas = { left: false, right: false };
         let framesEnRuta = 0;
         let framesTotales = 0;
         let centroRutaX = 200;
-        let anchoRuta = 95;
+        let anchoRuta = cfgCargo.anchoRuta;
         let desvioCurva = 0;
 
         // TAREA 2: TARGETS MOUSE / TOUCH
@@ -825,6 +941,8 @@
             tonoActivoTipo = null;
             tonoInicioMs = 0;
             objetivos = [];
+            anchoRuta = cfgCargo.anchoRuta;
+            jugador.velocidad = cfgCargo.velocidadCabina;
 
             jugador.x = canvas.width / 2;
             jugador.y = canvas.height - 40;
@@ -852,7 +970,8 @@
             clearTimeout(timerObjetivos);
             if (!simulacionActiva) return;
 
-            const delay = (faseActual === 'DEMO' ? 1400 : 1800) + Math.random() * 1800;
+            const factorDemo = faseActual === 'DEMO' ? 0.8 : 1;
+            const delay = (cfgCargo.targetDelayBase * factorDemo) + Math.random() * cfgCargo.targetDelayJitter;
             timerObjetivos = setTimeout(() => {
                 if (!simulacionActiva) return;
 
@@ -873,7 +992,8 @@
             clearTimeout(timerAudio);
             if (!simulacionActiva) return;
 
-            const delay = (faseActual === 'DEMO' ? 2200 : 3500) + Math.random() * 3200;
+            const factorDemo = faseActual === 'DEMO' ? 0.7 : 1;
+            const delay = (cfgCargo.audioDelayBase * factorDemo) + Math.random() * cfgCargo.audioDelayJitter;
             timerAudio = setTimeout(() => {
                 if (!simulacionActiva) return;
 
@@ -952,8 +1072,8 @@
             if (teclas.left && jugador.x > 30) jugador.x -= jugador.velocidad;
             if (teclas.right && jugador.x < canvas.width - 30) jugador.x += jugador.velocidad;
 
-            desvioCurva += 0.03;
-            centroRutaX = (canvas.width / 2) + Math.sin(desvioCurva) * 65;
+            desvioCurva += cfgCargo.velCurva;
+            centroRutaX = (canvas.width / 2) + Math.sin(desvioCurva) * cfgCargo.ampCurva;
 
             framesTotales++;
             const limiteIzq = centroRutaX - (anchoRuta / 2);
@@ -1044,13 +1164,16 @@
                     "CALIBRACIÓN DEMO COMPLETADA",
                     `Fase de práctica finalizada.<br>` +
                     `Precisión de referencia: <b>${pctPrecision}%</b> | Blancos: <b>${blancosImpactados}/${blancosAparecidos}</b><br><br>` +
-                    `A continuación podrás iniciar la <b>Evaluación Oficial (60s)</b> en este mismo módulo.`,
+                    `A continuación podrás iniciar la <b>Evaluación Oficial (60s)</b> calibrada para <b>${etiquetaPerfilCargo(perfilCargo)}</b>.`,
                     () => { sincronizarEstadoFaseUI(); }
                 );
                 return;
             }
 
-            let aprobado = (pctPrecision >= 70) && (pctBlancos >= 55) && (promAudioNeto <= 580 || tiemposAudioNetos.length === 0);
+            const aprobado =
+                (pctPrecision >= cfgCargo.minPrecisionPct) &&
+                (pctBlancos >= cfgCargo.minBlancosPct) &&
+                (promAudioNeto <= cfgCargo.maxAudioMs || tiemposAudioNetos.length === 0);
 
             const registroData = {
                 timestamp: new Date().toISOString(),
@@ -1058,6 +1181,11 @@
                 sessionId,
                 perfilCargo,
                 rol_cargo: perfilCargo,
+                umbralesCargo: {
+                    minPrecisionPct: cfgCargo.minPrecisionPct,
+                    minBlancosPct: cfgCargo.minBlancosPct,
+                    maxAudioMs: cfgCargo.maxAudioMs
+                },
                 bimanual_tracking_pct: pctPrecision,
                 target_click_pct: pctBlancos,
                 blancos_impactados: blancosImpactados,
@@ -1076,6 +1204,7 @@
             simulacionOficialBloqueada = true;
             localStorage.setItem(`sensometrika_last_cargadual_${cleanRut}`, JSON.stringify(registroData));
             localStorage.setItem(`sensometrika_last_cargadual_${cleanRut}_${sessionId}`, JSON.stringify(registroData));
+            marcarCompletadoOficialEnMenu(registroData);
             sincronizarEstadoFaseUI();
 
             if (esFlujoDemo) {
@@ -1085,9 +1214,9 @@
             mostrarModal(
                 aprobado ? "✓ ACREDITACIÓN CARGA DUAL APROBADA" : "⚠️ EVALUACIÓN CON OBSERVACIONES",
                 `Perfil Evaluado: <b>${etiquetaPerfilCargo(perfilCargo)}</b><br>` +
-                `Precisión en Ruta: <b>${pctPrecision}%</b><br>` +
-                `Aciertos Blancos: <b>${blancosImpactados} de ${blancosAparecidos} (${pctBlancos}%)</b><br>` +
-                `Reacción Audio Agudo: <b>${promAudioNeto > 0 ? promAudioNeto + ' ms' : 'Sin datos'}</b> <span style="font-size:0.75rem; color:#94a3b8;">(Compensación sensor: ${latenciaHardware} ms)</span><br>` +
+                `Precisión en Ruta: <b>${pctPrecision}%</b> <span style="font-size:0.75rem; color:#94a3b8;">(Umbral: ≥${cfgCargo.minPrecisionPct}%)</span><br>` +
+                `Aciertos Blancos: <b>${blancosImpactados} de ${blancosAparecidos} (${pctBlancos}%)</b> <span style="font-size:0.75rem; color:#94a3b8;">(Umbral: ≥${cfgCargo.minBlancosPct}%)</span><br>` +
+                `Reacción Audio Agudo: <b>${promAudioNeto > 0 ? promAudioNeto + ' ms' : 'Sin datos'}</b> <span style="font-size:0.75rem; color:#94a3b8;">(Límite: ≤${cfgCargo.maxAudioMs} ms · Comp: ${latenciaHardware} ms)</span><br>` +
                 `Falsas Alarmas / Omisiones Audio: <b>${falsasAlarmasAudio} / ${omisionesAudio}</b><br>` +
                 `Distancia Telemétrica: <b>${distanciaMedidaCm} cm</b><br><br>` +
                 `<b>Dictamen Pericial:</b> ${aprobado ? '<b style="color:#10b981">Apto Alta Exigencia Operativa</b>' : '<b style="color:#ef4444">Requiere Reevaluación en Gabinete</b>'}`,
@@ -1107,7 +1236,8 @@
 
         document.getElementById('btnInfo').addEventListener('click', () => {
             mostrarModal("¿CÓMO FUNCIONA LA CARGA COGNITIVA DUAL?",
-                "Incluye <b>1 Demo de calibración (12s)</b> previa a la <b>Evaluación Oficial (60s)</b> y exige mantener distancia de <b>45 a 65 cm</b>:<br>" +
+                `Cargo activo: <b>${etiquetaPerfilCargo(perfilCargo)}</b> (${cfgCargo.enfoque}).<br>` +
+                `Incluye <b>1 Demo de calibración (12s)</b> previa a la <b>Evaluación Oficial (60s)</b> y exige mantener distancia de <b>45 a 65 cm</b>:<br>` +
                 "1. <b>Mover Cabina:</b> Pulsa ◄ / ► en smartphone o teclas A/D / Flechas en PC.<br>" +
                 "2. <b>Impactar Blancos:</b> Toca o haz clic sobre los círculos rojos.<br>" +
                 "3. <b>Audio:</b> Pulsa 🔔 ALERTA o Barra Espaciadora sólo al escuchar el tono <b>AGUDO</b>.");

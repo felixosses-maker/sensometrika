@@ -464,6 +464,11 @@
       filter: brightness(1.06);
     }
 
+    .btn-submit:disabled {
+      opacity: 0.7;
+      cursor: wait;
+    }
+
     .resultado-box {
       display: none;
       flex-direction: column;
@@ -572,8 +577,11 @@
     <section class="eval-card">
       <button type="button" id="btnGuardarTest" class="btn-submit">Guardar Evaluación y Volver al Menú →</button>
       <div class="resultado-box" id="boxResultado">
-        <div class="grupo-titulo">Resumen Orientativo Registrado</div>
+        <div class="grupo-titulo">Resumen Orientativo Registrado · Redirigiendo al menú...</div>
         <div class="metrics-grid-3" id="gridResumen"></div>
+        <a href="../menu_b2b.html" id="btnIrMenuDirecto" class="btn-submit" style="display:flex;align-items:center;justify-content:center;text-decoration:none;background:var(--blue-btn);">
+          Volver ahora al Menú Psicosensométrico →
+        </a>
       </div>
       <p class="aviso-legal">
         Evaluación orientativa de factores humanos y conducta operacional para apoyo preventivo en el entorno psicosensométrico; no constituye diagnóstico clínico ni peritaje médico.
@@ -606,6 +614,10 @@
         try { return JSON.parse(raw); } catch (e) { return null; }
       }
 
+      function sanitizarParteClave(val) {
+        return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
+      }
+
       const usrGuardado = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"))
         || parseJsonSafe(localStorage.getItem("sensometrika_datos_usuario"))
         || {};
@@ -616,10 +628,28 @@
       const cargo = decodeURIComponent(urlParams.get("cargo") || usrGuardado.cargo || localStorage.getItem("sensometrika_cargo") || "Conductor Vehículo Liviano");
       const empresa = decodeURIComponent(urlParams.get("empresa") || usrGuardado.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "Empresa Mandante");
       const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
-      const sessionId = urlParams.get("session")
+
+      const modeEfectivo = (urlParams.get("mode") || usrGuardado.mode || "b2b").trim();
+      const planEfectivo = (urlParams.get("plan") || usrGuardado.plan || "").trim();
+      const ordenEfectiva = (urlParams.get("orden") || usrGuardado.orden || "").trim();
+      const blocksEfectivos = (urlParams.get("blocks") || usrGuardado.blocks || "").trim();
+      const maxModEfectivo = (urlParams.get("max_mod") || usrGuardado.max_mod || "").trim();
+      const inviteIdParam = (urlParams.get("invite_id") || "").trim();
+      const correoAprEfectivo = (urlParams.get("correo_apr") || urlParams.get("correoEncargado") || usrGuardado.correo_apr || "").trim();
+      const cuposEfectivo = (urlParams.get("cupos") || usrGuardado.cupos || "").trim();
+
+      const sessionId = (urlParams.get("session") || "").trim()
+        || inviteIdParam
         || usrGuardado.session
         || localStorage.getItem("smk_psicosensometrico_session_activa")
-        || `SESION_PSICO_${cleanRut || "EVAL"}_LOCAL`;
+        || `SESION_PSICO_${cleanRut || "SINRUT"}_${sanitizarParteClave([modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos].filter(Boolean).join("_") || "UNICA")}`;
+
+      const planScope = sanitizarParteClave(
+        [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
+          .filter(Boolean)
+          .join("_") || "DEFAULT"
+      );
+      const runScope = `${cleanRut || "SINRUT"}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
       const perfilRaw = [
         urlParams.get("perfilCargo"),
@@ -670,6 +700,7 @@
             modality_code: "PSICOSENSOMETRICO_B2B",
             metrics: {
               session_id: sessionId,
+              run_scope: runScope,
               perfil_cargo: perfilCargo,
               cargo,
               ...metrics
@@ -872,16 +903,30 @@
       document.getElementById("lblBadgePerfil").textContent = `Perfil: ${PERFILES_META[perfilCargo].etiqueta}`;
       document.getElementById("lblDescripcionCargo").textContent = PERFILES_META[perfilCargo].desc;
 
-      const qsMenu = new URLSearchParams({
-        env: "psicosensometrico",
-        nombre,
-        rut,
-        cargo,
-        empresa,
-        perfilCargo,
-        session: sessionId
-      });
-      document.getElementById("btnVolverMenu").href = `../menu_b2b.html?${qsMenu.toString()}`;
+      function construirUrlRetornoMenu() {
+        const params = new URLSearchParams(window.location.search);
+        params.delete("modulo");
+        params.set("env", "psicosensometrico");
+        if (!params.get("nombre") && nombre) params.set("nombre", nombre);
+        if (!params.get("rut") && rut && rut !== "--") params.set("rut", rut);
+        if (!params.get("cargo") && cargo) params.set("cargo", cargo);
+        if (!params.get("empresa") && empresa) params.set("empresa", empresa);
+        if (!params.get("perfilCargo") && perfilCargo) params.set("perfilCargo", perfilCargo);
+        if (!params.get("session") && sessionId) params.set("session", sessionId);
+        if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
+        if (!params.get("plan") && planEfectivo) params.set("plan", planEfectivo);
+        if (!params.get("orden") && ordenEfectiva) params.set("orden", ordenEfectiva);
+        if (!params.get("blocks") && blocksEfectivos) params.set("blocks", blocksEfectivos);
+        if (!params.get("max_mod") && maxModEfectivo) params.set("max_mod", maxModEfectivo);
+        if (!params.get("correo_apr") && correoAprEfectivo) params.set("correo_apr", correoAprEfectivo);
+        if (!params.get("invite_id") && inviteIdParam) params.set("invite_id", inviteIdParam);
+        if (!params.get("cupos") && cuposEfectivo) params.set("cupos", cuposEfectivo);
+        return `../menu_b2b.html?${params.toString()}`;
+      }
+
+      const urlMenuDestino = construirUrlRetornoMenu();
+      document.getElementById("btnVolverMenu").href = urlMenuDestino;
+      document.getElementById("btnIrMenuDirecto").href = urlMenuDestino;
 
       const formEl = document.getElementById("formCuestionario");
 
@@ -967,7 +1012,8 @@
         return Math.round(((prom - 1) / 4) * 100);
       }
 
-      document.getElementById("btnGuardarTest").addEventListener("click", async () => {
+      const btnGuardar = document.getElementById("btnGuardarTest");
+      btnGuardar.addEventListener("click", async () => {
         const faltantes = todosItems.filter(it => !respuestas[it.id]);
         if (faltantes.length > 0) {
           faltantes.forEach(it => {
@@ -980,6 +1026,8 @@
           return;
         }
 
+        btnGuardar.disabled = true;
+        btnGuardar.textContent = "Registrando evaluación...";
         detenerVoz();
 
         const d1 = calcularDimension("D1");
@@ -1001,6 +1049,7 @@
           rut,
           nombre,
           session: sessionId,
+          runScope,
           totalItems: todosItems.length,
           respuestas,
           dimensiones: {
@@ -1016,14 +1065,18 @@
           fechaRegistro: new Date().toLocaleString("es-CL", { hour12: false })
         };
 
-        const prefijo = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}`;
-        localStorage.setItem(`${prefijo}_modulo_test_factores`, JSON.stringify(payloadTest));
-        localStorage.setItem("sensometrika_test_factores", JSON.stringify(payloadTest));
+        const prefijoLegado = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}`;
+        const prefijoScoped = `smk_psicosensometrico_${runScope}`;
 
-        const rendidosKey = `${prefijo}_modulos_rendidos`;
-        const rendidos = parseJsonSafe(localStorage.getItem(rendidosKey)) || {};
-        rendidos.test_factores = true;
-        localStorage.setItem(rendidosKey, JSON.stringify(rendidos));
+        [prefijoLegado, prefijoScoped].forEach((prefijo) => {
+          localStorage.setItem(`${prefijo}_modulo_test_factores`, JSON.stringify(payloadTest));
+          const rendidosKey = `${prefijo}_modulos_rendidos`;
+          const rendidos = parseJsonSafe(localStorage.getItem(rendidosKey)) || {};
+          rendidos.test_factores = true;
+          localStorage.setItem(rendidosKey, JSON.stringify(rendidos));
+        });
+
+        localStorage.setItem("sensometrika_test_factores", JSON.stringify(payloadTest));
 
         const sesionConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
         sesionConsolidada.modulos = sesionConsolidada.modulos || {};
@@ -1031,12 +1084,14 @@
         sesionConsolidada.perfilCargo = perfilCargo;
         localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionConsolidada));
 
-        await enviarTelemetriaSupabase("FACTORES_HUMANOS_RIESGO", {
-          total_items: todosItems.length,
-          dimensiones: payloadTest.dimensiones,
-          indice_propension_riesgo: indicePropensionRiesgo,
-          inconsistencia_alerta: inconsistenciaAlerta
-        }, !inconsistenciaAlerta);
+        try {
+          await enviarTelemetriaSupabase("FACTORES_HUMANOS_RIESGO", {
+            total_items: todosItems.length,
+            dimensiones: payloadTest.dimensiones,
+            indice_propension_riesgo: indicePropensionRiesgo,
+            inconsistencia_alerta: inconsistenciaAlerta
+          }, !inconsistenciaAlerta);
+        } catch (_e) {}
 
         const grid = document.getElementById("gridResumen");
         grid.innerHTML = `
@@ -1048,6 +1103,11 @@
           <div class="metric-cell"><span>Riesgo Op.</span><strong>${indicePropensionRiesgo}% ${inconsistenciaAlerta ? "⚠" : "✓"}</strong></div>
         `;
         document.getElementById("boxResultado").style.display = "flex";
+        btnGuardar.textContent = "✓ Evaluación Guardada · Volviendo al Menú...";
+
+        setTimeout(() => {
+          window.location.href = urlMenuDestino;
+        }, 1200);
       });
 
       renderizarPreguntas();

@@ -458,7 +458,7 @@
         <div class="guia-kicker" id="guiaPsicoKicker">INDUCCIÓN DE INICIO DE EVALUACIÓN • BATERÍA PSICOSENSOMÉTRICA</div>
         <div class="guia-titulo" id="guiaPsicoTitulo">Cómo realizar las pruebas psicosensométricas</div>
         <div class="guia-sub" id="guiaPsicoSub">
-          Estas pruebas evalúan capacidades operativas claves para su rol (reacción, coordinación bimanual, ritmo visomotriz, vigilancia/fatiga y factores humanos).
+          Estas pruebas evalúan capacidades operativas claves para su rol según el perfil asignado.
         </div>
       </div>
 
@@ -530,49 +530,71 @@
       const ENDPOINT_CORREO = "/api/enviar-correo";
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
 
-      const MODULOS = [
-        {
+      const CATALOGO_MODULOS = {
+        reactimetro: {
           id: "reactimetro",
-          num: "1",
           titulo: "Reactímetro Avanzado",
           desc: "Tiempo de reacción lumínica y frenado ante estímulos aleatorios.",
           archivo: "modulos/reactimetro_avanzado.html"
         },
-        {
+        palancas: {
           id: "palancas",
-          num: "2",
           titulo: "Palancas (Coordinación Bimanual)",
           desc: "Coordinación motriz fina con disociación de ejes en pista continua.",
           archivo: "modulos/palancas_bimanual.html"
         },
-        {
+        punteo: {
           id: "punteo",
-          num: "3",
           titulo: "Punteo y Ritmo Visomotriz",
           desc: "Sincronía ojo-mano y precisión de impacto en zona dorada.",
           archivo: "modulos/punteo.html"
         },
-        {
+        vigilancia: {
           id: "vigilancia",
-          num: "4",
           titulo: "Vigilancia y Fatiga (PVT)",
           desc: "Atención sostenida, dispersión (σ), lapsos y anticipaciones.",
           archivo: "modulos/vigilancia_fatiga.html"
         },
-        {
+        carga_dual: {
+          id: "carga_dual",
+          titulo: "Carga Dual Cognitiva",
+          desc: "Atención dividida y respuesta simultánea bajo exigencia operativa.",
+          archivo: "modulos/carga_dual_cognitiva.html"
+        },
+        test_factores: {
           id: "test_factores",
-          num: "5",
           titulo: "Factores Humanos y Conducta (28 Ítems)",
           desc: "Autocontrol, reacción ante errores, fatiga y apego a normas.",
           archivo: "modulos/test.html"
         }
-      ];
+      };
 
-      const ETIQUETAS_PERFIL = {
-        conductor: "Conductor",
-        maquinaria_forestal: "Maquinaria Forestal",
-        jefe_brigada: "Jefe / Supervisor Brigada",
-        brigadista: "Brigadista Forestal"
+      const BATERIAS_POR_CLAVE = {
+        bus_interurbano: {
+          etiqueta: "Conductor Bus Interurbano",
+          enfoque: "reacción en ruta, vigilancia/fatiga, carga cognitiva dual, ritmo visomotriz y factores humanos del cargo",
+          modulos: ["reactimetro", "vigilancia", "carga_dual", "punteo", "test_factores"]
+        },
+        conductor: {
+          etiqueta: "Conductor",
+          enfoque: "reacción en ruta, vigilancia/fatiga, ritmo visomotriz y factores humanos del cargo",
+          modulos: ["reactimetro", "vigilancia", "punteo", "test_factores"]
+        },
+        maquinaria_forestal: {
+          etiqueta: "Maquinaria Forestal",
+          enfoque: "coordinación bimanual, ritmo visomotriz, carga cognitiva dual, reacción y factores humanos del cargo",
+          modulos: ["palancas", "punteo", "carga_dual", "reactimetro", "test_factores"]
+        },
+        jefe_brigada: {
+          etiqueta: "Jefe / Supervisor Brigada",
+          enfoque: "vigilancia/fatiga, carga cognitiva dual, reacción, ritmo visomotriz y criterio de mando",
+          modulos: ["vigilancia", "carga_dual", "reactimetro", "punteo", "test_factores"]
+        },
+        brigadista: {
+          etiqueta: "Brigadista Forestal",
+          enfoque: "vigilancia/fatiga, reacción, ritmo visomotriz y conducta táctica en terreno",
+          modulos: ["vigilancia", "reactimetro", "punteo", "test_factores"]
+        }
       };
 
       function parseJsonSafe(raw) {
@@ -586,6 +608,16 @@
 
       function sanitizarParteClave(val) {
         return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
+      }
+
+      function resolverClaveBateria(perfilRaw, cargoRaw) {
+        const texto = `${String(perfilRaw || "")} ${String(cargoRaw || "")}`.toLowerCase();
+        if (texto.includes("bus") || texto.includes("interurbano")) return "bus_interurbano";
+        if (texto.includes("maquinaria") || texto.includes("operador") || texto.includes("skidder") || texto.includes("harvester") || texto.includes("forwarder")) return "maquinaria_forestal";
+        if (texto.includes("jefe") || texto.includes("supervisor")) return "jefe_brigada";
+        if (texto.includes("brigadista") || texto.includes("motosierrista")) return "brigadista";
+        if (BATERIAS_POR_CLAVE[texto.trim()]) return texto.trim();
+        return "conductor";
       }
 
       const urlParams = new URLSearchParams(window.location.search);
@@ -661,6 +693,12 @@
         || (usrPsicoCoincide ? usrPsico.cupos : "")
         || "";
 
+      const claveBateria = resolverClaveBateria(perfilCargo, fallbackCargo);
+      const configBateria = BATERIAS_POR_CLAVE[claveBateria] || BATERIAS_POR_CLAVE.conductor;
+      const MODULOS = configBateria.modulos
+        .map((id, idx) => CATALOGO_MODULOS[id] ? ({ ...CATALOGO_MODULOS[id], num: String(idx + 1) }) : null)
+        .filter(Boolean);
+
       function resolverCorreoEncargadoEmpresa() {
         if (correoAprUrl) return correoAprUrl;
         if (usrPsicoCoincide && usrPsico.correo_apr) return String(usrPsico.correo_apr).trim();
@@ -690,6 +728,8 @@
         empresa: fallbackEmpresa,
         correo_apr: correoEncargadoEmpresa,
         perfilCargo,
+        bateriaCargo: claveBateria,
+        modulosAsignados: MODULOS.map(m => m.id),
         mode: modeEfectivo,
         plan: planEfectivo,
         orden: ordenEfectiva,
@@ -700,7 +740,7 @@
       }));
 
       const keyGuiaPsico = `smk_psico_guia_${runScope}`;
-      const etiquetaPerfil = ETIQUETAS_PERFIL[perfilCargo] || "Conductor";
+      const etiquetaPerfil = configBateria.etiqueta;
 
       window.toggleBotonGuiaPsico = function () {
         const chk = document.getElementById("chkConfirmaGuiaPsico");
@@ -713,9 +753,9 @@
         document.getElementById("guiaPsicoKicker").textContent = `${String(fallbackEmpresa).toUpperCase()} • INICIO DE EVALUACIÓN (${etiquetaPerfil.toUpperCase()})`;
         document.getElementById("guiaPsicoTitulo").textContent = `Hola ${String(fallbackNombre).toUpperCase()}, guía para su evaluación`;
         document.getElementById("guiaPsicoSub").textContent =
-          `Como ${etiquetaPerfil} (${fallbackCargo}), esta batería mide respuesta motriz, coordinación, atención sostenida y factores humanos.`;
+          `Como ${etiquetaPerfil} (${fallbackCargo}), esta batería prioriza ${configBateria.enfoque}.`;
         document.getElementById("guiaPsicoModulos").textContent =
-          `Módulos incluidos: ${MODULOS.map(m => `${m.num}. ${m.titulo}`).join(" · ")}.`;
+          `Módulos asignados a este cargo: ${MODULOS.map(m => `${m.num}. ${m.titulo}`).join(" · ")}.`;
         const chk = document.getElementById("chkConfirmaGuiaPsico");
         if (chk) {
           chk.checked = localStorage.getItem(keyGuiaPsico) === "true";
@@ -743,6 +783,8 @@
             metrics: {
               cargo: fallbackCargo,
               perfil_cargo: perfilCargo,
+              bateria_cargo: claveBateria,
+              modulos_asignados: MODULOS.map(m => m.id),
               session_id: sessionId,
               run_scope: runScope,
               mode: modeEfectivo,
@@ -869,9 +911,9 @@
       const totalRequeridos = (() => {
         const parsedMax = parseInt(maxModEfectivo, 10);
         if (Number.isFinite(parsedMax) && parsedMax > 0) {
-          return Math.min(MODULOS.length, parsedMax);
+          return Math.min(estadosModulos.length, parsedMax);
         }
-        return MODULOS.length;
+        return estadosModulos.length;
       })();
 
       const completadosCount = estadosModulos.filter(m => m.quemado).length;
@@ -880,7 +922,7 @@
       const listaEl = document.getElementById("listaModulos");
       listaEl.innerHTML = estadosModulos.map(m => {
         const extraQuery = typeof env.construirQuery === "function"
-          ? env.construirQuery({ modulo: m.id })
+          ? env.construirQuery({ modulo: m.id, cargo: fallbackCargo, perfilCargo })
           : queryBase;
         const href = m.quemado ? "javascript:void(0)" : `${m.archivo}${extraQuery}`;
         return `
