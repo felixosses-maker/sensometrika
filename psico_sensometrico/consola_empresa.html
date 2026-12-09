@@ -40,7 +40,7 @@
 
     .container {
       width: 100%;
-      max-width: 1060px;
+      max-width: 1120px;
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -122,6 +122,13 @@
       color: #ffffff;
     }
 
+    .banner-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
     .btn-comprar-mas {
       background: var(--bg-surface);
       border: 1px solid var(--accent-cyan);
@@ -134,6 +141,7 @@
       text-transform: uppercase;
       letter-spacing: 0.4px;
       white-space: nowrap;
+      cursor: pointer;
     }
 
     .btn-comprar-mas:hover {
@@ -146,7 +154,7 @@
       border-radius: 16px;
       padding: 14px 16px;
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
       gap: 12px;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
     }
@@ -386,7 +394,7 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      min-width: 760px;
+      min-width: 860px;
     }
 
     th {
@@ -408,6 +416,18 @@
       vertical-align: middle;
     }
 
+    .resumen-progreso {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 0.7rem;
+      color: var(--text-secondary);
+    }
+
+    .resumen-progreso strong {
+      color: var(--accent-cyan);
+    }
+
     .badge-estado {
       display: inline-flex;
       align-items: center;
@@ -417,6 +437,7 @@
       font-size: 0.68rem;
       font-weight: 800;
       text-transform: uppercase;
+      white-space: nowrap;
     }
 
     .st-recibido {
@@ -540,7 +561,10 @@
         <strong id="lblTituloEstadoBolsa">Bolsa Psicosensométrica Activa</strong>
         <span id="lblDetalleEstadoBolsa">Estás operando en la Consola Psicosensométrica de tu empresa. Los cupos adicionales que compres se sumarán a esta bolsa.</span>
       </div>
-      <a href="../index.html" class="btn-comprar-mas" id="btnComprarMasEvaluaciones">+ Comprar más evaluaciones</a>
+      <div class="banner-actions">
+        <button type="button" class="btn-comprar-mas" id="btnSincronizarAhora">↻ Actualizar Resultados</button>
+        <a href="index.html" class="btn-comprar-mas" id="btnComprarMasEvaluaciones">+ Comprar más evaluaciones</a>
+      </div>
     </div>
 
     <div id="contenidoConsolaActivo" style="display: flex; flex-direction: column; gap: 14px;">
@@ -618,7 +642,7 @@
 
       <section class="panel-card">
         <div class="card-title">
-          <span>📋 Nómina de Enlaces Enviados a Trabajadores</span>
+          <span>📋 Nómina de Enlaces Enviados a Trabajadores (Tiempo Real)</span>
           <div class="filter-pills">
             <button type="button" class="pill-filter active" data-filtro="TODOS">Todos</button>
             <button type="button" class="pill-filter" data-filtro="RECIBIDO">🟡 Recibido</button>
@@ -633,6 +657,7 @@
               <tr>
                 <th>Trabajador / RUT</th>
                 <th>Cargo Operacional</th>
+                <th>Avance / Resultados</th>
                 <th>Envío</th>
                 <th>Estado Enlace</th>
                 <th>Acciones</th>
@@ -758,15 +783,10 @@
         }));
 
         const sumaAsignados = base.cargos.reduce((acc, c) => acc + c.asignados, 0);
-        if (sumaAsignados < totalBolsa) {
+        if (sumaAsignados < totalBolsa && cargoPreferido) {
           const remanente = totalBolsa - sumaAsignados;
-          const objetivo =
-            (cargoPreferido && base.cargos.find(c => c.cargo === cargoPreferido)) ||
-            [...base.cargos].sort((a, b) => b.asignados - a.asignados)[0] ||
-            base.cargos[0];
-          if (objetivo) {
-            objetivo.asignados += remanente;
-          }
+          const objetivo = base.cargos.find(c => c.cargo === cargoPreferido) || base.cargos[0];
+          if (objetivo) objetivo.asignados += remanente;
         }
       }
 
@@ -801,7 +821,7 @@
           base.correoApr = urlParams.get("correo_apr") || urlParams.get("correo");
         }
 
-        let cargoPreferido = urlParams.get("cargo") || "";
+        const cargoPreferido = urlParams.get("cargo") || "";
 
         const comprasCandidatas = [ordenPendiente, sesionAprobada, planPrevio].filter(Boolean);
         comprasCandidatas.forEach(compra => {
@@ -822,8 +842,7 @@
             return;
           }
 
-          const cargoCompra = compra.cargo || compra.cargoPrincipal || "";
-          if (cargoCompra && !cargoPreferido) cargoPreferido = cargoCompra;
+          const cargoCompra = compra.cargo || compra.cargoPrincipal || cargoPreferido || "";
 
           if (empresaGuardada && cuposNuevos > 0) {
             base.cuposTotal = (parseInt(base.cuposTotal, 10) || 0) + cuposNuevos;
@@ -905,6 +924,86 @@
 
       const empresaData = construirEstadoConsolidadoConsola();
 
+      const linkComprarMas = document.getElementById("btnComprarMasEvaluaciones");
+      if (linkComprarMas) {
+        const paramsCompra = new URLSearchParams({
+          session: empresaData.sessionId || "",
+          empresa: empresaData.razonSocial || "",
+          rutEmpresa: empresaData.rutEmpresa || "",
+          correo_apr: empresaData.correoApr || ""
+        });
+        linkComprarMas.href = `index.html?${paramsCompra.toString()}`;
+      }
+
+      async function esperarClienteSupabase(maxIntentos = 10) {
+        for (let i = 0; i < maxIntentos; i++) {
+          if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
+            return window.SmkSupabaseTelemetry.client;
+          }
+          if (window.supabaseClient) return window.supabaseClient;
+          if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
+            return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+          }
+          await new Promise(r => setTimeout(r, 120));
+        }
+        return null;
+      }
+
+      let telemetriaRemotaPorRut = {};
+
+      async function hidratarResultadosTiempoRealDesdeSupabase() {
+        const sb = await esperarClienteSupabase(5);
+        if (!sb || nomina.length === 0) return;
+
+        try {
+          const { data: filas } = await sb
+            .from("evaluaciones_pro_b2b")
+            .select("*")
+            .order("id", { ascending: false })
+            .limit(200);
+
+          if (!Array.isArray(filas)) return;
+
+          const mapa = {};
+          nomina.forEach(reg => {
+            const cRut = limpiarRut(reg.rut);
+            if (!cRut) return;
+            const coinciden = filas.filter(f => {
+              const fRut = limpiarRut(f.evaluated_rut);
+              if (fRut !== cRut) return false;
+              const m = f.metrics || {};
+              const rSes = String(m.session_id || m.session || "");
+              return !rSes || rSes === reg.sessionId;
+            });
+
+            if (coinciden.length > 0) {
+              const modulosDetectados = new Set();
+              let dictamen = null;
+              coinciden.forEach(f => {
+                const modCode = String(f.module_code || "").toUpperCase();
+                if (modCode.includes("REACT")) modulosDetectados.add("reactimetro");
+                if (modCode.includes("PALANCA") || modCode.includes("BIMANUAL")) modulosDetectados.add("palancas");
+                if (modCode.includes("PUNTEO") || modCode.includes("LAHY")) modulosDetectados.add("punteo");
+                if (modCode.includes("PVT") || modCode.includes("VIGILANCIA") || modCode.includes("FATIGA")) modulosDetectados.add("pvt");
+                if (modCode.includes("CUESTIONARIO") || modCode.includes("INFORME_PSICO")) {
+                  modulosDetectados.add("cuestionario");
+                  const m = f.metrics || {};
+                  if (m.dictamen) dictamen = m.dictamen;
+                }
+              });
+
+              mapa[cRut] = {
+                modulosCount: modulosDetectados.size,
+                dictamen,
+                eventosCount: coinciden.length
+              };
+            }
+          });
+
+          telemetriaRemotaPorRut = mapa;
+        } catch (_err) {}
+      }
+
       async function registrarTelemetriaConsola(moduleCode, evaluatedRut, evaluatedName, modalityCode, metrics = {}) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
@@ -929,6 +1028,7 @@
       let nomina = parseSafe(localStorage.getItem(STORAGE_NOMINA_KEY), []);
       let filtroActual = "TODOS";
       let ultimoRegistroActual = null;
+      let ultimoSnapshotRender = "";
 
       function guardarNomina() {
         localStorage.setItem(STORAGE_NOMINA_KEY, JSON.stringify(nomina));
@@ -942,6 +1042,18 @@
         return window.location.href.substring(0, window.location.href.lastIndexOf("/") + 1);
       }
 
+      function obtenerCuposCargoDisponibles(cargoNombre) {
+        const libresGlobales = Math.max(0, empresaData.cuposTotal - nomina.length);
+        if (libresGlobales <= 0) return 0;
+
+        const cObj = (empresaData.cargos || []).find(c => c.cargo === cargoNombre);
+        if (cObj && (cObj.asignados || 0) > 0) {
+          const usadosCargo = nomina.filter(r => r.cargo === cargoNombre).length;
+          return Math.max(0, Math.min(libresGlobales, (cObj.asignados || 0) - usadosCargo));
+        }
+        return libresGlobales;
+      }
+
       function renderizarSelectorCargos() {
         reconciliarCuposCargosConBolsa(empresaData);
 
@@ -949,7 +1061,6 @@
         const chipsCont = document.getElementById("chipsCargosContratados");
         const valorPrevio = sel.value;
 
-        const libresGlobales = Math.max(0, empresaData.cuposTotal - nomina.length);
         const cargosConCupo = (empresaData.cargos || []).filter(c => (c.asignados || 0) > 0);
         const listaCargos = cargosConCupo.length > 0 ? cargosConCupo : CARGOS_DEFAULT;
 
@@ -958,14 +1069,14 @@
 
         listaCargos.forEach(c => {
           const usadosCargo = nomina.filter(r => r.cargo === c.cargo).length;
-          const restantesCargo = Math.max(0, (c.asignados || 0) - usadosCargo);
+          const restantesCargo = obtenerCuposCargoDisponibles(c.cargo);
 
           const opt = document.createElement("option");
           opt.value = c.cargo;
           opt.textContent = c.asignados > 0
             ? `${c.cargo} (${restantesCargo} de ${c.asignados} disp.)`
-            : `${c.cargo} (${libresGlobales} bolsa disp.)`;
-          if (libresGlobales <= 0) {
+            : `${c.cargo} (${restantesCargo} bolsa disp.)`;
+          if (restantesCargo <= 0) {
             opt.disabled = true;
           }
           sel.appendChild(opt);
@@ -1032,35 +1143,45 @@
         return `mailto:${encodeURIComponent(reg.correo)}?subject=${asunto}&body=${cuerpo}`;
       }
 
-      function detectarEstadoReal(reg) {
+      function obtenerDetalleProgresoTrabajador(reg) {
         const cRut = limpiarRut(reg.rut);
         const sId = reg.sessionId;
         const baseKey = `smk_psicosensometrico_${cRut || "SINRUT"}_${sId}`;
 
         const rendidos = parseSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`), {});
-        const modulosKeys = Object.keys(rendidos).filter(k => rendidos[k] === true);
+        const modulosLocalCount = Object.keys(rendidos).filter(k => rendidos[k] === true).length;
 
         const informeGuardado = parseSafe(localStorage.getItem(`${baseKey}_informe`), null)
           || parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
 
+        const remoto = telemetriaRemotaPorRut[cRut] || null;
+        const modulosCount = Math.max(modulosLocalCount, remoto ? remoto.modulosCount : 0);
+
         const completadoPorInforme = Boolean(
-          informeGuardado &&
-          (informeGuardado.sessionId === sId || limpiarRut(informeGuardado.rut) === cRut)
+          (informeGuardado && (informeGuardado.sessionId === sId || limpiarRut(informeGuardado.rut) === cRut)) ||
+          (remoto && remoto.dictamen)
         );
 
         const verificado = Boolean(
           localStorage.getItem(`${baseKey}_verificado`) ||
           localStorage.getItem(`sensometrika_foto_${cRut}_${sId}`) ||
-          localStorage.getItem(`sensometrika_firma_${cRut}_${sId}`)
+          localStorage.getItem(`sensometrika_firma_${cRut}_${sId}`) ||
+          (remoto && remoto.eventosCount > 0)
         );
 
-        if (completadoPorInforme || modulosKeys.length >= 4) {
-          return "EJECUTADO";
+        let estado = "RECIBIDO";
+        if (completadoPorInforme || modulosCount >= 4) {
+          estado = "EJECUTADO";
+        } else if (verificado || modulosCount > 0) {
+          estado = "EN_EJECUCION";
         }
-        if (verificado || modulosKeys.length > 0) {
-          return "EN_EJECUCION";
-        }
-        return "RECIBIDO";
+
+        const dictamen =
+          (informeGuardado && (informeGuardado.sessionId === sId || limpiarRut(informeGuardado.rut) === cRut) && informeGuardado.dictamen) ||
+          (remoto && remoto.dictamen) ||
+          null;
+
+        return { estado, modulosCount, dictamen };
       }
 
       async function despacharCorreoTrabajador(reg) {
@@ -1122,11 +1243,10 @@
       }
 
       async function dispararInformeAutomaticoSiCorresponde(reg) {
-        const flagKey = `smk_psico_auto_informe_${reg.sessionId}`;
+        const flagKey = `smk_psico_auto_informe_enviado_${reg.sessionId}`;
         if (localStorage.getItem(flagKey) === "true") return;
 
         localStorage.setItem(flagKey, "true");
-        guardarNomina();
 
         await registrarTelemetriaConsola(
           "TRABAJADOR_EVALUACION_EJECUTADA",
@@ -1218,16 +1338,36 @@
         }
       }
 
-      function renderizarTodo() {
+      function renderizarTodo(forzar = false) {
         let ejecutadosCount = 0;
+        const detallesPorToken = {};
+
         nomina.forEach(reg => {
-          const estado = detectarEstadoReal(reg);
-          reg.estado = estado;
-          if (estado === "EJECUTADO") {
+          const det = obtenerDetalleProgresoTrabajador(reg);
+          reg.estado = det.estado;
+          detallesPorToken[reg.token] = det;
+          if (det.estado === "EJECUTADO") {
             ejecutadosCount++;
             dispararInformeAutomaticoSiCorresponde(reg);
           }
         });
+
+        const snapshotActual = JSON.stringify({
+          filtroActual,
+          cuposTotal: empresaData.cuposTotal,
+          nomina: nomina.map(r => ({
+            token: r.token,
+            estado: r.estado,
+            correoEnviado: r.correoEnviado,
+            canalCorreo: r.canalCorreo,
+            det: detallesPorToken[r.token]
+          }))
+        });
+
+        if (!forzar && snapshotActual === ultimoSnapshotRender) {
+          return;
+        }
+        ultimoSnapshotRender = snapshotActual;
         guardarNomina();
 
         renderizarSelectorCargos();
@@ -1266,7 +1406,7 @@
         if (filtrados.length === 0) {
           tbody.innerHTML = `
             <tr>
-              <td colspan="6" style="text-align:center; color: var(--text-muted); padding: 20px;">
+              <td colspan="7" style="text-align:center; color: var(--text-muted); padding: 20px;">
                 No hay trabajadores registrados en este filtro.
               </td>
             </tr>
@@ -1275,6 +1415,7 @@
         }
 
         filtrados.forEach(reg => {
+          const det = detallesPorToken[reg.token] || { estado: reg.estado, modulosCount: 0, dictamen: null };
           const urlTrabajador = construirEnlaceTrabajador(reg);
           const urlInforme = construirEnlaceInforme(reg);
           const urlWa = armarUrlWhatsapp(reg);
@@ -1292,6 +1433,13 @@
           const correoClase = correoOk ? "mail-ok" : "mail-pend";
           const correoTexto = reg.canalCorreo || (correoOk ? "Enviado (sensometrika.com)" : "Pendiente / Reintentar");
 
+          const progresoHtml = `
+            <div class="resumen-progreso">
+              <span>Módulos: <strong>${det.modulosCount}</strong></span>
+              ${det.dictamen ? `<span>Dictamen: <strong>${escaparHtml(det.dictamen)}</strong></span>` : `<span>${reg.estado === "EJECUTADO" ? "Informe listo" : "En seguimiento"}</span>`}
+            </div>
+          `;
+
           const informeCellHtml = reg.estado === "EJECUTADO"
             ? `<a href="${escaparHtml(urlInforme)}" target="_blank" rel="noopener noreferrer" class="btn-xs informe">📄 Ver Informe</a>`
             : `<span style="font-size:0.7rem; color: var(--text-muted);">Pendiente</span>`;
@@ -1305,6 +1453,7 @@
             <td>
               <span style="color:var(--accent-cyan); font-weight:700;">${escaparHtml(reg.cargo)}</span>
             </td>
+            <td>${progresoHtml}</td>
             <td>
               <span class="${correoClase}" style="display:block; font-size:0.70rem;">${correoOk ? "✓" : "⚠"} ${escaparHtml(correoTexto)}</span>
               <span style="font-size:0.65rem; color:var(--text-muted);">${escaparHtml(reg.fechaEmision)}</span>
@@ -1341,7 +1490,7 @@
             const reg = nomina.find(r => r.token === tok);
             if (!reg) return;
             const res = await despacharCorreoTrabajador(reg);
-            renderizarTodo();
+            renderizarTodo(true);
             if (res.ok) {
               mostrarModal(
                 "Correo Enviado 📧",
@@ -1355,6 +1504,11 @@
             }
           });
         });
+      }
+
+      async function sincronizarTiempoReal() {
+        await hidratarResultadosTiempoRealDesdeSupabase();
+        renderizarTodo(false);
       }
 
       const rutInput = document.getElementById("inpRutTrabajador");
@@ -1382,6 +1536,12 @@
         const cargo = document.getElementById("inpCargoTrabajador").value;
         const correo = document.getElementById("inpCorreoTrabajador").value.trim();
         const telefono = document.getElementById("inpTelefonoTrabajador").value.trim();
+
+        const dispCargo = obtenerCuposCargoDisponibles(cargo);
+        if (dispCargo <= 0) {
+          mostrarModal("Cupo del Cargo Agotado", `No quedan cupos disponibles para el perfil <strong>${escaparHtml(cargo)}</strong>.`);
+          return;
+        }
 
         const cRut = limpiarRut(rut);
         const token = `SMK-PSICO-${cRut.slice(0, 6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
@@ -1424,7 +1584,7 @@
         );
 
         actualizarPanelEnlacesRapidos(nuevoReg);
-        renderizarTodo();
+        renderizarTodo(true);
         document.getElementById("formEmitirTrabajador").reset();
 
         if (resCorreo.ok) {
@@ -1462,7 +1622,7 @@
             correo_error: res.error || null
           }
         );
-        renderizarTodo();
+        renderizarTodo(true);
         if (res.ok) {
           mostrarModal(
             "Correo Enviado 📧",
@@ -1476,19 +1636,25 @@
         }
       });
 
+      document.getElementById("btnSincronizarAhora").addEventListener("click", async () => {
+        await hidratarResultadosTiempoRealDesdeSupabase();
+        renderizarTodo(true);
+      });
+
       document.querySelectorAll(".pill-filter").forEach(pill => {
         pill.addEventListener("click", () => {
           document.querySelectorAll(".pill-filter").forEach(p => p.classList.remove("active"));
           pill.classList.add("active");
           filtroActual = pill.getAttribute("data-filtro");
-          renderizarTodo();
+          renderizarTodo(true);
         });
       });
 
-      window.addEventListener("storage", () => renderizarTodo());
-      setInterval(renderizarTodo, 3000);
+      window.addEventListener("storage", () => renderizarTodo(false));
+      setInterval(sincronizarTiempoReal, 3000);
 
-      renderizarTodo();
+      renderizarTodo(true);
+      sincronizarTiempoReal();
     })();
   </script>
 </body>

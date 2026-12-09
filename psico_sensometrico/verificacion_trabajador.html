@@ -728,7 +728,7 @@
         ? window.SMKEnv.crearEntorno("psicosensometrico")
         : crearEnvFallback();
 
-      const sesionBaseEfectiva = sessionUrlParam || env.sessionId || "";
+      const sesionBaseEfectiva = sessionUrlParam || env.sessionId || sesionGuardada.session || "";
       const usrGlobalPrevio = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"));
 
       function buscarIdentidadYaRegistrada() {
@@ -848,14 +848,16 @@
         return `smk_psicosensometrico_${clean}_${sesionBaseEfectiva}_latencia_ms`;
       }
 
-      let latenciaEquipoMs = evaluacionYaIniciada
-        ? (parseInt(
-            (identidadGuardada && identidadGuardada.latenciaEquipoMs)
-            || localStorage.getItem(obtenerClaveLatencia(rutInicial))
-            || "0",
-            10
-          ) || 0)
-        : 0;
+      const latenciaRespaldo = parseInt(
+        (identidadGuardada && identidadGuardada.latenciaEquipoMs)
+        || localStorage.getItem(obtenerClaveLatencia(rutInicial))
+        || (usrGlobalPrevio && usrGlobalPrevio.latenciaEquipoMs)
+        || sesionGuardada.latenciaEquipoMs
+        || "0",
+        10
+      ) || 0;
+
+      let latenciaEquipoMs = evaluacionYaIniciada ? latenciaRespaldo : 0;
 
       let muestreoActivo = false;
       let medicionBloqueada = false;
@@ -907,8 +909,10 @@
         if (evaluacionYaIniciada) {
           btnMedirLatencia.disabled = true;
           establecerEstadoBotonLatencia("normal", "🔒 Fijada en Sesión");
-          lblLatenciaValor.textContent = `Latencia bloqueada: ${ms} ms`;
-          lblLatenciaSub.textContent = "Latencia ya registrada para esta evaluación en curso. No se permite recalibrar para proteger el informe.";
+          lblLatenciaValor.textContent = ms > 0 ? `Latencia bloqueada: ${ms} ms` : "Latencia no registrada en sesión";
+          lblLatenciaSub.textContent = ms > 0
+            ? "Latencia ya registrada para esta evaluación en curso. No se permite recalibrar para proteger el informe."
+            : "No se encontró latencia previa registrada para esta sesión.";
         } else {
           btnMedirLatencia.disabled = false;
           establecerEstadoBotonLatencia("normal", "↻ Repetir Latencia");
@@ -1023,7 +1027,7 @@
       });
 
       renderizarIndicadorToques([], -1, false);
-      if (latenciaEquipoMs > 0) {
+      if (evaluacionYaIniciada) {
         pintarLatenciaBloqueada(latenciaEquipoMs, null);
       }
 
@@ -1032,6 +1036,15 @@
       const lblEstadoBiometria = document.getElementById("lblEstadoBiometria");
       let streamCam = null;
       let fotoCapturadaEnPaso = null;
+
+      function detenerCamara() {
+        if (streamCam && typeof streamCam.getTracks === "function") {
+          streamCam.getTracks().forEach(t => {
+            try { t.stop(); } catch (_e) {}
+          });
+          streamCam = null;
+        }
+      }
 
       function actualizarEstadoBiometria() {
         if (fotoCapturadaEnPaso) {
@@ -1057,6 +1070,11 @@
         }
       }
       iniciarCamara();
+
+      window.addEventListener("beforeunload", () => {
+        clearTimeout(timerEstimulo);
+        detenerCamara();
+      });
 
       document.getElementById("btnCapturarFoto").addEventListener("click", () => {
         if (!videoEl.videoWidth || !videoEl.videoHeight) {
@@ -1216,9 +1234,7 @@
         const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
 
         const cleanNuevoRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
-        const sesionId = (sesionBaseEfectiva && sesionBaseEfectiva.includes(cleanNuevoRut))
-          ? sesionBaseEfectiva
-          : `SESION_PSICO_${cleanNuevoRut || "EVAL"}_${Date.now()}`;
+        const sesionId = sesionBaseEfectiva || `SESION_PSICO_${cleanNuevoRut || "EVAL"}_${Date.now()}`;
 
         const baseClaveSesion = `smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionId}`;
 
@@ -1299,9 +1315,7 @@
           });
         }
 
-        if (streamCam) {
-          streamCam.getTracks().forEach(t => t.stop());
-        }
+        detenerCamara();
 
         const qs = new URLSearchParams({
           env: "psicosensometrico",

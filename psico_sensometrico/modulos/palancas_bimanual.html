@@ -519,14 +519,20 @@
         localStorage.getItem("sensometrika_flujo_demo_activo") === "true";
 
       function obtenerDatosSesion() {
-        const rut = urlParams.get("rut") || localStorage.getItem("sensometrika_rut") || "S/RUT";
-        const nombre = urlParams.get("nombre") || localStorage.getItem("sensometrika_nombre") || "Evaluado";
-        const empresa = urlParams.get("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
+        let usrPsico = {};
+        try {
+          usrPsico = JSON.parse(localStorage.getItem("smk_psicosensometrico_usuario") || "{}");
+        } catch (_e) {}
+
+        const rut = urlParams.get("rut") || usrPsico.rut || localStorage.getItem("sensometrika_rut") || "S/RUT";
+        const nombre = urlParams.get("nombre") || usrPsico.nombre || localStorage.getItem("sensometrika_nombre") || "Evaluado";
+        const empresa = urlParams.get("empresa") || usrPsico.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
         const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
 
-        // Sincronizar sessionId existente en URL o localStorage para evitar desfase con menu_b2b.html
         const sessionId =
           urlParams.get("session") ||
+          usrPsico.session ||
+          localStorage.getItem("smk_psicosensometrico_session_activa") ||
           localStorage.getItem("sensometrika_session_activa") ||
           localStorage.getItem(`sensometrika_active_session_${cleanRut}`) ||
           `SESION_PSICO_${cleanRut}`;
@@ -571,18 +577,6 @@
         }
       }
 
-      const linkVolverMenu = document.getElementById("linkVolverMenu");
-      if (linkVolverMenu) {
-        linkVolverMenu.href = rutaMenuDestino;
-      }
-
-      const btnVolverMenuAbajo = document.getElementById("btnVolverMenuAbajo");
-      if (btnVolverMenuAbajo) {
-        btnVolverMenuAbajo.addEventListener("click", () => {
-          window.location.href = rutaMenuDestino;
-        });
-      }
-
       const videoEl = document.getElementById("webcamVideo");
       const camPipBox = document.getElementById("camPipBox");
       const camPipTag = document.getElementById("camPipTag");
@@ -597,6 +591,39 @@
       let rostroDetectado = false;
       let camaraLista = false;
       let mpCamera = null;
+      let mediaPipeIniciado = false;
+
+      function detenerCamara() {
+        if (mpCamera && typeof mpCamera.stop === "function") {
+          try { mpCamera.stop(); } catch (_e) {}
+        }
+        if (videoEl && videoEl.srcObject) {
+          try { videoEl.srcObject.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          videoEl.srcObject = null;
+        }
+      }
+
+      function salirAlMenu() {
+        if (typeof activo !== "undefined") activo = false;
+        if (typeof intervaloSeg !== "undefined" && intervaloSeg) clearInterval(intervaloSeg);
+        if (typeof rafId !== "undefined" && rafId) cancelAnimationFrame(rafId);
+        detenerCamara();
+        window.location.href = rutaMenuDestino;
+      }
+
+      const linkVolverMenu = document.getElementById("linkVolverMenu");
+      if (linkVolverMenu) {
+        linkVolverMenu.href = rutaMenuDestino;
+        linkVolverMenu.addEventListener("click", (e) => {
+          e.preventDefault();
+          salirAlMenu();
+        });
+      }
+
+      const btnVolverMenuAbajo = document.getElementById("btnVolverMenuAbajo");
+      if (btnVolverMenuAbajo) {
+        btnVolverMenuAbajo.addEventListener("click", salirAlMenu);
+      }
 
       function actualizarDistanciaUI(motivoSinRostro) {
         if (!rostroDetectado) {
@@ -642,6 +669,8 @@
       }
 
       function iniciarMediaPipe() {
+        if (mediaPipeIniciado) return;
+        mediaPipeIniciado = true;
         try {
           if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
             rostroDetectado = false;
@@ -745,12 +774,24 @@
           timestamp: new Date().toISOString()
         };
 
-        // Claves por sesión y por RUT para máxima compatibilidad con el menú
         localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`, "true");
         localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
         localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}`, "true");
         localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}`, JSON.stringify(registroEstandar));
         localStorage.setItem(`medico_${claveModulo}_${cleanRut}_${sessionId}`, "true");
+
+        localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulo_palancas`, JSON.stringify({
+          ...payloadModulo,
+          estado: "completado",
+          completado: true
+        }));
+
+        try {
+          const rendidosPsico = JSON.parse(localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulos_rendidos`) || "{}");
+          rendidosPsico.palancas = true;
+          rendidosPsico[claveModulo] = true;
+          localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulos_rendidos`, JSON.stringify(rendidosPsico));
+        } catch (_e) {}
 
         try {
           const mapSes = JSON.parse(localStorage.getItem(`sensometrika_modulos_ejecutados_${cleanRut}_${sessionId}`) || "{}");
@@ -1294,8 +1335,18 @@
         if (["ArrowRight", "d", "D"].includes(e.key)) teclas.der = false;
       });
 
+      window.addEventListener("beforeunload", () => {
+        clearInterval(intervaloSeg);
+        cancelAnimationFrame(rafId);
+        detenerCamara();
+      });
+
       configurarRonda();
-      document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
+      } else {
+        iniciarMediaPipe();
+      }
     })();
   </script>
 </body>
