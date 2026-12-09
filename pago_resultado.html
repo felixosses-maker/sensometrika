@@ -340,8 +340,10 @@
 
       const pedidoB2B = leerJsonSafe('sensometrika_plan_pedido');
       const metaRo = pedidoB2B.metadata || {};
+      const ordenPsicoPrev = leerJsonSafe('smk_psico_orden_pendiente');
+      const planEmp = leerJsonSafe('sensometrika_plan_empresa');
+      const datosEmp = leerJsonSafe('sensometrika_datos_empresa');
 
-      // Prioridad explicita de URL: si viene rama/modulo/seg de planes_b2b y no marca riesgo operacional, es planes_b2b
       const marcaExplicitaRoEnUrl = (
         ramaParam.includes('riesgo') ||
         moduloParam.includes('riesgo') ||
@@ -352,14 +354,52 @@
         String(metaRo.destino_post_validacion || '').includes('dashboard_empresa')
       );
 
+      let sesionPrev = leerJsonSafe('sensometrika_sesion_pendiente');
+      if (!Object.keys(sesionPrev).length && Object.keys(ordenPsicoPrev).length) {
+        sesionPrev = ordenPsicoPrev;
+      }
+
+      const textoContextoPsico = [
+        ramaParam,
+        segParam,
+        moduloParam,
+        planParam,
+        sesionPrev.env,
+        sesionPrev.planId,
+        sesionPrev.nombrePlan,
+        pedidoB2B.plan,
+        pedidoB2B.planId,
+        pedidoB2B.nombrePlan,
+        metaRo.env,
+        metaRo.rama,
+        ordenPsicoPrev.env,
+        ordenPsicoPrev.planId,
+        ordenPsicoPrev.nombrePlan
+      ].filter(Boolean).join(' ').toLowerCase();
+
+      const esPsicoSensometrico = (
+        !marcaExplicitaRoEnUrl && (
+          ramaParam.includes('psico') ||
+          moduloParam.includes('psico') ||
+          segParam.includes('psico') ||
+          String(sesionPrev.env || '').includes('psico') ||
+          String(ordenPsicoPrev.env || '').includes('psico') ||
+          Boolean(Object.keys(ordenPsicoPrev).length) ||
+          textoContextoPsico.includes('psicosensometrico') ||
+          textoContextoPsico.includes('psico')
+        )
+      );
+
       const marcaExplicitaPlanesB2B = (
-        segParam === 'b2b' ||
-        ramaParam.includes('planes_b2b') ||
-        moduloParam.includes('planes_b2b') ||
-        planParam.includes('basico') ||
-        planParam.includes('plus') ||
-        planParam.includes('full') ||
-        planParam.includes('alto_desempeno')
+        !esPsicoSensometrico && (
+          segParam === 'b2b' ||
+          ramaParam.includes('planes_b2b') ||
+          moduloParam.includes('planes_b2b') ||
+          planParam.includes('basico') ||
+          planParam.includes('plus') ||
+          planParam.includes('full') ||
+          planParam.includes('alto_desempeno')
+        )
       );
 
       if (marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl) {
@@ -373,46 +413,17 @@
         ? ordenRoPend
         : (Object.keys(alcanceRo).length ? alcanceRo : ordenRoPago);
 
-      let sesionPrev = leerJsonSafe('sensometrika_sesion_pendiente');
       if (!Object.keys(sesionPrev).length && Object.keys(roGuardado).length && !marcaExplicitaPlanesB2B) {
         sesionPrev = roGuardado;
       }
 
-      const ordenPsicoPrev = leerJsonSafe('smk_psico_orden_pendiente');
-      const planEmp = leerJsonSafe('sensometrika_plan_empresa');
-      const datosEmp = leerJsonSafe('sensometrika_datos_empresa');
-
       const esRiesgoOperacional = (
+        !esPsicoSensometrico &&
         !marcaExplicitaPlanesB2B && (
           marcaExplicitaRoEnUrl ||
           String(sesionPrev.env || '').includes('riesgo') ||
           Boolean(Object.keys(ordenRoPend).length) ||
           Boolean(Object.keys(alcanceRo).length)
-        )
-      );
-
-      const textoContextoPsico = [
-        segParam,
-        moduloParam,
-        planParam,
-        sesionPrev.env,
-        sesionPrev.planId,
-        sesionPrev.nombrePlan,
-        pedidoB2B.plan,
-        pedidoB2B.planId,
-        pedidoB2B.nombrePlan,
-        ordenPsicoPrev.planId,
-        ordenPsicoPrev.nombrePlan
-      ].filter(Boolean).join(' ').toLowerCase();
-
-      const esPsicoSensometrico = (
-        !esRiesgoOperacional && !marcaExplicitaPlanesB2B && (
-          moduloParam.includes('psico') ||
-          segParam.includes('psico') ||
-          String(sesionPrev.env || '').includes('psico') ||
-          Boolean(Object.keys(ordenPsicoPrev).length) ||
-          textoContextoPsico.includes('psicosensometrico') ||
-          textoContextoPsico.includes('psico')
         )
       );
 
@@ -554,11 +565,31 @@
         'PSICOSENSOMETRICO'
       ).toUpperCase();
 
+      const sessionPsico =
+        urlParams.get('session') ||
+        sesionPrev.sessionId ||
+        ordenPsicoPrev.sessionId ||
+        metaRo.session ||
+        '';
+
+      const codigoPsico =
+        urlParams.get('codigo') ||
+        sesionPrev.codigoEmpresa ||
+        ordenPsicoPrev.codigoEmpresa ||
+        ordenId;
+
       const paramsPsico = new URLSearchParams({
+        env: 'psicosensometrico',
+        mode: 'b2b',
+        validado: '1',
+        token: codigoPsico,
+        session: sessionPsico,
         empresa: empresaPsico,
         rut: rutPsico,
+        rutEmpresa: rutPsico,
         apr: aprPsico,
         correo: correoPsico,
+        correo_apr: correoPsico,
         plan: planPsico,
         cupos: String(cuposPsico),
         orden: ordenId
@@ -626,7 +657,7 @@
           nombrePlan: esRiesgoOperacional
             ? (pedidoB2B.nombrePlan || `Evaluación de Riesgo Operacional (${cuposRo} eval.)`)
             : (esPsicoSensometrico
-              ? (ordenPsicoPrev.nombrePlan || 'Evaluación Psicosensométrica por Perfil')
+              ? (ordenPsicoPrev.nombrePlan || pedidoB2B.nombrePlan || 'Evaluación Psicosensométrica por Perfil')
               : (esFlujoB2B ? (pedidoB2B.nombrePlan || 'Plan Corporativo B2B') : 'Evaluación Psicomotriz DS 170')),
           modulosPermitidos: esFlujoB2B ? (pedidoB2B.modulos || ['reaccion', 'palancas', 'punteo']) : ['reactimetro', 'palancas', 'punteo'],
           tipoDocumento: docParam || (esRiesgoOperacional || esPsicoSensometrico || esFlujoB2B ? (pedidoB2B.tributacion?.tipoDocumento || 'FACTURA') : 'BOLETA')
@@ -644,9 +675,13 @@
       localStorage.setItem('sensometrika_sesion', JSON.stringify(sesionPendiente));
       localStorage.removeItem('sensometrika_sesion_pendiente');
 
+      const nombrePlanMostrado = esPsicoSensometrico
+        ? (ordenPsicoPrev.nombrePlan || pedidoB2B.nombrePlan || sesionPendiente.nombrePlan || 'Evaluación Psicosensométrica por Perfil')
+        : (sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || 'Plan Sensometrika');
+
       document.getElementById('comp-orden').innerText = ordenId;
       document.getElementById('comp-payment-id').innerText = paymentId;
-      document.getElementById('comp-plan').innerText = sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || 'Plan Sensometrika';
+      document.getElementById('comp-plan').innerText = nombrePlanMostrado;
       document.getElementById('comp-doc').innerText = tipoDoc === 'FACTURA' ? 'Factura Electrónica (DTE 33)' : 'Boleta Electrónica (DTE 39)';
 
       const btnContinuar = document.getElementById('btn-continuar-portal');
@@ -739,6 +774,41 @@
         }
       } else if (esPsicoSensometrico) {
         localStorage.removeItem('sensometrika_b2c_mode');
+        localStorage.setItem('smk_psico_consola_habilitada', 'true');
+        if (sessionPsico) {
+          localStorage.setItem(`smk_psico_consola_habilitada_${sessionPsico}`, 'true');
+        }
+
+        const ordenPsicoValidada = {
+          ...ordenPsicoPrev,
+          ...sesionPendiente,
+          env: 'psicosensometrico',
+          rol: 'empresa',
+          razonSocial: empresaPsico,
+          rutEmpresa: rutPsico,
+          encargadoApr: aprPsico,
+          correoDte: correoPsico,
+          totalEvaluaciones: cuposPsico,
+          cupos: cuposPsico,
+          codigoEmpresa: codigoPsico,
+          sessionId: sessionPsico,
+          ordenId,
+          paymentIdMP: paymentId,
+          validado: true
+        };
+        localStorage.setItem('smk_psico_orden_pendiente', JSON.stringify(ordenPsicoValidada));
+        localStorage.setItem('smk_psico_consola_empresa', JSON.stringify({
+          razonSocial: empresaPsico,
+          rutEmpresa: rutPsico,
+          encargadoApr: aprPsico,
+          correoApr: correoPsico,
+          cuposTotal: cuposPsico,
+          cargos: ordenPsicoValidada.cargosConsola || ordenPsicoValidada.cargos || [],
+          codigoEmpresa: codigoPsico,
+          sessionId: sessionPsico,
+          tipoDocumento: tipoDoc,
+          validado: true
+        }));
 
         btnContinuar.href = urlConsolaPsico;
         btnContinuar.innerText = 'Ingresar a Consola Empresa →';
@@ -752,17 +822,11 @@
           modality: "PSICOSENSOMETRICO",
           orden_id: ordenId,
           payment_id: paymentId,
-          plan: sesionPendiente.nombrePlan || sesionPendiente.planId,
+          plan: nombrePlanMostrado,
           cupos: cuposPsico,
           tipo_documento: tipoDoc,
           demo_pago: esDemoPago
         }, true);
-
-        const codigoPsico =
-          sesionPendiente.codigoEmpresa ||
-          ordenPsicoPrev.codigoEmpresa ||
-          ordenId;
-        const nombrePlanPsico = sesionPendiente.nombrePlan || ordenPsicoPrev.nombrePlan || `Plan ${planPsico} (${cuposPsico} eval.)`;
 
         const flagCorreoPsico = `sensometrika_mail_psico_sent_${ordenId}`;
         if (!localStorage.getItem(flagCorreoPsico)) {
@@ -779,7 +843,7 @@
               encargado: aprPsico || 'Supervisión Técnica',
               empresa: empresaPsico,
               rutEmpresa: rutPsico || '--',
-              planNombre: nombrePlanPsico,
+              planNombre: nombrePlanMostrado,
               cupos: cuposPsico,
               codigo: codigoPsico,
               codigoEmpresa: codigoPsico,
