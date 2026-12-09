@@ -278,6 +278,32 @@
         .sem-pend { background-color: #fef3c7; color: #b45309; border: 1px solid #fde68a; }
         .sem-lock { background-color: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
 
+        .badge-rango-6m {
+            margin-top: 3px;
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-size: 0.45rem;
+            font-weight: 800;
+            display: inline-block;
+            text-transform: uppercase;
+            white-space: nowrap;
+            background-color: #ffedd5;
+            color: #c2410c;
+            border: 1px solid #fdba74;
+        }
+
+        .pill-6m-aviso {
+            font-size: 0.50rem;
+            font-weight: 800;
+            color: #c2410c;
+            background-color: #ffedd5;
+            border: 1px solid #fdba74;
+            border-radius: 4px;
+            padding: 2px 6px;
+            margin-top: 4px;
+            display: inline-block;
+        }
+
         .firmas-container {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -649,7 +675,7 @@
             if (!c || c.includes('EMISION_ENLACE') || c.includes('INFORME_B2B')) return null;
             if (c.includes('REACT') || c.includes('REACCION')) return 'reactimetro';
             if (c.includes('PALANCA') || c.includes('BIMANUAL')) return 'palancas';
-            if (c.includes('PUNTEO') || c.includes('VISOMOTRIZ')) return 'punteo';
+            if (c.includes('PUNTEO') || c.includes('VISOMOTRIZ') || c.includes('LAHY')) return 'punteo';
             if (c.includes('AUDI')) return 'audicion';
             if (c.includes('VISI') || c.includes('OFTALMO') || c.includes('ISHIHARA') || c.includes('SNELLEN')) return 'vision';
             if (c.includes('ANTICIP') || c.includes('VELOCIDAD')) return 'anticipacion';
@@ -820,8 +846,9 @@
                         }
                         if (cert.punteo_pct !== null && cert.punteo_pct !== undefined && !cacheRemotoModulos.punteo) {
                             cacheRemotoModulos.punteo = {
-                                efectividad: cert.punteo_pct,
-                                aprobado: Number(cert.punteo_pct) >= 80
+                                efectividad_pct: cert.punteo_pct,
+                                precision: cert.punteo_pct,
+                                aprobado: Number(cert.punteo_pct) >= 75
                             };
                         }
                         if (cert.auditivo_pct !== null && cert.auditivo_pct !== undefined && !cacheRemotoModulos.audicion) {
@@ -921,68 +948,102 @@
 
         function numVal(v) {
             if (v === undefined || v === null || v === '') return null;
+            if (typeof v === 'boolean') return null;
             const parsed = parseFloat(String(v).replace(/[^0-9.-]/g, ''));
             return isNaN(parsed) ? null : parsed;
         }
 
+        function aplanarObjetoTelemetria(rawObj) {
+            if (!rawObj || typeof rawObj !== 'object') return null;
+            if (Array.isArray(rawObj)) {
+                return rawObj.length > 0 ? aplanarObjetoTelemetria(rawObj[rawObj.length - 1]) : null;
+            }
+            const merged = { ...rawObj };
+            const subKeys = ['metricas', 'telemetria', 'metrics', 'data', 'datos', 'resultado', 'resumen', 'payload'];
+            for (const sk of subKeys) {
+                if (rawObj[sk] && typeof rawObj[sk] === 'object' && !Array.isArray(rawObj[sk])) {
+                    Object.assign(merged, aplanarObjetoTelemetria(rawObj[sk]));
+                }
+            }
+            return merged;
+        }
+
         function obtenerTiempoReaccionMs(telData) {
-            if (!telData || typeof telData !== 'object') return null;
-            const m = (telData.metricas && typeof telData.metricas === 'object') ? telData.metricas : {};
-            const t = (telData.telemetria && typeof telData.telemetria === 'object') ? telData.telemetria : {};
+            const d = aplanarObjetoTelemetria(telData);
+            if (!d) return null;
             return numVal(
-                telData.promedioMs ?? telData.promedio_ms ??
-                telData.tiempoReaccionMs ?? telData.tiempo_reaccion_promedio_ms ??
-                telData.tiempoReaccion ?? telData.tiempo ?? telData.promedio ??
-                m.promedioMs ?? m.promedio_ms ?? m.tiempoReaccionMs ?? m.tiempo_reaccion_promedio_ms ?? m.tiempoReaccion ?? m.tiempo ??
-                t.promedioMs ?? t.promedio_ms ?? t.tiempoReaccionMs ?? t.tiempo_reaccion_promedio_ms ?? t.tiempoReaccion ?? t.tiempo
+                d.promedioMs ?? d.promedio_ms ??
+                d.tiempoReaccionMs ?? d.tiempo_reaccion_promedio_ms ?? d.tiempo_reaccion_ms ??
+                d.tiempoReaccion ?? d.tiempo_reaccion ?? d.tiempo ?? d.promedio ?? d.latenciaPromedio ?? d.latencia_ms
             );
         }
 
         function obtenerMetricasPalancas(telData) {
-            if (!telData || typeof telData !== 'object') {
+            const d = aplanarObjetoTelemetria(telData);
+            if (!d) {
                 return {
                     efectividad: null,
                     toques: null,
                     tiempoError: null,
                     atrasoRitmo: null,
+                    tiempo: null,
+                    circuito: null,
+                    distanciaCm: null,
                     llegoMeta: true
                 };
             }
 
-            const m = (telData.metricas && typeof telData.metricas === 'object') ? telData.metricas : {};
-            const t = (telData.telemetria && typeof telData.telemetria === 'object') ? telData.telemetria : {};
-
             const efectividad = numVal(
-                telData.efectividad ?? telData.efectividad_pct ?? telData.porcentaje ?? telData.precision ?? telData.score ??
-                m.efectividad ?? m.efectividad_pct ?? m.porcentaje ?? m.precision ?? m.score ??
-                t.efectividad ?? t.efectividad_pct ?? t.porcentaje ?? t.precision
+                d.efectividad ?? d.efectividad_pct ?? d.porcentaje ?? d.precision ?? d.score
             );
 
             const toques = numVal(
-                telData.toques ?? telData.contactos ?? telData.roces ?? telData.errores ??
-                m.toques ?? m.contactos ?? m.roces ?? m.errores ??
-                t.toques ?? t.contactos ?? t.roces ?? t.errores
+                d.contactos ?? d.toques ?? d.roces ?? d.errores
             );
 
             const tiempoError = numVal(
-                telData.tiempoError ?? telData.tiempo_error ?? telData.tiempo_error_s ?? telData.tiempoFuera ?? telData.tiempoFueraSeg ??
-                m.tiempoError ?? m.tiempo_error ?? m.tiempo_error_s ?? m.tiempoFuera ?? m.tiempoFueraSeg ??
-                t.tiempoError ?? t.tiempo_error ?? t.tiempo_error_s ?? t.tiempoFuera
+                d.tiempoError ?? d.tiempo_error ?? d.tiempo_error_s ?? d.tiempoFuera ?? d.tiempoFueraSeg
             );
 
             const atrasoRitmo = numVal(
-                telData.porcentajeAtrasoSeguidor ?? telData.porcentaje_atraso_seguidor ??
-                m.porcentajeAtrasoSeguidor ?? m.porcentaje_atraso_seguidor ??
-                t.porcentajeAtrasoSeguidor
+                d.porcentajeAtrasoSeguidor ?? d.porcentaje_atraso_seguidor
             );
 
-            let llegoMeta = true;
-            if (m.llegoMeta !== undefined) llegoMeta = Boolean(m.llegoMeta);
-            else if (m.llego_meta !== undefined) llegoMeta = Boolean(m.llego_meta);
-            else if (telData.llegoMeta !== undefined) llegoMeta = Boolean(telData.llegoMeta);
-            else if (telData.llego_meta !== undefined) llegoMeta = Boolean(telData.llego_meta);
+            const tiempo = numVal(d.tiempo ?? d.tiempoTotal ?? d.duracion_s);
+            const circuito = d.circuito || null;
+            const distanciaCm = numVal(d.distanciaCm ?? d.distancia_cm);
 
-            return { efectividad, toques, tiempoError, atrasoRitmo, llegoMeta };
+            let llegoMeta = true;
+            if (d.llegoMeta !== undefined) llegoMeta = Boolean(d.llegoMeta);
+            else if (d.llego_meta !== undefined) llegoMeta = Boolean(d.llego_meta);
+
+            return { efectividad, toques, tiempoError, atrasoRitmo, tiempo, circuito, distanciaCm, llegoMeta };
+        }
+
+        function obtenerMetricasPunteo(telData) {
+            const d = aplanarObjetoTelemetria(telData);
+            if (!d) {
+                return {
+                    aciertos: null,
+                    fallos: null,
+                    efectividadPct: null,
+                    distanciaCm: null,
+                    latenciaMs: null,
+                    ritmoVariable: null
+                };
+            }
+
+            const aciertos = numVal(d.aciertos_count ?? d.aciertos ?? d.aciertos_totales ?? d.correctas);
+            const fallos = numVal(d.fallos_count ?? d.fallos ?? d.omisiones ?? d.errores);
+            let efectividadPct = numVal(d.efectividad_pct ?? d.efectividad ?? d.precision ?? d.score ?? d.porcentaje);
+            if (efectividadPct === null && aciertos !== null && fallos !== null && (aciertos + fallos) > 0) {
+                efectividadPct = Math.round((aciertos / (aciertos + fallos)) * 100);
+            }
+            const distanciaCm = numVal(d.distanciaAvgCm ?? d.distanciaCm ?? d.distancia_cm);
+            const latenciaMs = numVal(d.latenciaCompensadaMs ?? d.latencia_compensada_ms);
+            const ritmoVariable = d.ritmoVariable !== undefined ? Boolean(d.ritmoVariable) : null;
+
+            return { aciertos, fallos, efectividadPct, distanciaCm, latenciaMs, ritmoVariable };
         }
 
         function obtenerTelemetriaModulo(key) {
@@ -997,16 +1058,16 @@
                         localStorage.getItem(`sensometrika_b2b_${k}_${cleanRut}_${sid}`),
                         localStorage.getItem(`sensometrika_historial_${k}_${cleanRut}_${sid}`),
                         localStorage.getItem(`sensometrika_${k}_${sid}`),
-                        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sid}_${k}`)
+                        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sid}_${k}`),
+                        localStorage.getItem(`smk_${k}_${cleanRut}_${sid}`),
+                        localStorage.getItem(`resultado_${k}_${cleanRut}_${sid}`)
                     ];
                     for (const raw of porSesion) {
                         if (!raw) continue;
                         try {
                             const parsed = JSON.parse(raw);
-                            if (parsed && typeof parsed === 'object') {
-                                if (Array.isArray(parsed) && parsed.length > 0) return parsed[parsed.length - 1];
-                                return parsed;
-                            }
+                            const plano = aplanarObjetoTelemetria(parsed);
+                            if (plano && Object.keys(plano).length > 0) return plano;
                         } catch (e) {}
                     }
                 }
@@ -1018,313 +1079,332 @@
                     localStorage.getItem(`sensometrika_b2b_${k}_${cleanRut}`),
                     localStorage.getItem(`sensometrika_modulo_${k}_${cleanRut}`),
                     localStorage.getItem(`sensometrika_${k}_${cleanRut}`),
+                    localStorage.getItem(`smk_${k}_${cleanRut}`),
                     esModoInvite ? localStorage.getItem(`sensometrika_${k}`) : null
                 ];
                 for (const raw of genericos) {
                     if (!raw) continue;
                     try {
                         const parsed = JSON.parse(raw);
-                        if (parsed && typeof parsed === 'object') {
-                            const item = Array.isArray(parsed) ? parsed[parsed.length - 1] : parsed;
-                            if (item && (esModoInvite || !item.session || sesiones.includes(item.session))) {
-                                return item;
-                            }
+                        const item = aplanarObjetoTelemetria(parsed);
+                        if (item && (esModoInvite || !item.session || sesiones.includes(item.session))) {
+                            return item;
                         }
                     } catch (e) {}
                 }
             }
 
             if (cacheRemotoModulos[key]) {
-                return cacheRemotoModulos[key];
+                return aplanarObjetoTelemetria(cacheRemotoModulos[key]);
             }
             return null;
         }
 
         function evaluarCumplimientoModulo(key, telData) {
-            if (!telData) return false;
+            const d = aplanarObjetoTelemetria(telData);
+            if (!d) return false;
 
             if (
-                telData.aprobado === false ||
-                telData.approved === false ||
-                telData.go_no_go_flag === false ||
-                telData.estado === 'NO APTO' ||
-                telData.estado === 'REPROBADO' ||
-                telData.dictamen === 'OBSERVADO'
+                d.aprobado === false ||
+                d.approved === false ||
+                d.go_no_go_flag === false ||
+                d.estado === 'NO APTO' ||
+                d.estado === 'REPROBADO' ||
+                d.dictamen === 'OBSERVADO'
             ) {
                 return false;
             }
 
             switch (key) {
                 case 'reactimetro': {
-                    const ms = obtenerTiempoReaccionMs(telData);
-                    const om = numVal(telData.omisiones ?? telData.no_freno);
-                    const errAm = numVal(telData.errorAmarillo ?? telData.error_amarillo);
+                    const ms = obtenerTiempoReaccionMs(d);
+                    const om = numVal(d.omisiones ?? d.no_freno);
+                    const errAm = numVal(d.errorAmarillo ?? d.error_amarillo);
                     if (ms !== null) {
                         const okOm = om === null ? true : om <= 1;
                         const okAm = errAm === null ? true : errAm <= 1;
                         return ms > 0 && ms <= 650 && okOm && okAm;
                     }
-                    return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
+                    return d.aprobado === true || d.approved === true || d.go_no_go_flag === true;
                 }
                 case 'palancas': {
-                    const { efectividad, llegoMeta } = obtenerMetricasPalancas(telData);
+                    const { efectividad, llegoMeta } = obtenerMetricasPalancas(d);
                     if (llegoMeta === false) return false;
                     if (efectividad !== null) return efectividad >= 75;
-                    return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
+                    return d.aprobado === true || d.approved === true || d.go_no_go_flag === true;
                 }
                 case 'punteo': {
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
-                    if (ef !== null) return ef >= 80;
-                    return telData.aprobado === true || telData.approved === true || telData.go_no_go_flag === true;
+                    const { aciertos, efectividadPct } = obtenerMetricasPunteo(d);
+                    if (efectividadPct !== null && aciertos !== null) {
+                        return efectividadPct >= 75 && aciertos >= 18;
+                    }
+                    if (efectividadPct !== null) return efectividadPct >= 75;
+                    return d.aprobado === true || d.approved === true || d.go_no_go_flag === true;
                 }
                 case 'audicion': {
-                    if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
-                    if (telData.approved !== undefined) return Boolean(telData.approved);
-                    if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
-                    const aciertos = numVal(telData.aciertos ?? telData.aciertos_totales ?? telData.correctas);
+                    if (d.aprobado !== undefined) return Boolean(d.aprobado);
+                    if (d.approved !== undefined) return Boolean(d.approved);
+                    if (d.go_no_go_flag !== undefined) return Boolean(d.go_no_go_flag);
+                    const aciertos = numVal(d.aciertos ?? d.aciertos_totales ?? d.correctas);
                     if (aciertos !== null) {
-                        const tot = numVal(telData.total ?? telData.total_tonos ?? telData.total_ensayos ?? telData.preguntas) || 8;
+                        const tot = numVal(d.total ?? d.total_tonos ?? d.total_ensayos ?? d.preguntas) || 8;
                         return (aciertos / tot) >= 0.75;
                     }
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.porcentaje);
+                    const ef = numVal(d.efectividad ?? d.efectividad_pct ?? d.score ?? d.porcentaje);
                     if (ef !== null) return ef >= 75;
-                    return telData.estado === 'APTO' || telData.estado === 'APROBADO';
+                    return d.estado === 'APTO' || d.estado === 'APROBADO';
                 }
                 case 'vision': {
-                    if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
-                    if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
-                    if (telData.approved !== undefined) return Boolean(telData.approved);
-                    if (telData.ishihara && String(telData.ishihara).toUpperCase().includes('ALTERAD')) return false;
-                    const ef = numVal(telData.efectividad_pct ?? telData.precision ?? telData.efectividad ?? telData.porcentaje);
+                    if (d.go_no_go_flag !== undefined) return Boolean(d.go_no_go_flag);
+                    if (d.aprobado !== undefined) return Boolean(d.aprobado);
+                    if (d.approved !== undefined) return Boolean(d.approved);
+                    if (d.ishihara && String(d.ishihara).toUpperCase().includes('ALTERAD')) return false;
+                    const ef = numVal(d.efectividad_pct ?? d.precision ?? d.efectividad ?? d.porcentaje);
                     if (ef !== null) return ef >= 80;
-                    const aciertos = numVal(telData.aciertos_totales ?? telData.aciertos ?? telData.correctas);
+                    const aciertos = numVal(d.aciertos_totales ?? d.aciertos ?? d.correctas);
                     if (aciertos !== null) {
-                        const tot = numVal(telData.total ?? telData.simulacion_estimulos ?? telData.total_ensayos) || 9;
+                        const tot = numVal(d.total ?? d.simulacion_estimulos ?? d.total_ensayos) || 9;
                         return (aciertos / tot) >= 0.80;
                     }
-                    return telData.estado === 'APTO' || telData.estado === 'APROBADO';
+                    return d.estado === 'APTO' || d.estado === 'APROBADO';
                 }
                 case 'anticipacion': {
-                    if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
-                    if (telData.approved !== undefined) return Boolean(telData.approved);
-                    const margen = numVal(telData.margenError ?? telData.margenMs ?? telData.desviacionMs ?? telData.margen_error_s ?? telData.errorPromedio);
+                    if (d.aprobado !== undefined) return Boolean(d.aprobado);
+                    if (d.approved !== undefined) return Boolean(d.approved);
+                    const margen = numVal(d.margenError ?? d.margenMs ?? d.desviacionMs ?? d.margen_error_s ?? d.errorPromedio);
                     if (margen !== null) {
                         return margen > 5 ? margen <= 260 : margen <= 0.26;
                     }
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.porcentaje);
+                    const ef = numVal(d.efectividad ?? d.efectividad_pct ?? d.score ?? d.porcentaje);
                     if (ef !== null) return ef >= 80;
-                    return telData.go_no_go_flag === true;
+                    return d.go_no_go_flag === true;
                 }
                 case 'estereopsis': {
-                    if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
-                    if (telData.approved !== undefined) return Boolean(telData.approved);
-                    if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
-                    const ef = numVal(telData.precision ?? telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.profundidad_pct ?? telData.porcentaje);
-                    const lat = numVal(telData.latenciaPromedio ?? telData.tiempoReaccion);
+                    if (d.aprobado !== undefined) return Boolean(d.aprobado);
+                    if (d.approved !== undefined) return Boolean(d.approved);
+                    if (d.go_no_go_flag !== undefined) return Boolean(d.go_no_go_flag);
+                    const ef = numVal(d.precision ?? d.efectividad ?? d.efectividad_pct ?? d.score ?? d.profundidad_pct ?? d.porcentaje);
+                    const lat = numVal(d.latenciaPromedio ?? d.tiempoReaccion);
                     if (ef !== null && lat !== null) return ef >= 80 && lat <= 5000;
                     if (ef !== null) return ef >= 80;
-                    const aciertos = numVal(telData.aciertos ?? telData.aciertos_totales ?? telData.correctas);
+                    const aciertos = numVal(d.aciertos ?? d.aciertos_totales ?? d.correctas);
                     if (aciertos !== null) {
-                        const tot = numVal(telData.total ?? telData.total_ensayos) || 8;
+                        const tot = numVal(d.total ?? d.total_ensayos) || 8;
                         return (aciertos / tot) >= 0.80;
                     }
-                    return telData.estado === 'APTO' || telData.estado === 'APROBADO';
+                    return d.estado === 'APTO' || d.estado === 'APROBADO';
                 }
                 case 'memoria_trabajo': {
-                    if (telData.aprobado !== undefined) return Boolean(telData.aprobado);
-                    if (telData.approved !== undefined) return Boolean(telData.approved);
-                    if (telData.go_no_go_flag !== undefined) return Boolean(telData.go_no_go_flag);
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
+                    if (d.aprobado !== undefined) return Boolean(d.aprobado);
+                    if (d.approved !== undefined) return Boolean(d.approved);
+                    if (d.go_no_go_flag !== undefined) return Boolean(d.go_no_go_flag);
+                    const ef = numVal(d.efectividad ?? d.efectividad_pct ?? d.score ?? d.precision ?? d.porcentaje);
                     if (ef !== null) return ef >= 75;
-                    const aciertos = numVal(telData.aciertos ?? telData.aciertos_totales ?? telData.correctas);
+                    const aciertos = numVal(d.aciertos ?? d.aciertos_totales ?? d.correctas);
                     if (aciertos !== null) {
-                        const tot = numVal(telData.total ?? telData.total_ensayos) || 6;
+                        const tot = numVal(d.total ?? d.total_ensayos) || 6;
                         return (aciertos / tot) >= 0.75;
                     }
-                    return telData.estado === 'APTO' || telData.estado === 'APROBADO';
+                    return d.estado === 'APTO' || d.estado === 'APROBADO';
                 }
                 default:
-                    return telData.aprobado === true || telData.approved === true;
+                    return d.aprobado === true || d.approved === true;
             }
+        }
+
+        function evaluarModuloRangoAlto(key, telData) {
+            const d = aplanarObjetoTelemetria(telData);
+            if (!d) return { enRangoAlto: false, motivo: 'Sin telemetría' };
+
+            if (key === 'reactimetro') {
+                const ms = obtenerTiempoReaccionMs(d);
+                const om = numVal(d.omisiones ?? d.no_freno) ?? 0;
+                const errAm = numVal(d.errorAmarillo ?? d.error_amarillo) ?? 0;
+                if (ms === null || ms <= 0 || ms > 280 || om > 0 || errAm > 0) {
+                    return { enRangoAlto: false, motivo: 'Requiere ≤ 280 ms sin omisiones ni err. amarillo para 1 año' };
+                }
+                return { enRangoAlto: true, motivo: null };
+            }
+
+            if (key === 'palancas') {
+                const { efectividad, llegoMeta } = obtenerMetricasPalancas(d);
+                if (efectividad === null || efectividad < 90 || llegoMeta === false) {
+                    return { enRangoAlto: false, motivo: 'Requiere efectividad ≥ 90% para 1 año' };
+                }
+                return { enRangoAlto: true, motivo: null };
+            }
+
+            if (key === 'punteo') {
+                const { efectividadPct } = obtenerMetricasPunteo(d);
+                if (efectividadPct === null || efectividadPct < 92) {
+                    return { enRangoAlto: false, motivo: 'Requiere efectividad ≥ 92% para 1 año' };
+                }
+                return { enRangoAlto: true, motivo: null };
+            }
+
+            if (key === 'anticipacion') {
+                const margen = numVal(d.margenError ?? d.margenMs ?? d.desviacionMs ?? d.margen_error_s ?? d.errorPromedio);
+                if (margen === null || (margen > 5 ? margen > 120 : margen > 0.12)) {
+                    return { enRangoAlto: false, motivo: 'Requiere margen ≤ 120 ms para 1 año' };
+                }
+                return { enRangoAlto: true, motivo: null };
+            }
+
+            if (key === 'estereopsis') {
+                const prec = numVal(d.precision ?? d.efectividad ?? d.efectividad_pct ?? d.score ?? d.profundidad_pct ?? d.porcentaje);
+                if (prec === null || prec < 90) {
+                    return { enRangoAlto: false, motivo: 'Requiere precisión 3D ≥ 90% para 1 año' };
+                }
+                return { enRangoAlto: true, motivo: null };
+            }
+
+            if (key === 'memoria_trabajo') {
+                const ef = numVal(d.efectividad ?? d.efectividad_pct ?? d.score ?? d.precision ?? d.porcentaje);
+                if (ef === null || ef < 90) {
+                    return { enRangoAlto: false, motivo: 'Requiere retención ≥ 90% para 1 año' };
+                }
+                return { enRangoAlto: true, motivo: null };
+            }
+
+            const ef = numVal(d.efectividad_pct ?? d.efectividad ?? d.precision ?? d.score ?? d.porcentaje);
+            if (ef !== null && ef < 90) {
+                return { enRangoAlto: false, motivo: 'Requiere efectividad ≥ 90% para 1 año' };
+            }
+            return { enRangoAlto: true, motivo: null };
         }
 
         function evaluarVigenciaPorRangos(modulosEvaluadosList) {
             if (!Array.isArray(modulosEvaluadosList) || modulosEvaluadosList.length === 0) {
-                return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
+                return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)', modulos6Meses: [] };
             }
 
+            const modulos6Meses = [];
             for (const item of modulosEvaluadosList) {
-                const { key, telData } = item;
-                if (!telData) {
-                    return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
-                }
-
-                if (key === 'reactimetro') {
-                    const ms = obtenerTiempoReaccionMs(telData);
-                    const om = numVal(telData.omisiones ?? telData.no_freno) ?? 0;
-                    const errAm = numVal(telData.errorAmarillo ?? telData.error_amarillo) ?? 0;
-                    if (ms === null || ms <= 0 || ms > 280 || om > 0 || errAm > 0) {
-                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
-                    }
-                } else if (key === 'palancas') {
-                    const { efectividad, llegoMeta } = obtenerMetricasPalancas(telData);
-                    if (efectividad === null || efectividad < 90 || llegoMeta === false) {
-                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
-                    }
-                } else if (key === 'punteo') {
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
-                    if (ef === null || ef < 92) {
-                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
-                    }
-                } else if (key === 'anticipacion') {
-                    const margen = numVal(telData.margenError ?? telData.margenMs ?? telData.desviacionMs ?? telData.margen_error_s ?? telData.errorPromedio);
-                    if (margen === null || (margen > 5 ? margen > 120 : margen > 0.12)) {
-                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
-                    }
-                } else if (key === 'estereopsis') {
-                    const prec = numVal(telData.precision ?? telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.profundidad_pct ?? telData.porcentaje);
-                    if (prec === null || prec < 90) {
-                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
-                    }
-                } else if (key === 'memoria_trabajo') {
-                    const ef = numVal(telData.efectividad ?? telData.efectividad_pct ?? telData.score ?? telData.precision ?? telData.porcentaje);
-                    if (ef === null || ef < 90) {
-                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
-                    }
-                } else {
-                    const ef = numVal(telData.efectividad_pct ?? telData.efectividad ?? telData.precision ?? telData.score ?? telData.porcentaje);
-                    if (ef !== null && ef < 90) {
-                        return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)' };
-                    }
+                const res = evaluarModuloRangoAlto(item.key, item.telData);
+                if (!res.enRangoAlto) {
+                    modulos6Meses.push({ key: item.key, title: item.title, motivo: res.motivo });
                 }
             }
 
-            return { enRangoAlto: true, vigenciaDias: 365, etiqueta: '1 AÑO (365 DÍAS)' };
+            if (modulos6Meses.length > 0) {
+                return { enRangoAlto: false, vigenciaDias: 180, etiqueta: '6 MESES (180 DÍAS)', modulos6Meses };
+            }
+
+            return { enRangoAlto: true, vigenciaDias: 365, etiqueta: '1 AÑO (365 DÍAS)', modulos6Meses: [] };
         }
 
-        function construirDetalleTelemetria(key, telData, cumpleEstandar) {
-            if (!telData) return `Biometría: <b>Conforme</b>`;
+        function construirDetalleTelemetria(key, telData, cumpleEstandar, esRango6m = false) {
+            const d = aplanarObjetoTelemetria(telData);
+            if (!d) return `Sin registro telemétrico detallado`;
 
             const lineas = [];
-            const colorMal = cumpleEstandar ? '' : 'color:#dc2626;';
+            const colorMal = !cumpleEstandar ? 'color:#dc2626;' : (esRango6m ? 'color:#c2410c;' : '');
 
             if (key === 'reactimetro') {
-                const ms = obtenerTiempoReaccionMs(telData);
-                const om = telData.omisiones ?? telData.no_freno;
-                const errAm = telData.errorAmarillo ?? telData.error_amarillo;
-                const ant = telData.anticipaciones;
+                const ms = obtenerTiempoReaccionMs(d);
+                const om = numVal(d.omisiones ?? d.no_freno);
+                const errAm = numVal(d.errorAmarillo ?? d.error_amarillo);
+                const ant = numVal(d.anticipaciones);
+                const dist = numVal(d.distanciaCm ?? d.distancia_cm);
 
-                if (ms !== null && ms !== undefined) {
-                    lineas.push(`Latencia Prom.: <b style="${ms > 650 ? 'color:#dc2626;' : colorMal}">${ms} ms</b>`);
+                if (ms !== null) {
+                    const colorMs = ms > 650 ? 'color:#dc2626;' : (ms > 280 ? 'color:#c2410c;' : '');
+                    lineas.push(`Latencia Prom.: <b style="${colorMs}">${ms} ms</b>`);
                 }
-                if (om !== undefined && om !== null) {
-                    lineas.push(`Omisiones: <b style="${numVal(om) > 1 ? 'color:#dc2626;' : ''}">${om}</b>`);
+                if (om !== null) {
+                    const colorOm = om > 1 ? 'color:#dc2626;' : (om > 0 ? 'color:#c2410c;' : '');
+                    lineas.push(`Omisiones: <b style="${colorOm}">${om}</b>`);
                 }
-                if (errAm !== undefined && errAm !== null) {
-                    lineas.push(`Err. Amarillo: <b style="${numVal(errAm) > 1 ? 'color:#dc2626;' : ''}">${errAm}</b>`);
+                if (errAm !== null) {
+                    const colorAm = errAm > 1 ? 'color:#dc2626;' : (errAm > 0 ? 'color:#c2410c;' : '');
+                    lineas.push(`Err. Amarillo: <b style="${colorAm}">${errAm}</b>`);
                 }
-                if (ant !== undefined && ant !== null && numVal(ant) > 0) {
+                if (ant !== null) {
                     lineas.push(`Anticipaciones: <b>${ant}</b>`);
+                }
+                if (dist !== null) {
+                    lineas.push(`Distancia: <b>${dist} cm</b>`);
                 }
                 return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
             }
 
             if (key === 'palancas') {
-                const { efectividad, toques, tiempoError, atrasoRitmo, llegoMeta } = obtenerMetricasPalancas(telData);
-                const efNoCumple = efectividad !== null && efectividad < 75;
+                const { efectividad, toques, tiempoError, atrasoRitmo, tiempo, circuito, distanciaCm, llegoMeta } = obtenerMetricasPalancas(d);
+                const colorEf = efectividad !== null && efectividad < 75 ? 'color:#dc2626;' : (efectividad !== null && efectividad < 90 ? 'color:#c2410c;' : '');
 
-                if (efectividad !== null && efectividad !== undefined) {
-                    lineas.push(`Efectividad: <b style="${efNoCumple ? 'color:#dc2626;' : ''}">${efectividad}%</b>`);
+                if (efectividad !== null) {
+                    lineas.push(`Efectividad: <b style="${colorEf}">${efectividad}%</b>`);
                 }
-                if (toques !== null && toques !== undefined) {
-                    lineas.push(`Roces/Toques: <b style="${!cumpleEstandar && toques > 0 ? 'color:#dc2626;' : ''}">${toques}</b>`);
+                if (toques !== null) {
+                    lineas.push(`Contactos/Roces: <b style="${!cumpleEstandar && toques > 0 ? 'color:#dc2626;' : ''}">${toques}</b>`);
                 }
-                if (tiempoError !== null && tiempoError !== undefined) {
-                    lineas.push(`T. Error Borde: <b style="${!cumpleEstandar && tiempoError > 0 ? 'color:#dc2626;' : ''}">${tiempoError} s</b>`);
+                if (tiempoError !== null) {
+                    lineas.push(`T. Error: <b style="${!cumpleEstandar && tiempoError > 0 ? 'color:#dc2626;' : ''}">${tiempoError} s</b>`);
                 }
-                if (atrasoRitmo !== null && atrasoRitmo !== undefined) {
+                if (atrasoRitmo !== null) {
                     lineas.push(`Atraso Ritmo: <b>${atrasoRitmo}%</b>`);
+                }
+                if (tiempo !== null) {
+                    lineas.push(`Tiempo Ronda: <b>${tiempo} s</b>`);
                 }
                 if (llegoMeta === false) {
                     lineas.push(`Meta: <b style="color:#dc2626;">No alcanzada</b>`);
                 }
-                return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
-            }
-
-            if (key === 'anticipacion') {
-                const margen = telData.margenError ?? telData.margenMs ?? telData.desviacionMs ?? telData.margen_error_s ?? telData.errorPromedio;
-                if (margen !== undefined && margen !== null) {
-                    const unidad = numVal(margen) > 5 ? 'ms' : 's';
-                    lineas.push(`Error Promedio: <b style="${colorMal}">${margen} ${unidad}</b>`);
+                if (circuito) {
+                    lineas.push(`Circuito: <b>${circuito}</b>`);
                 }
-                if (Array.isArray(telData.ensayos) && telData.ensayos.length > 0) {
-                    lineas.push(`Ensayos: <b>${telData.ensayos.length}/5</b>`);
-                }
-                if (telData.latenciaMs !== undefined && telData.latenciaMs !== null) {
-                    lineas.push(`Latencia Cal.: <b>${telData.latenciaMs} ms</b>`);
+                if (distanciaCm !== null) {
+                    lineas.push(`Distancia: <b>${distanciaCm} cm</b>`);
                 }
                 return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
             }
 
-            if (key === 'estereopsis') {
-                const prec3d = telData.precision ?? telData.efectividad ?? telData.score;
-                if (prec3d !== undefined && prec3d !== null) {
-                    lineas.push(`Precisión 3D: <b style="${colorMal}">${prec3d}%</b>`);
+            if (key === 'punteo') {
+                const { aciertos, fallos, efectividadPct, distanciaCm, latenciaMs, ritmoVariable } = obtenerMetricasPunteo(d);
+                const colorEf = efectividadPct !== null && efectividadPct < 75 ? 'color:#dc2626;' : (efectividadPct !== null && efectividadPct < 92 ? 'color:#c2410c;' : '');
+
+                if (efectividadPct !== null) {
+                    lineas.push(`Efectividad: <b style="${colorEf}">${efectividadPct}%</b>`);
                 }
-                const lat3d = telData.latenciaPromedio ?? telData.tiempoReaccion;
-                if (lat3d !== undefined && lat3d !== null) {
-                    lineas.push(`Latencia 3D: <b style="${colorMal}">${lat3d} ms</b>`);
+                if (aciertos !== null) {
+                    lineas.push(`Aciertos: <b style="${!cumpleEstandar && aciertos < 18 ? 'color:#dc2626;' : ''}">${aciertos}</b>`);
                 }
-                const aciertos3d = telData.aciertos ?? telData.aciertos_totales;
-                if (aciertos3d !== undefined && aciertos3d !== null) {
-                    const tot3d = telData.total ?? 8;
-                    lineas.push(`Aciertos: <b style="${colorMal}">${aciertos3d}/${tot3d}</b>`);
+                if (fallos !== null) {
+                    lineas.push(`Fallos/Omisiones: <b style="${!cumpleEstandar && fallos > 0 ? 'color:#dc2626;' : ''}">${fallos}</b>`);
+                }
+                if (distanciaCm !== null) {
+                    lineas.push(`Distancia Prom.: <b>${distanciaCm} cm</b>`);
+                }
+                if (latenciaMs !== null) {
+                    lineas.push(`Latencia Comp.: <b>${latenciaMs} ms</b>`);
+                }
+                if (ritmoVariable !== null) {
+                    lineas.push(`Ritmo Variable: <b>${ritmoVariable ? 'Activo' : 'Estándar'}</b>`);
                 }
                 return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
             }
 
-            if (key === 'memoria_trabajo') {
-                const efMem = telData.efectividad ?? telData.efectividad_pct ?? telData.precision;
-                if (efMem !== undefined && efMem !== null) {
-                    lineas.push(`Efectividad: <b style="${colorMal}">${efMem}%</b>`);
-                }
-                const acMem = telData.aciertos ?? telData.aciertos_totales;
-                if (acMem !== undefined && acMem !== null) {
-                    const totMem = telData.total ?? 6;
-                    lineas.push(`Secuencias OK: <b style="${colorMal}">${acMem}/${totMem}</b>`);
-                }
-                if (telData.errores !== undefined && telData.errores !== null) {
-                    lineas.push(`Errores: <b>${telData.errores}</b>`);
-                }
-                return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
-            }
+            const valScore = numVal(d.efectividad_pct ?? d.efectividad ?? d.precision ?? d.score ?? d.profundidad_pct ?? d.porcentaje);
+            const valAc = numVal(d.aciertos_totales ?? d.aciertos ?? d.correctas);
+            const tot = numVal(d.total ?? d.total_tonos ?? d.simulacion_estimulos ?? d.total_ensayos ?? d.preguntas) || (key === 'vision' ? 9 : key === 'audicion' ? 8 : key === 'estereopsis' ? 8 : key === 'memoria_trabajo' ? 6 : null);
+            const margen = numVal(d.margenError ?? d.margenMs ?? d.desviacionMs ?? d.margen_error_s ?? d.errorPromedio);
+            const valMs = obtenerTiempoReaccionMs(d);
 
-            const valMs = obtenerTiempoReaccionMs(telData);
-            if (valMs !== undefined && valMs !== null) {
-                lineas.push(`T. Reacción: <b style="${colorMal}">${valMs} ms</b>`);
-            }
-
-            if (telData.tiempoTotal !== undefined && telData.tiempoTotal !== null) {
-                lineas.push(`Duración: <b>${telData.tiempoTotal} s</b>`);
-            }
-
-            const valScore = telData.efectividad_pct ?? telData.efectividad ?? telData.score ?? telData.profundidad_pct ?? telData.porcentaje;
-            if (valScore !== undefined && valScore !== null) {
+            if (valScore !== null) {
                 lineas.push(`Efectividad: <b style="${colorMal}">${valScore}%</b>`);
             }
-
-            if (telData.precision !== undefined && telData.precision !== null && valScore === undefined) {
-                lineas.push(`Precisión: <b style="${colorMal}">${telData.precision}%</b>`);
+            if (valAc !== null) {
+                lineas.push(tot ? `Aciertos: <b style="${!cumpleEstandar ? 'color:#dc2626;' : ''}">${valAc}/${tot}</b>` : `Aciertos: <b style="${!cumpleEstandar ? 'color:#dc2626;' : ''}">${valAc}</b>`);
             }
-
-            const valAciertos = telData.aciertos_totales ?? telData.aciertos ?? telData.correctas;
-            if (valAciertos !== undefined && valAciertos !== null) {
-                const totalPreguntas = telData.total ?? telData.total_tonos ?? telData.simulacion_estimulos ?? telData.total_ensayos ?? telData.preguntas ?? (key === 'vision' ? 9 : key === 'audicion' ? 8 : null);
-                lineas.push(totalPreguntas ? `Aciertos: <b style="${colorMal}">${valAciertos}/${totalPreguntas}</b>` : `Aciertos: <b style="${colorMal}">${valAciertos}</b>`);
+            if (margen !== null) {
+                const unidad = margen > 5 ? 'ms' : 's';
+                lineas.push(`Margen Error: <b style="${colorMal}">${margen} ${unidad}</b>`);
             }
-
-            if (telData.aciertos_cromatica !== undefined && telData.aciertos_agudeza !== undefined) {
-                lineas.push(`Ishihara: <b>${telData.aciertos_cromatica}</b> · Snellen: <b>${telData.aciertos_agudeza}</b>`);
+            if (valMs !== null) {
+                lineas.push(`Latencia: <b style="${colorMal}">${valMs} ms</b>`);
+            }
+            if (d.aciertos_cromatica !== undefined && d.aciertos_agudeza !== undefined) {
+                lineas.push(`Ishihara: <b>${d.aciertos_cromatica}</b> · Snellen: <b>${d.aciertos_agudeza}</b>`);
             }
 
             return lineas.length > 0 ? lineas.join('<br>') : `Biometría: <b>Conforme</b>`;
@@ -1342,11 +1422,10 @@
 
             const reactimetroMs = obtenerTiempoReaccionMs(telReact);
             const palMetrics = obtenerMetricasPalancas(telPal);
+            const puntMetrics = obtenerMetricasPunteo(telPunt);
             const palancasToques = palMetrics.toques;
             const palancasPct = palMetrics.efectividad;
-            const punteoPct = telPunt
-                ? numVal(telPunt.efectividad_pct ?? telPunt.efectividad ?? telPunt.precision ?? telPunt.score)
-                : null;
+            const punteoPct = puntMetrics.efectividadPct;
             const visualPct = telVis
                 ? numVal(telVis.efectividad_pct ?? telVis.efectividad ?? telVis.precision ?? telVis.score)
                 : null;
@@ -1518,7 +1597,7 @@
             const modulosParrilla = [
                 { key: 'reactimetro', title: '1. Reactímetro Simple ⚡', est: 'Reacción ≤ 650ms', minPlan: 'BASICO' },
                 { key: 'palancas', title: '2. Test Palancas Bimanual 🕹️', est: 'Efectividad ≥ 75%', minPlan: 'BASICO' },
-                { key: 'punteo', title: '3. Punteo Viso-Motriz 🎯', est: 'Efectividad ≥ 80%', minPlan: 'BASICO' },
+                { key: 'punteo', title: '3. Punteo Viso-Motriz 🎯', est: 'Efectividad ≥ 75% · ≥ 18 ac.', minPlan: 'BASICO' },
                 { key: 'audicion', title: '4. Tamizaje Auditivo 🔊', est: 'Tonal conversacional', minPlan: 'PLUS' },
                 { key: 'vision', title: '5. Tamizaje Visual 👁️', est: 'Snellen & Ishihara ≥ 80%', minPlan: 'FULL' },
                 { key: 'anticipacion', title: '6. Velocidad Anticipación ⏱️', est: 'Margen ≤ 260 ms', minPlan: 'ALTO_DESEMPENO' },
@@ -1539,6 +1618,7 @@
             let totalObligatoriosPlan = 0;
             let modulosReprobados = [];
             const modulosEvaluadosParaVigencia = [];
+            const filasPreparadas = [];
 
             modulosParrilla.forEach(m => {
                 const incluido = esPermitido(m.minPlan);
@@ -1554,7 +1634,40 @@
 
                 if (incluido) totalObligatoriosPlan++;
 
+                let cumpleEstandar = false;
+                let esRango6m = false;
+                let motivo6m = '';
+
+                if (incluido && isRendido) {
+                    evaluadosObligatorios++;
+                    modulosEvaluadosParaVigencia.push({ key: m.key, title: m.title, telData });
+                    cumpleEstandar = evaluarCumplimientoModulo(m.key, telData);
+                    if (!cumpleEstandar) {
+                        modulosReprobados.push(m.title.replace(/^\d+\.\s*/, ''));
+                    } else {
+                        const evalRango = evaluarModuloRangoAlto(m.key, telData);
+                        esRango6m = !evalRango.enRangoAlto;
+                        motivo6m = evalRango.motivo || 'Vigencia 6 meses';
+                    }
+                }
+
+                filasPreparadas.push({
+                    m,
+                    incluido,
+                    isRendido,
+                    telData,
+                    cumpleEstandar,
+                    esRango6m,
+                    motivo6m
+                });
+            });
+
+            const infoVigencia = evaluarVigenciaPorRangos(modulosEvaluadosParaVigencia);
+            const aplicarMarca6mEnFila = !infoVigencia.enRangoAlto && modulosReprobados.length === 0;
+
+            filasPreparadas.forEach(({ m, incluido, isRendido, telData, cumpleEstandar, esRango6m, motivo6m }) => {
                 const tr = document.createElement('tr');
+                const marcarAmbar6m = aplicarMarca6mEnFila && cumpleEstandar && esRango6m;
 
                 if (!incluido) {
                     tr.innerHTML = `
@@ -1564,17 +1677,10 @@
                         <td style="text-align: right;"><span class="badge-sem sem-lock">LOCK</span></td>
                     `;
                 } else if (isRendido) {
-                    evaluadosObligatorios++;
-                    modulosEvaluadosParaVigencia.push({ key: m.key, telData });
-                    const cumpleEstandar = evaluarCumplimientoModulo(m.key, telData);
-                    if (!cumpleEstandar) {
-                        modulosReprobados.push(m.title.replace(/^\d+\.\s*/, ''));
-                    }
-
-                    const detalleTelemetria = construirDetalleTelemetria(m.key, telData, cumpleEstandar);
+                    const detalleTelemetria = construirDetalleTelemetria(m.key, telData, cumpleEstandar, marcarAmbar6m);
 
                     const badgeHtml = cumpleEstandar
-                        ? `<span class="badge-sem sem-ok">APTO</span>`
+                        ? `<span class="badge-sem sem-ok">APTO</span>${marcarAmbar6m ? `<br><span class="badge-rango-6m" title="${motivo6m}">6M · RECAL.</span>` : ''}`
                         : `<span class="badge-sem sem-bad">NO APTO</span>`;
 
                     tr.innerHTML = `
@@ -1714,8 +1820,6 @@
                 ? evaluadosObligatorios >= cupoDemo
                 : (evaluadosObligatorios >= totalObligatoriosPlan || Boolean(cacheRemotoMeta.dictamenCert));
 
-            const infoVigencia = evaluarVigenciaPorRangos(modulosEvaluadosParaVigencia);
-
             if (esModoInvite) {
                 if (!tsTermino) {
                     tsTermino = String(Math.max(Date.now(), tsInicioNum));
@@ -1802,11 +1906,15 @@
                 estadoGlobalQr = 'APROBADO';
                 dictamenCorreo = cacheRemotoMeta.dictamenCert || 'APTO PARA OPERACIÓN Y CONDUCCIÓN';
                 boxDictamen.className = "banner-dictamen dictamen-aprobado";
+                const nombres6m = infoVigencia.modulos6Meses
+                    .map(x => x.title.replace(/^\d+\.\s*/, '').replace(/\s+[^\s]+$/, ''))
+                    .join(', ');
                 boxDictamen.innerHTML = `
                     ✔ DICTAMEN PERICIAL SENSOMÉTRICO: CERTIFICADO APTO PARA OPERACIÓN Y CONDUCCIÓN (${cargoFormateado})
                     <div style="font-size: 0.52rem; font-weight: 600; margin-top: 2px;">
                         Aptitud sensométrica y sensorial verificada bajo D.S. N° 170 para el cargo de ${cargoFormateado} · Vigencia ${infoVigencia.etiqueta}.
                     </div>
+                    ${(!infoVigencia.enRangoAlto && nombres6m) ? `<div class="pill-6m-aviso">Vigencia 6 meses por: ${nombres6m}</div>` : ''}
                 `;
                 if (infoVigencia.enRangoAlto) {
                     lblEstadoVigencia.textContent = `VÁLIDO POR 1 AÑO (365 DÍAS · RANGO ALTO)`;
@@ -1852,6 +1960,7 @@
                     vigencia_dias: infoVigencia.vigenciaDias,
                     vigencia_etiqueta: infoVigencia.etiqueta,
                     en_rango_alto: infoVigencia.enRangoAlto,
+                    modulos_6_meses: infoVigencia.modulos6Meses.map(x => x.key),
                     sesion_completa: sesionCompleta,
                     evaluados_obligatorios: evaluadosObligatorios,
                     total_obligatorios_plan: totalObligatoriosPlan,
