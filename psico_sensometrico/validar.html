@@ -26,11 +26,17 @@
 
     .top-bar {
       width: 100%;
-      max-width: 440px;
+      max-width: 450px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .vig-switch {
+      display: inline-flex;
+      gap: 6px;
     }
 
     .btn-top {
@@ -50,9 +56,15 @@
       color: #ffffff;
     }
 
+    .btn-top.active {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: #10b981;
+      color: #6ee7b7;
+    }
+
     .cert-card {
       width: 100%;
-      max-width: 440px;
+      max-width: 450px;
       background: #ffffff;
       border-radius: 22px;
       padding: 24px 20px 22px;
@@ -116,6 +128,29 @@
       letter-spacing: 0.4px;
     }
 
+    .alert-notice {
+      width: 100%;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.7rem;
+      line-height: 1.42;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      color: #334155;
+    }
+
+    .alert-notice.warn {
+      background: #fffbeb;
+      border-color: #f59e0b;
+      color: #92400e;
+    }
+
+    .alert-notice.expired {
+      background: #fef2f2;
+      border-color: #ef4444;
+      color: #991b1b;
+    }
+
     .data-table {
       width: 100%;
       border-collapse: collapse;
@@ -137,7 +172,7 @@
       color: #64748b;
       text-transform: uppercase;
       letter-spacing: 0.5px;
-      padding: 10px 6px 10px 0;
+      padding: 9px 6px 9px 0;
       vertical-align: top;
       width: 44%;
     }
@@ -147,7 +182,7 @@
       font-size: 0.78rem;
       font-weight: 800;
       color: #0f172a;
-      padding: 10px 0 10px 6px;
+      padding: 9px 0 9px 6px;
       word-break: break-word;
     }
 
@@ -202,11 +237,28 @@
       font-weight: 700;
       color: #475569;
     }
+
+    @media print {
+      body {
+        background: #ffffff;
+        padding: 0;
+      }
+      .top-bar {
+        display: none !important;
+      }
+      .cert-card {
+        box-shadow: none;
+        max-width: 100%;
+      }
+    }
   </style>
 </head>
 <body>
   <div class="top-bar">
-    <a href="informe.html" id="lnkInforme" class="btn-top">← Volver al Informe</a>
+    <div class="vig-switch">
+      <button type="button" id="btnVig6M" class="btn-top">6 Meses (180d · Alerta 150d)</button>
+      <button type="button" id="btnVig12M" class="btn-top">1 Año (365d · Alerta 335d)</button>
+    </div>
     <button type="button" class="btn-top" onclick="window.print()">Imprimir / Guardar</button>
   </div>
 
@@ -219,6 +271,8 @@
       <span id="statusTitulo">● VERIFICACIÓN DE REGISTRO PSICOSENSOMÉTRICO</span>
       <span class="status-sub" id="statusSubtitulo">TRAZABILIDAD DE SESIÓN Y BIOMETRÍA</span>
     </div>
+
+    <div id="alertNotice" class="alert-notice"></div>
 
     <table class="data-table">
       <tbody>
@@ -251,8 +305,16 @@
           <td id="valFechaEmision">--</td>
         </tr>
         <tr>
+          <th>Plazo de Vigencia:</th>
+          <td id="valPlazoVigencia">--</td>
+        </tr>
+        <tr>
           <th>Vencimiento Vigencia:</th>
           <td id="valVencimiento">--</td>
+        </tr>
+        <tr>
+          <th>Alerta Encargado:</th>
+          <td id="valAlertaEncargado">--</td>
         </tr>
         <tr>
           <th>Estado Vigencia:</th>
@@ -270,7 +332,6 @@
 
   <script>
     (function () {
-      const VIGENCIA_DIAS = 365;
       const params = new URLSearchParams(window.location.search);
 
       function parseJsonSafe(raw) {
@@ -285,6 +346,20 @@
         return `${dd}-${mm}-${yyyy}`;
       }
 
+      function parseFechaEmision(rawVal) {
+        if (!rawVal) return new Date();
+        if (rawVal instanceof Date && !Number.isNaN(rawVal.getTime())) return rawVal;
+        const s = String(rawVal).trim();
+        // Soporta DD-MM-YYYY o DD/MM/YYYY
+        const m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
+        if (m) {
+          const d = new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+          if (!Number.isNaN(d.getTime())) return d;
+        }
+        const parsed = new Date(s);
+        return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+      }
+
       const folioParam = params.get("folio") || params.get("session") || localStorage.getItem("smk_psico_session") || "SESION_PSICO_LOCAL";
       const informeGuardado = parseJsonSafe(localStorage.getItem(`smk_psico_informe_${folioParam}`))
         || parseJsonSafe(localStorage.getItem("smk_psico_ultimo_informe"))
@@ -294,57 +369,159 @@
       const rut = (params.get("rut") ? decodeURIComponent(params.get("rut")) : "") || informeGuardado.rut || "--";
       const cargo = (params.get("cargo") ? decodeURIComponent(params.get("cargo")) : "") || informeGuardado.cargo || "Operador / Conductor";
       const empresa = (params.get("empresa") ? decodeURIComponent(params.get("empresa")) : "") || informeGuardado.empresa || "Empresa Mandante";
+      const correoEncargado = (params.get("correo_apr") ? decodeURIComponent(params.get("correo_apr")) : "") || informeGuardado.correoEncargado || "";
       const hashParam = params.get("hash") || informeGuardado.hash || "--";
       const estadoParam = (params.get("estado") || informeGuardado.estado || "CON OBSERVACIONES").toUpperCase();
-      const vigenciaDias = Math.max(1, parseInt(params.get("vigenciaDias") || informeGuardado.vigenciaDias || String(VIGENCIA_DIAS), 10) || VIGENCIA_DIAS);
+      const fechaEmisionDate = parseFechaEmision(params.get("emision") || informeGuardado.fechaEmision);
 
-      const ahora = new Date();
-      const vencimiento = new Date(ahora.getTime() + vigenciaDias * 24 * 60 * 60 * 1000);
-      const diasRestantes = Math.max(0, Math.ceil((vencimiento.getTime() - ahora.getTime()) / (24 * 60 * 60 * 1000)));
-
-      document.getElementById("valTrabajador").textContent = nombre.toUpperCase();
-      document.getElementById("valRut").textContent = rut;
-      document.getElementById("valCargo").textContent = cargo.toUpperCase();
-      document.getElementById("valEmpresa").textContent = empresa.toUpperCase();
-      document.getElementById("valFolio").textContent = folioParam;
-      document.getElementById("valFechaEmision").textContent = fmtFecha(ahora);
-      document.getElementById("valVencimiento").textContent = fmtFecha(vencimiento);
-      document.getElementById("valHashLine").textContent = `Estado: ${estadoParam} · Vigencia: ${vigenciaDias} días (${diasRestantes}d) · Hash: ${hashParam}`;
-
-      const statusBox = document.getElementById("statusBox");
-      const statusTitulo = document.getElementById("statusTitulo");
-      const statusSub = document.getElementById("statusSubtitulo");
-      const verdictPill = document.getElementById("valVerdictPill");
-      const vigPill = document.getElementById("valVigenciaPill");
-
-      if (estadoParam.includes("APROB") && !estadoParam.includes("REPROB")) {
-        statusBox.className = "status-box";
-        statusTitulo.textContent = "✓ EVALUACIÓN PSICOSENSOMÉTRICA APROBADA";
-        statusSub.textContent = `FOLIO VERIFICADO · VIGENCIA ${diasRestantes} DÍAS`;
-        verdictPill.className = "verdict-pill";
-        verdictPill.textContent = "✓ APROBADO";
-        vigPill.className = "verdict-pill";
-        vigPill.textContent = diasRestantes > 0 ? `◷ ${diasRestantes} DÍAS RESTANTES` : "VENCIDA";
-      } else if (estadoParam.includes("REPROB")) {
-        statusBox.className = "status-box reprobado";
-        statusTitulo.textContent = "✕ EVALUACIÓN PSICOSENSOMÉTRICA REPROBADA";
-        statusSub.textContent = "NO HABILITADO · REQUIERE REEVALUACIÓN";
-        verdictPill.className = "verdict-pill reprobado";
-        verdictPill.textContent = "✕ REPROBADO";
-        vigPill.className = "verdict-pill reprobado";
-        vigPill.textContent = "NO VIGENTE";
-      } else {
-        statusBox.className = "status-box observaciones";
-        statusTitulo.textContent = "● DICTAMEN CON OBSERVACIONES / CONTRASTE";
-        statusSub.textContent = `VIGENCIA REFERENCIAL: ${vigenciaDias} DÍAS (${diasRestantes}d) · SUJETO A CONTRASTE`;
-        verdictPill.className = "verdict-pill observaciones";
-        verdictPill.textContent = "● OBSERVACIONES";
-        vigPill.className = "verdict-pill observaciones";
-        vigPill.textContent = `◷ ${diasRestantes} DÍAS (CONTRASTE)`;
+      function resolverVigenciaInicial() {
+        const qMeses = parseInt(params.get("vigenciaMeses") || params.get("meses") || "0", 10);
+        if (qMeses === 6 || qMeses === 12) return qMeses;
+        const qDias = parseInt(params.get("vigenciaDias") || informeGuardado.vigenciaDias || "0", 10);
+        if (qDias > 0) return qDias <= 200 ? 6 : 12;
+        if (informeGuardado.vigenciaMeses === 6 || informeGuardado.vigenciaMeses === 12) return informeGuardado.vigenciaMeses;
+        return 12; // 1 año (365 días) por defecto, conmutable a 6 meses (180 días)
       }
 
-      const qsInf = new URLSearchParams({ folio: folioParam, nombre, rut, cargo, empresa });
-      document.getElementById("lnkInforme").href = `informe.html?${qsInf.toString()}`;
+      let vigenciaMeses = resolverVigenciaInicial();
+
+      async function notificarAlertaEncargado(configVig) {
+        if (!correoEncargado) return;
+        const claveAlerta = `smk_psico_alerta_${configVig.alertaDias}d_${folioParam}`;
+        if (localStorage.getItem(claveAlerta) === "true") return;
+
+        const alertaObj = {
+          folio: folioParam,
+          rut,
+          nombre,
+          cargo,
+          empresa,
+          correoEncargado,
+          vigenciaMeses: configVig.meses,
+          vigenciaDias: configVig.dias,
+          alertaDias: configVig.alertaDias,
+          diasTranscurridos: configVig.diasTranscurridos,
+          fechaVencimiento: fmtFecha(configVig.vencimientoDate),
+          fechaAlerta: fmtFecha(configVig.alertaDate),
+          fechaRegistro: new Date().toISOString()
+        };
+
+        const cola = parseJsonSafe(localStorage.getItem("smk_psico_alertas_encargado")) || [];
+        cola.unshift(alertaObj);
+        localStorage.setItem("smk_psico_alertas_encargado", JSON.stringify(cola));
+        localStorage.setItem(claveAlerta, "true");
+
+        try {
+          await fetch("/api/enviar-correo", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              tipo: "alerta_vigencia_psicosensometrico",
+              to: correoEncargado,
+              bcc: "contacto@sensometrika.com",
+              subject: `Alerta de Vigencia (${configVig.alertaDias} días) · ${nombre} · Folio ${folioParam}`,
+              alerta: alertaObj
+            })
+          });
+        } catch (_e) {}
+      }
+
+      function renderizarEstadoVigencia() {
+        const es6Meses = vigenciaMeses === 6;
+        const vigenciaDias = es6Meses ? 180 : 365;
+        const alertaDias = es6Meses ? 150 : 335;
+
+        const vencimientoDate = new Date(fechaEmisionDate.getTime() + vigenciaDias * 24 * 60 * 60 * 1000);
+        const alertaDate = new Date(fechaEmisionDate.getTime() + alertaDias * 24 * 60 * 60 * 1000);
+        const ahora = new Date();
+
+        const msPorDia = 24 * 60 * 60 * 1000;
+        const diasTranscurridos = Math.max(0, Math.floor((ahora.getTime() - fechaEmisionDate.getTime()) / msPorDia));
+        const diasRestantes = Math.max(0, Math.ceil((vencimientoDate.getTime() - ahora.getTime()) / msPorDia));
+        const estaVencida = ahora.getTime() > vencimientoDate.getTime();
+        const enVentanaAlerta = !estaVencida && diasTranscurridos >= alertaDias;
+
+        document.getElementById("btnVig6M").classList.toggle("active", es6Meses);
+        document.getElementById("btnVig12M").classList.toggle("active", !es6Meses);
+
+        document.getElementById("valTrabajador").textContent = nombre.toUpperCase();
+        document.getElementById("valRut").textContent = rut;
+        document.getElementById("valCargo").textContent = cargo.toUpperCase();
+        document.getElementById("valEmpresa").textContent = empresa.toUpperCase();
+        document.getElementById("valFolio").textContent = folioParam;
+        document.getElementById("valFechaEmision").textContent = fmtFecha(fechaEmisionDate);
+        document.getElementById("valPlazoVigencia").textContent = es6Meses ? "6 Meses (180 días)" : "1 Año (365 días)";
+        document.getElementById("valVencimiento").textContent = fmtFecha(vencimientoDate);
+        document.getElementById("valAlertaEncargado").textContent = `Día ${alertaDias} (${fmtFecha(alertaDate)})`;
+        document.getElementById("valHashLine").textContent = `Estado: ${estadoParam} · Vigencia: ${vigenciaDias}d · Alerta: ${alertaDias}d · Hash: ${hashParam}`;
+
+        const statusBox = document.getElementById("statusBox");
+        const statusTitulo = document.getElementById("statusTitulo");
+        const statusSub = document.getElementById("statusSubtitulo");
+        const verdictPill = document.getElementById("valVerdictPill");
+        const vigPill = document.getElementById("valVigenciaPill");
+        const alertNotice = document.getElementById("alertNotice");
+
+        if (estadoParam.includes("APROB") && !estadoParam.includes("REPROB")) {
+          statusBox.className = "status-box";
+          statusTitulo.textContent = "✓ EVALUACIÓN PSICOSENSOMÉTRICA APROBADA";
+          statusSub.textContent = `FOLIO VERIFICADO · VIGENCIA ${vigenciaDias} DÍAS (${diasRestantes}d RESTANTES)`;
+          verdictPill.className = "verdict-pill";
+          verdictPill.textContent = "✓ APROBADO";
+        } else if (estadoParam.includes("REPROB")) {
+          statusBox.className = "status-box reprobado";
+          statusTitulo.textContent = "✕ EVALUACIÓN PSICOSENSOMÉTRICA REPROBADA";
+          statusSub.textContent = "NO HABILITADO · REQUIERE REEVALUACIÓN";
+          verdictPill.className = "verdict-pill reprobado";
+          verdictPill.textContent = "✕ REPROBADO";
+        } else {
+          statusBox.className = "status-box observaciones";
+          statusTitulo.textContent = "● DICTAMEN CON OBSERVACIONES / CONTRASTE";
+          statusSub.textContent = `VIGENCIA REFERENCIAL: ${vigenciaDias} DÍAS (${diasRestantes}d) · SUJETO A CONTRASTE`;
+          verdictPill.className = "verdict-pill observaciones";
+          verdictPill.textContent = "● OBSERVACIONES";
+        }
+
+        if (estaVencida) {
+          vigPill.className = "verdict-pill reprobado";
+          vigPill.textContent = "VENCIDA";
+          alertNotice.className = "alert-notice expired";
+          alertNotice.innerHTML = `<strong>Vigencia vencida (${fmtFecha(vencimientoDate)}):</strong> Superó los ${vigenciaDias} días. Se requiere reevaluación${correoEncargado ? ` · Aviso enviado a <strong>${correoEncargado}</strong>` : ""}.`;
+        } else if (enVentanaAlerta) {
+          vigPill.className = "verdict-pill observaciones";
+          vigPill.textContent = `◷ ALERTA DÍA ${alertaDias} (${diasRestantes}d)`;
+          alertNotice.className = "alert-notice warn";
+          alertNotice.innerHTML = `<strong>Alerta preventiva activa (umbral ${alertaDias} días · ${fmtFecha(alertaDate)}):</strong> Quedan ${diasRestantes} días para vencer (${fmtFecha(vencimientoDate)}). Programar reevaluación${correoEncargado ? ` · Encargado: <strong>${correoEncargado}</strong>` : ""}.`;
+        } else {
+          vigPill.className = "verdict-pill";
+          vigPill.textContent = `◷ VIGENTE (${diasRestantes}d RESTANTES)`;
+          alertNotice.className = "alert-notice";
+          alertNotice.innerHTML = `<strong>Control de vigencia (${es6Meses ? "6 meses / 180 días" : "1 año / 365 días"}):</strong> Alerta automática al encargado programada para el <strong>día ${alertaDias} (${fmtFecha(alertaDate)})</strong>, 30 días antes del vencimiento (${fmtFecha(vencimientoDate)}).`;
+        }
+
+        if (estaVencida || enVentanaAlerta) {
+          notificarAlertaEncargado({
+            meses: vigenciaMeses,
+            dias: vigenciaDias,
+            alertaDias,
+            diasTranscurridos,
+            vencimientoDate,
+            alertaDate
+          });
+        }
+      }
+
+      document.getElementById("btnVig6M").addEventListener("click", () => {
+        vigenciaMeses = 6;
+        renderizarEstadoVigencia();
+      });
+
+      document.getElementById("btnVig12M").addEventListener("click", () => {
+        vigenciaMeses = 12;
+        renderizarEstadoVigencia();
+      });
+
+      renderizarEstadoVigencia();
 
       const logoImg = document.getElementById("logoSensometrika");
       const logos = ["./sensometrika.jpg", "../sensometrika.jpg", "modulos/sensometrika.jpg", "../../sensometrika.jpg"];

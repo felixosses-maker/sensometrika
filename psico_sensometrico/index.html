@@ -687,7 +687,16 @@
         </div>
         <div class="form-group">
           <label id="lblRutEmpresaSII" for="inRutEmpresa">RUT Empresa *</label>
-          <input type="text" id="inRutEmpresa" class="form-control" placeholder="Ej: 76.123.456-7" value="">
+          <input
+            type="text"
+            id="inRutEmpresa"
+            class="form-control"
+            inputmode="text"
+            autocomplete="off"
+            maxlength="12"
+            placeholder="Ej: 761234567 → 76.123.456-7"
+            value=""
+          >
         </div>
       </div>
 
@@ -754,6 +763,55 @@
     let tipoDocumentoSII = 'FACTURA';
     let indiceRutaLogo = 0;
     const RUTAS_LOGO = ['./sensometrika.jpg', '../sensometrika.jpg', '../../sensometrika.jpg'];
+
+    function formatearRutChileno(valor) {
+      const limpio = String(valor || '').replace(/[^0-9kK]/g, '').toUpperCase().slice(0, 9);
+      if (!limpio) return '';
+      if (limpio.length === 1) return limpio;
+
+      const cuerpo = limpio.slice(0, -1);
+      const dv = limpio.slice(-1);
+      const cuerpoConPuntos = cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      return `${cuerpoConPuntos}-${dv}`;
+    }
+
+    function configurarAutollenadoRut(inputEl) {
+      if (!inputEl) return;
+
+      const aplicarFormatoPreservandoCursor = () => {
+        const raw = inputEl.value;
+        const selStart = inputEl.selectionStart ?? raw.length;
+        const digitosAntesCursor = raw.slice(0, selStart).replace(/[^0-9kK]/g, '').length;
+
+        const formateado = formatearRutChileno(raw);
+        if (inputEl.value !== formateado) {
+          inputEl.value = formateado;
+        }
+
+        if (document.activeElement === inputEl && typeof inputEl.setSelectionRange === 'function') {
+          let nuevaPos = 0;
+          let digitosVistos = 0;
+          while (nuevaPos < formateado.length && digitosVistos < digitosAntesCursor) {
+            if (/[0-9kK]/i.test(formateado[nuevaPos])) {
+              digitosVistos += 1;
+            }
+            nuevaPos += 1;
+          }
+          if (digitosAntesCursor > 0 && formateado[nuevaPos] === '-') {
+            nuevaPos += 1;
+          }
+          inputEl.setSelectionRange(nuevaPos, nuevaPos);
+        }
+      };
+
+      inputEl.addEventListener('input', aplicarFormatoPreservandoCursor);
+      inputEl.addEventListener('paste', () => {
+        setTimeout(aplicarFormatoPreservandoCursor, 0);
+      });
+      inputEl.addEventListener('blur', () => {
+        inputEl.value = formatearRutChileno(inputEl.value);
+      });
+    }
 
     const PERFILES_CARGO = [
       {
@@ -1164,8 +1222,9 @@
         if (emp.empresa || trib.razonSocial) {
           document.getElementById('inRazonSocial').value = trib.razonSocial || emp.empresa;
         }
-        if (emp.rutEmpresa || trib.rut) {
-          document.getElementById('inRutEmpresa').value = trib.rut || emp.rutEmpresa;
+        const rutGuardado = trib.rut || emp.rutEmpresa;
+        if (rutGuardado) {
+          document.getElementById('inRutEmpresa').value = formatearRutChileno(rutGuardado);
         }
         if (trib.giro) document.getElementById('inGiroSII').value = trib.giro;
         if (trib.direccion) document.getElementById('inDireccionSII').value = trib.direccion;
@@ -1216,7 +1275,9 @@
       }
 
       const razonSocial = document.getElementById('inRazonSocial').value.trim();
-      const rutEmpresa = document.getElementById('inRutEmpresa').value.trim();
+      const rutInputEl = document.getElementById('inRutEmpresa');
+      const rutEmpresa = formatearRutChileno(rutInputEl.value.trim());
+      rutInputEl.value = rutEmpresa;
       const giro = document.getElementById('inGiroSII').value.trim();
       const direccion = document.getElementById('inDireccionSII').value.trim();
       const comuna = document.getElementById('inComunaSII').value.trim();
@@ -1429,6 +1490,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+      configurarAutollenadoRut(document.getElementById('inRutEmpresa'));
       restaurarCuposSeleccionados();
       renderizarCargos();
       seleccionarTipoDoc(tipoDocumentoSII);
