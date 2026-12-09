@@ -595,6 +595,10 @@
     (function () {
       'use strict';
 
+      function sanitizarParteClave(val) {
+        return String(val || '').replace(/[^A-Za-z0-9_-]/g, '_');
+      }
+
       const ESTIMULOS_DEMO = 4;
       const ESTIMULOS_OFICIAL = 8;
       const VENTANA_FRENO_ROJO_MS = 2200;
@@ -654,6 +658,18 @@
         || localStorage.getItem('smk_psicosensometrico_session_activa')
         || localStorage.getItem('sensometrika_session_activa')
         || `SESION_PRO_${cleanRut}_${Date.now()}`;
+
+      const modeEfectivo = (modeParam || 'b2b').trim();
+      const ordenParam = (urlParams.get('orden') || '').trim();
+      const blocksParam = (urlParams.get('blocks') || '').trim();
+      const maxModParam = (urlParams.get('max_mod') || '').trim();
+      const planScope = sanitizarParteClave([modeEfectivo, planActivo, ordenParam, blocksParam, maxModParam].filter(Boolean).join('_') || 'DEFAULT');
+      const runScope = `${cleanRut}_${planScope}_${sanitizarParteClave(sessionId)}`;
+
+      const sesionCerradaPorInforme =
+        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_post_informe`) === 'true' ||
+        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_bloqueado`) === 'true' ||
+        localStorage.getItem(`smk_psicosensometrico_${runScope}_post_informe`) === 'true';
 
       const latenciaEquipoBaseMs = parseInt(
         urlParams.get('latenciaMs')
@@ -715,6 +731,7 @@
             modality_code: esFlujoDemo ? 'DEMO' : (modeParam === 'b2c' ? 'B2C' : 'B2B'),
             metrics: {
               session_id: sessionId,
+              run_scope: runScope,
               distancia_cm: distanciaMedidaCm,
               norma_distancia_cm: '45-65',
               latencia_equipo_ms: latenciaEquipoBaseMs,
@@ -753,6 +770,11 @@
       }
 
       function actualizarDistanciaUI(motivoSinRostro) {
+        if (sesionCerradaPorInforme) {
+          if (btnStart) btnStart.disabled = true;
+          return;
+        }
+
         if (!rostroDetectado) {
           estaBloqueado = true;
           if (mDist) {
@@ -909,6 +931,7 @@
       function volverMenu() {
         limpiarTimers();
         apagarLuces();
+        setAvanzarEstado(false);
         detenerCamara();
         window.location.href = resolverDestinoRetorno();
       }
@@ -1065,6 +1088,7 @@
       }
 
       function verificarEjecutadoEnSesion() {
+        if (sesionCerradaPorInforme) return true;
         if (urlParams.has('reeval')) return false;
         return localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) !== null
           || localStorage.getItem(`sensometrika_reactimetro_pro_${cleanRut}_${sessionId}`) !== null;
@@ -1087,20 +1111,27 @@
         actualizarMetricasUI();
 
         if (modoActual === 'BLOQUEADO') {
-          if (badgeText) badgeText.textContent = 'REACTÍMETRO PRO REGISTRADO (1/1)';
+          if (badgeText) {
+            badgeText.textContent = sesionCerradaPorInforme
+              ? 'SESIÓN CERRADA 🔒'
+              : 'REACTÍMETRO PRO REGISTRADO (1/1)';
+          }
           if (badgeDot) badgeDot.style.backgroundColor = '#10b981';
           if (btnStart) btnStart.style.display = 'none';
           if (btnNext) {
             btnNext.textContent = esFlujoDemo ? 'VOLVER AL MENÚ DEMO →' : 'VOLVER AL MENÚ PSICOSENSOMÉTRICO →';
             btnNext.style.display = 'block';
           }
-          if (instructionText) instructionText.textContent = 'Evaluación Pro completada y guardada.';
+          if (instructionText) {
+            instructionText.textContent = sesionCerradaPorInforme
+              ? 'La sesión ya fue cerrada tras emitir el informe y no permite nuevas ejecuciones.'
+              : 'Evaluación Pro completada y guardada.';
+          }
         } else if (modoActual === 'DEMO') {
           if (badgeText) badgeText.textContent = 'Paso 1: Calibración Demo Pro';
           if (badgeDot) badgeDot.style.backgroundColor = '#eab308';
           if (btnStart) {
             btnStart.textContent = `INICIAR CALIBRACIÓN DEMO (${ESTIMULOS_DEMO} ESTÍMULOS)`;
-            btnStart.backgroundColor = '#eab308';
             btnStart.style.backgroundColor = '#eab308';
             btnStart.style.color = '#0f172a';
             btnStart.style.display = 'block';
@@ -1246,6 +1277,7 @@
         estadoLuz = 'APAGADO';
         evaluacionEnCurso = false;
         pausadoPorDistancia = false;
+        setAvanzarEstado(false);
 
         const promedioMs = latencias.length > 0
           ? Math.round(latencias.reduce((a, b) => a + b, 0) / latencias.length)
@@ -1324,11 +1356,15 @@
         localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
         localStorage.setItem('sensometrika_reactimetro_pro', JSON.stringify(resumenPro));
         localStorage.setItem(`sensometrika_reactimetro_pro_${cleanRut}_${sessionId}`, JSON.stringify(resumenPro));
-        localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulo_reactimetro`, JSON.stringify({
+
+        const payloadCompleto = {
           ...resumenPro,
           estado: 'completado',
           completado: true
-        }));
+        };
+        localStorage.setItem(`smk_psicosensometrico_${runScope}_modulo_reactimetro`, JSON.stringify(payloadCompleto));
+        localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulo_reactimetro`, JSON.stringify(payloadCompleto));
+        localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_reactimetro`, JSON.stringify(payloadCompleto));
 
         let rendidos = {};
         try {
@@ -1338,6 +1374,14 @@
         rendidos.reactimetro = true;
         rendidos[claveModulo] = true;
         localStorage.setItem('sensometrika_modulos_rendidos', JSON.stringify(rendidos));
+
+        try {
+          const rendidosScoped = JSON.parse(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulos_rendidos`)) || {};
+          rendidosScoped.reactimetro = true;
+          rendidosScoped.reactimetro_pro = true;
+          rendidosScoped[claveModulo] = true;
+          localStorage.setItem(`smk_psicosensometrico_${runScope}_modulos_rendidos`, JSON.stringify(rendidosScoped));
+        } catch (_e) {}
 
         try {
           const rendidosPsico = JSON.parse(localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulos_rendidos`)) || {};
@@ -1383,8 +1427,9 @@
       }
 
       function iniciarPruebaPro() {
-        if (modoActual === 'BLOQUEADO' || estaBloqueado) return;
+        if (modoActual === 'BLOQUEADO' || estaBloqueado || sesionCerradaPorInforme) return;
         limpiarTimers();
+        setAvanzarEstado(false);
 
         latencias = [];
         anticipaciones = 0;

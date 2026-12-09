@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>SENSOMETRIKA | Menú Psicosensométrico</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="psico-sync-core.js"></script>
   <script src="../invite-demo-guard.js" defer></script>
   <script src="../supabase-telemetry.js" defer></script>
   <style>
@@ -17,6 +18,7 @@
       --accent-cyan: #00e5ff;
       --accent-sky: #38bdf8;
       --accent-green: #10b981;
+      --accent-amber: #f59e0b;
       --text-primary: #f8fafc;
       --text-secondary: #cbd5e1;
       --text-muted: #94a3b8;
@@ -186,6 +188,51 @@
     .profile-sub {
       font-size: 0.76rem;
       color: var(--text-muted);
+    }
+
+    .hdv-pendiente-card {
+      background: rgba(245, 158, 11, 0.08);
+      border: 1.5px solid rgba(245, 158, 11, 0.5);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .hdv-pendiente-card.visible {
+      display: flex;
+    }
+
+    .hdv-pendiente-card.resuelto {
+      background: rgba(16, 185, 129, 0.08);
+      border-color: rgba(16, 185, 129, 0.45);
+    }
+
+    .hdv-pendiente-tit {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: #fbbf24;
+    }
+
+    .hdv-pendiente-card.resuelto .hdv-pendiente-tit {
+      color: #6ee7b7;
+    }
+
+    .hdv-pendiente-txt {
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+      line-height: 1.38;
+    }
+
+    .hdv-pendiente-card input[type="file"] {
+      width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid #293952;
+      border-radius: 9px;
+      padding: 8px 10px;
+      color: var(--text-primary);
+      font-size: 0.76rem;
     }
 
     .mod-list {
@@ -472,8 +519,8 @@
           <span class="guia-paso-txt" id="guiaPsicoModulos">Cada módulo se ejecuta una vez por sesión; siga las consignas de cada prueba sin anticiparse ni forzar respuestas.</span>
         </div>
         <div class="guia-paso">
-          <span class="guia-paso-tit">3. Complete todos los módulos para habilitar el informe</span>
-          <span class="guia-paso-txt">El informe pericial se habilita al finalizar el total de los módulos de este bloque y se envía automáticamente al encargado de la empresa.</span>
+          <span class="guia-paso-tit">3. Complete todos los módulos para habilitar el cierre</span>
+          <span class="guia-paso-txt">El informe se remite automáticamente al encargado de la empresa al finalizar el bloque y usted accede a su resumen de cierre.</span>
         </div>
       </div>
 
@@ -512,10 +559,18 @@
       </div>
     </section>
 
+    <section class="hdv-pendiente-card" id="boxHdvMenu">
+      <div class="hdv-pendiente-tit" id="lblHdvMenuTitulo">⚠ HDV del Conductor Pendiente</div>
+      <div class="hdv-pendiente-txt" id="lblHdvMenuTexto">
+        Esta evaluación requiere HDV y su archivo quedó pendiente. El cierre no se habilitará hasta subir el archivo (PDF o hasta 3 fotos) y finalizar el proceso.
+      </div>
+      <input type="file" id="inpHdvMenuArchivo" accept="application/pdf,image/*" multiple>
+    </section>
+
     <section class="mod-list" id="listaModulos"></section>
 
     <button type="button" id="btnVerInforme" class="btn-informe" disabled aria-disabled="true">
-      🔒 Complete todos los módulos para ver el informe
+      🔒 Complete todos los módulos para ver su resumen
     </button>
     <div id="estadoEnvioInforme" class="estado-envio-informe"></div>
 
@@ -529,6 +584,8 @@
     (function () {
       const ENDPOINT_CORREO = "/api/enviar-correo";
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
+      const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
+      const SyncCore = window.SmkPsicoSync || null;
 
       const CATALOGO_MODULOS = {
         reactimetro: {
@@ -599,10 +656,13 @@
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
-        try { return JSON.parse(raw); } catch (e) { return null; }
+        try { return JSON.parse(raw); } catch (_e) { return null; }
       }
 
       function normalizarRut(rut) {
+        if (SyncCore && typeof SyncCore.limpiarRut === "function") {
+          return SyncCore.limpiarRut(rut);
+        }
         return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
       }
 
@@ -693,6 +753,79 @@
         || (usrPsicoCoincide ? usrPsico.cupos : "")
         || "";
 
+      const clavePostInformeDirecta = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_post_informe`;
+      const claveBloqueadoDirecta = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_bloqueado`;
+      const clavePostInformeScoped = `smk_psicosensometrico_${runScope}_post_informe`;
+
+      if (urlParams.get("postInforme") === "1") {
+        localStorage.setItem(clavePostInformeDirecta, "true");
+        localStorage.setItem(claveBloqueadoDirecta, "true");
+        localStorage.setItem(clavePostInformeScoped, "true");
+      }
+
+      const sesionCerradaPostInforme =
+        localStorage.getItem(clavePostInformeDirecta) === "true" ||
+        localStorage.getItem(claveBloqueadoDirecta) === "true" ||
+        localStorage.getItem(clavePostInformeScoped) === "true";
+
+      const claveHdvSesion = SyncCore && typeof SyncCore.claveHdvTrabajador === "function"
+        ? SyncCore.claveHdvTrabajador(cleanRut, sessionId)
+        : `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_hdv`;
+
+      let hdvEstadoObj = parseJsonSafe(localStorage.getItem(claveHdvSesion))
+        || (SyncCore && typeof SyncCore.leerHdvConsolidado === "function" ? SyncCore.leerHdvConsolidado(cleanRut, sessionId) : null)
+        || (usrPsicoCoincide && usrPsico.hdv ? usrPsico.hdv : null);
+
+      const hdvReqParam = urlParams.get("hdv_req");
+      const requiereHdv = hdvReqParam === "1"
+        || hdvReqParam === "true"
+        || Boolean(hdvEstadoObj && hdvEstadoObj.requerido);
+
+      function tieneRespaldoHdvValido() {
+        if (!requiereHdv) return true;
+        if (!hdvEstadoObj) return false;
+        const tieneAdjuntos = Array.isArray(hdvEstadoObj.adjuntos) && hdvEstadoObj.adjuntos.length > 0;
+        const tieneArchivo = Boolean(hdvEstadoObj.archivoNombre);
+        const tieneCargaConsola = Boolean(hdvEstadoObj.cargadoEnConsola);
+        const noPendiente = hdvEstadoObj.estado !== "PENDIENTE_CARGA" && hdvEstadoObj.hdvPendiente !== true;
+        return (tieneAdjuntos || tieneArchivo || tieneCargaConsola) && noPendiente;
+      }
+
+      function guardarEstadoHdvActualizado(nuevoObj) {
+        hdvEstadoObj = nuevoObj;
+        try {
+          localStorage.setItem(claveHdvSesion, JSON.stringify(hdvEstadoObj));
+        } catch (_e) {
+          const liviano = { ...hdvEstadoObj, adjuntos: (hdvEstadoObj.adjuntos || []).map(({ nombre, tipo, esFoto, tamanoKb }) => ({ nombre, tipo, esFoto, tamanoKb })) };
+          localStorage.setItem(claveHdvSesion, JSON.stringify(liviano));
+        }
+        if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
+          SyncCore.guardarHdvConsolidado(fallbackRut, sessionId, hdvEstadoObj);
+        }
+        if (usrPsico && (usrPsico.rut || usrPsico.nombre)) {
+          usrPsico.hdv = hdvEstadoObj;
+          usrPsico.hdvPendiente = !tieneRespaldoHdvValido();
+          usrPsico.informeHabilitado = tieneRespaldoHdvValido();
+          try {
+            localStorage.setItem("smk_psicosensometrico_usuario", JSON.stringify(usrPsico));
+          } catch (_e) {}
+        }
+      }
+
+      if (requiereHdv && !hdvEstadoObj) {
+        const pendienteUrl = urlParams.get("hdv_pendiente") === "1" || !urlParams.get("hdv_archivo");
+        guardarEstadoHdvActualizado({
+          requerido: true,
+          estado: urlParams.get("hdv_estado") || (pendienteUrl ? "PENDIENTE_CARGA" : "SIN_ANOTACIONES"),
+          archivoNombre: urlParams.get("hdv_archivo") || "",
+          cantidadFotos: 0,
+          totalAdjuntos: urlParams.get("hdv_archivo") ? 1 : 0,
+          adjuntos: [],
+          hdvPendiente: pendienteUrl,
+          informeHabilitado: !pendienteUrl
+        });
+      }
+
       const claveBateria = resolverClaveBateria(perfilCargo, fallbackCargo);
       const configBateria = BATERIAS_POR_CLAVE[claveBateria] || BATERIAS_POR_CLAVE.conductor;
       const MODULOS = configBateria.modulos
@@ -720,24 +853,27 @@
       const correoEncargadoEmpresa = resolverCorreoEncargadoEmpresa();
 
       const keySnapshotScoped = `smk_psico_menu_ctx_${runScope}`;
-      localStorage.setItem(keySnapshotScoped, JSON.stringify({
-        rut: fallbackRut,
-        cleanRut,
-        nombre: fallbackNombre,
-        cargo: fallbackCargo,
-        empresa: fallbackEmpresa,
-        correo_apr: correoEncargadoEmpresa,
-        perfilCargo,
-        bateriaCargo: claveBateria,
-        modulosAsignados: MODULOS.map(m => m.id),
-        mode: modeEfectivo,
-        plan: planEfectivo,
-        orden: ordenEfectiva,
-        blocks: blocksEfectivos,
-        max_mod: maxModEfectivo,
-        session: sessionId,
-        cupos
-      }));
+      try {
+        localStorage.setItem(keySnapshotScoped, JSON.stringify({
+          rut: fallbackRut,
+          cleanRut,
+          nombre: fallbackNombre,
+          cargo: fallbackCargo,
+          empresa: fallbackEmpresa,
+          correo_apr: correoEncargadoEmpresa,
+          perfilCargo,
+          bateriaCargo: claveBateria,
+          modulosAsignados: MODULOS.map(m => m.id),
+          mode: modeEfectivo,
+          plan: planEfectivo,
+          orden: ordenEfectiva,
+          blocks: blocksEfectivos,
+          max_mod: maxModEfectivo,
+          session: sessionId,
+          cupos,
+          postInforme: sesionCerradaPostInforme
+        }));
+      } catch (_e) {}
 
       const keyGuiaPsico = `smk_psico_guia_${runScope}`;
       const etiquetaPerfil = configBateria.etiqueta;
@@ -749,6 +885,7 @@
       };
 
       window.abrirGuiaPsico = function (forzar = false) {
+        if (sesionCerradaPostInforme && !forzar) return;
         if (!forzar && localStorage.getItem(keyGuiaPsico) === "true") return;
         document.getElementById("guiaPsicoKicker").textContent = `${String(fallbackEmpresa).toUpperCase()} • INICIO DE EVALUACIÓN (${etiquetaPerfil.toUpperCase()})`;
         document.getElementById("guiaPsicoTitulo").textContent = `Hola ${String(fallbackNombre).toUpperCase()}, guía para su evaluación`;
@@ -826,6 +963,7 @@
             };
           },
           estaModuloCompletado(modId) {
+            if (sesionCerradaPostInforme) return true;
             if (rendidos[modId] === true) return true;
             const modScoped = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_${modId}`));
             if (modScoped && (modScoped.estado === "completado" || modScoped.completado === true)) return true;
@@ -903,9 +1041,11 @@
 
       const estadosModulos = MODULOS.map(m => ({
         ...m,
-        quemado: typeof env.estaModuloCompletado === "function"
-          ? Boolean(env.estaModuloCompletado(m.id))
-          : false
+        quemado: sesionCerradaPostInforme || (
+          typeof env.estaModuloCompletado === "function"
+            ? Boolean(env.estaModuloCompletado(m.id))
+            : false
+        )
       }));
 
       const totalRequeridos = (() => {
@@ -925,14 +1065,21 @@
           ? env.construirQuery({ modulo: m.id, cargo: fallbackCargo, perfilCargo })
           : queryBase;
         const href = m.quemado ? "javascript:void(0)" : `${m.archivo}${extraQuery}`;
+        const descTexto = sesionCerradaPostInforme
+          ? "Sesión cerrada tras emisión de informe (módulo bloqueado)."
+          : (m.quemado ? "Módulo ejecutado en este bloque/sesión (no re-ejecutable)." : m.desc);
+        const badgeTexto = sesionCerradaPostInforme
+          ? "🔒 BLOQUEADO"
+          : (m.quemado ? "🔒 EJECUTADO" : "INICIAR →");
+
         return `
           <a href="${href}" data-mod-id="${m.id}" data-quemado="${m.quemado ? "1" : "0"}" aria-disabled="${m.quemado ? "true" : "false"}" class="mod-card ${m.quemado ? "quemado" : ""}">
             <div class="mod-info">
               <span class="mod-title">${m.num}. ${m.titulo}</span>
-              <span class="mod-desc">${m.quemado ? "Módulo ejecutado en este bloque/sesión (no re-ejecutable)." : m.desc}</span>
+              <span class="mod-desc">${descTexto}</span>
             </div>
             <span class="mod-badge ${m.quemado ? "done" : "go"}">
-              ${m.quemado ? "🔒 EJECUTADO" : "INICIAR →"}
+              ${badgeTexto}
             </span>
           </a>
         `;
@@ -941,7 +1088,7 @@
       listaEl.addEventListener("click", (e) => {
         const card = e.target.closest(".mod-card");
         if (!card) return;
-        if (card.dataset.quemado === "1") {
+        if (card.dataset.quemado === "1" || sesionCerradaPostInforme) {
           e.preventDefault();
           e.stopPropagation();
           return;
@@ -958,8 +1105,14 @@
       const btnInforme = document.getElementById("btnVerInforme");
       const estadoEnvioEl = document.getElementById("estadoEnvioInforme");
       const keyAutoEnvio = `smk_psico_auto_envio_apr_${runScope}`;
+      const boxHdvMenu = document.getElementById("boxHdvMenu");
+      const lblHdvMenuTitulo = document.getElementById("lblHdvMenuTitulo");
+      const lblHdvMenuTexto = document.getElementById("lblHdvMenuTexto");
+      const inpHdvMenuArchivo = document.getElementById("inpHdvMenuArchivo");
 
-      function construirUrlInformeDestino() {
+      let enviandoInformeEnCurso = false;
+
+      function construirUrlDestinoTrabajador() {
         const params = new URLSearchParams(queryBase.startsWith("?") ? queryBase.slice(1) : queryBase);
         if (!params.get("env")) params.set("env", "psicosensometrico");
         if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
@@ -969,21 +1122,25 @@
         if (!params.get("cargo") && fallbackCargo && fallbackCargo !== "--") params.set("cargo", fallbackCargo);
         if (!params.get("empresa") && fallbackEmpresa) params.set("empresa", fallbackEmpresa);
         if (!params.get("correo_apr") && correoEncargadoEmpresa) params.set("correo_apr", correoEncargadoEmpresa);
+        params.set("postInforme", "1");
+        if (requiereHdv && hdvEstadoObj?.archivoNombre) params.set("hdv_archivo", hdvEstadoObj.archivoNombre);
         const q = params.toString();
-        return `informe.html${q ? `?${q}` : ""}`;
+        return `resultado_trabajador.html${q ? `?${q}` : ""}`;
       }
 
       async function enviarInformeAutomaticoEncargado() {
-        if (!todosCompletados) return;
+        if (!todosCompletados || !tieneRespaldoHdvValido()) return false;
         if (localStorage.getItem(keyAutoEnvio) === "ENVIADO") {
           estadoEnvioEl.textContent = correoEncargadoEmpresa
             ? `✓ Informe enviado automáticamente a ${correoEncargadoEmpresa}`
             : "✓ Batería completa registrada para envío a la empresa";
           estadoEnvioEl.className = "estado-envio-informe ok";
-          return;
+          return true;
         }
+        if (enviandoInformeEnCurso) return false;
+        enviandoInformeEnCurso = true;
 
-        const enlaceInformeAbs = new URL(construirUrlInformeDestino(), window.location.href).toString();
+        const enlaceResultadoAbs = new URL(construirUrlDestinoTrabajador(), window.location.href).toString();
         const destinoCorreo = correoEncargadoEmpresa || "contacto@sensometrika.com";
         const asunto = `Informe Psicosensométrico Completado · ${fallbackNombre} (${fallbackRut}) — ${fallbackEmpresa}`;
         const texto =
@@ -993,7 +1150,7 @@
           `• Cargo: ${fallbackCargo}\n` +
           `• Empresa: ${fallbackEmpresa}\n` +
           `• Sesión / Bloque: ${sessionId} (${planScope})\n\n` +
-          `Enlace del informe: ${enlaceInformeAbs}\n` +
+          `Vista de cierre del trabajador: ${enlaceResultadoAbs}\n` +
           `Remitente oficial: notificaciones@sensometrika.com`;
 
         let enviadoOk = false;
@@ -1019,7 +1176,7 @@
               blocks: blocksEfectivos || null,
               modulosCompletados: completadosCount,
               totalModulos: totalRequeridos,
-              enlace: enlaceInformeAbs,
+              enlace: enlaceResultadoAbs,
               subject: asunto,
               text: texto
             })
@@ -1029,6 +1186,8 @@
           enviadoOk = Boolean(resp.ok && data.ok !== false && data.success !== false);
         } catch (_err) {
           enviadoOk = false;
+        } finally {
+          enviandoInformeEnCurso = false;
         }
 
         dispararEventoMenu("INFORME_B2B_ENVIADO_ENCARGADO", {
@@ -1037,7 +1196,7 @@
           correo_enviado: enviadoOk,
           modulos_completados: completadosCount,
           total_modulos: totalRequeridos,
-          enlace_informe: enlaceInformeAbs
+          enlace_resultado_trabajador: enlaceResultadoAbs
         });
 
         if (enviadoOk) {
@@ -1050,29 +1209,148 @@
             : "Batería completada (sin correo de encargado configurado en la sesión)";
           estadoEnvioEl.className = "estado-envio-informe warn";
         }
+        return enviadoOk;
       }
 
-      if (!todosCompletados) {
-        btnInforme.disabled = true;
-        btnInforme.setAttribute("aria-disabled", "true");
-        btnInforme.textContent = `🔒 Módulos completados: ${completadosCount} de ${totalRequeridos}`;
-        estadoEnvioEl.textContent = "El botón de informe y el envío automático al encargado se activan al completar todos los módulos.";
-        estadoEnvioEl.className = "estado-envio-informe";
-      } else {
+      function refrescarEstadoInformeYBloqueoHdv() {
+        const hdvOk = tieneRespaldoHdvValido();
+
+        if (sesionCerradaPostInforme) {
+          boxHdvMenu.classList.remove("visible");
+          btnInforme.disabled = false;
+          btnInforme.setAttribute("aria-disabled", "false");
+          btnInforme.textContent = "📋 Ver Resumen de Sesión Cerrada →";
+          estadoEnvioEl.textContent = "✓ Sesión cerrada: módulos bloqueados para esta evaluación.";
+          estadoEnvioEl.className = "estado-envio-informe ok";
+          return;
+        }
+
+        if (requiereHdv) {
+          boxHdvMenu.classList.add("visible");
+          if (hdvOk) {
+            boxHdvMenu.classList.add("resuelto");
+            lblHdvMenuTitulo.textContent = "✓ HDV del Conductor Cargada";
+            lblHdvMenuTexto.textContent = `Respaldo registrado (${hdvEstadoObj?.archivoNombre || hdvEstadoObj?.estado || "HDV"}).`;
+            inpHdvMenuArchivo.style.display = "none";
+          } else {
+            boxHdvMenu.classList.remove("resuelto");
+            lblHdvMenuTitulo.textContent = "⚠ HDV del Conductor Pendiente";
+            lblHdvMenuTexto.textContent = "El archivo de HDV quedó pendiente: el cierre no se habilitará hasta subir el PDF o hasta 3 fotos y finalizar el proceso.";
+            inpHdvMenuArchivo.style.display = "block";
+          }
+        } else {
+          boxHdvMenu.classList.remove("visible");
+        }
+
+        if (!todosCompletados) {
+          btnInforme.disabled = true;
+          btnInforme.setAttribute("aria-disabled", "true");
+          btnInforme.textContent = `🔒 Módulos completados: ${completadosCount} de ${totalRequeridos}`;
+          estadoEnvioEl.textContent = requiereHdv && !hdvOk
+            ? "Recuerda subir el archivo de HDV y completar todos los módulos para habilitar el cierre."
+            : "El botón de cierre y el envío automático al encargado se activan al completar todos los módulos.";
+          estadoEnvioEl.className = "estado-envio-informe";
+          return;
+        }
+
+        if (!hdvOk) {
+          btnInforme.disabled = true;
+          btnInforme.setAttribute("aria-disabled", "true");
+          btnInforme.textContent = "🔒 HDV Pendiente · Suba el archivo para cerrar";
+          estadoEnvioEl.textContent = "Módulos completos, pero el cierre está bloqueado hasta subir el archivo HDV y finalizar el proceso.";
+          estadoEnvioEl.className = "estado-envio-informe warn";
+          return;
+        }
+
         btnInforme.disabled = false;
         btnInforme.setAttribute("aria-disabled", "false");
-        btnInforme.textContent = "📊 Ver Informe Pericial →";
+        btnInforme.textContent = "📋 Finalizar y Ver Resumen →";
         enviarInformeAutomaticoEncargado();
       }
 
-      btnInforme.addEventListener("click", () => {
-        if (!todosCompletados) return;
-        dispararEventoMenu("ABRIR_INFORME_PERICIAL", {
-          destino: "informe.html",
+      inpHdvMenuArchivo.addEventListener("change", async (e) => {
+        const rawFiles = Array.from(e.target.files || []);
+        e.target.value = "";
+        if (rawFiles.length === 0) return;
+
+        const archivosValidos = rawFiles.filter(f => f.size <= MAX_ARCHIVO_HDV_BYTES).slice(0, 3);
+        if (archivosValidos.length === 0) {
+          estadoEnvioEl.textContent = "Cada archivo de HDV debe pesar máximo 5 MB.";
+          estadoEnvioEl.className = "estado-envio-informe warn";
+          return;
+        }
+
+        const adjuntos = [];
+        for (const f of archivosValidos) {
+          const dataUrl = await new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result);
+            r.onerror = reject;
+            r.readAsDataURL(f);
+          });
+          adjuntos.push({
+            nombre: f.name,
+            tipo: f.type || "application/octet-stream",
+            esFoto: String(f.type || "").startsWith("image/"),
+            tamanoKb: Math.max(1, Math.round(f.size / 1024)),
+            dataUrl
+          });
+        }
+
+        guardarEstadoHdvActualizado({
+          requerido: true,
+          estado: hdvEstadoObj?.estado && hdvEstadoObj.estado !== "PENDIENTE_CARGA"
+            ? hdvEstadoObj.estado
+            : "SIN_ANOTACIONES",
+          archivoNombre: adjuntos.map(a => a.nombre).join(", "),
+          cantidadFotos: adjuntos.filter(a => a.esFoto).length,
+          totalAdjuntos: adjuntos.length,
+          adjuntos,
+          cargadoPorTrabajador: true,
+          hdvPendiente: false,
+          informeHabilitado: true,
+          fechaRegistro: new Date().toLocaleString("es-CL", { hour12: false })
+        });
+
+        refrescarEstadoInformeYBloqueoHdv();
+      });
+
+      refrescarEstadoInformeYBloqueoHdv();
+
+      btnInforme.addEventListener("click", async () => {
+        if (sesionCerradaPostInforme) {
+          window.location.href = construirUrlDestinoTrabajador();
+          return;
+        }
+        if (!todosCompletados || !tieneRespaldoHdvValido()) return;
+
+        if (localStorage.getItem(keyAutoEnvio) !== "ENVIADO") {
+          await enviarInformeAutomaticoEncargado();
+        }
+
+        localStorage.setItem(clavePostInformeDirecta, "true");
+        localStorage.setItem(claveBloqueadoDirecta, "true");
+        localStorage.setItem(clavePostInformeScoped, "true");
+
+        if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
+          SyncCore.guardarEstadoConsolidado({
+            rut: fallbackRut,
+            nombre: fallbackNombre,
+            cargo: fallbackCargo,
+            empresa: fallbackEmpresa,
+            sessionId,
+            estado: "EJECUTADO",
+            informeListo: true
+          });
+        }
+
+        dispararEventoMenu("CIERRE_SESION_TRABAJADOR", {
+          destino: "resultado_trabajador.html",
           modulos_completados: completadosCount,
           total_modulos: totalRequeridos
         });
-        window.location.href = construirUrlInformeDestino();
+
+        window.location.href = construirUrlDestinoTrabajador();
       });
 
       window.abrirGuiaPsico(false);

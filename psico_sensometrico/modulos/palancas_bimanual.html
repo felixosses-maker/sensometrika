@@ -509,10 +509,15 @@
         });
       }
 
+      function sanitizarParteClave(val) {
+        return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
+      }
+
       const urlParams = new URLSearchParams(window.location.search);
       const claveModulo = urlParams.get("modulo") || "palancas";
       const modeParam = urlParams.get("mode") || "";
       const isB2C = localStorage.getItem("sensometrika_b2c_mode") === "true" || modeParam === "b2c";
+      const modeEfectivo = modeParam || (isB2C ? "b2c" : "b2b");
       const esFlujoDemo =
         urlParams.get("flujo") === "demo" ||
         modeParam === "demo" ||
@@ -529,6 +534,11 @@
         const empresa = urlParams.get("empresa") || usrPsico.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
         const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
 
+        const planParam = (urlParams.get("plan") || usrPsico.plan || "").trim();
+        const ordenParam = (urlParams.get("orden") || usrPsico.orden || "").trim();
+        const blocksParam = (urlParams.get("blocks") || usrPsico.blocks || "").trim();
+        const maxModParam = (urlParams.get("max_mod") || usrPsico.max_mod || "").trim();
+
         const sessionId =
           urlParams.get("session") ||
           usrPsico.session ||
@@ -537,12 +547,22 @@
           localStorage.getItem(`sensometrika_active_session_${cleanRut}`) ||
           `SESION_PSICO_${cleanRut}`;
 
+        const planScope = sanitizarParteClave(
+          [modeEfectivo, planParam, ordenParam, blocksParam, maxModParam].filter(Boolean).join("_") || "DEFAULT"
+        );
+        const runScope = `${cleanRut}_${planScope}_${sanitizarParteClave(sessionId)}`;
+
         localStorage.setItem("sensometrika_session_activa", sessionId);
         localStorage.setItem(`sensometrika_active_session_${cleanRut}`, sessionId);
-        return { rut, nombre, empresa, cleanRut, sessionId };
+        return { rut, nombre, empresa, cleanRut, sessionId, runScope };
       }
 
-      const { rut, nombre, empresa, cleanRut, sessionId } = obtenerDatosSesion();
+      const { rut, nombre, empresa, cleanRut, sessionId, runScope } = obtenerDatosSesion();
+
+      const sesionCerradaPorInforme =
+        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_post_informe`) === "true" ||
+        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_bloqueado`) === "true" ||
+        localStorage.getItem(`smk_psicosensometrico_${runScope}_post_informe`) === "true";
 
       function construirUrlMenu() {
         const base = isB2C ? "../menu_B2C.html" : "../menu_b2b.html";
@@ -567,6 +587,7 @@
             modality_code: esFlujoDemo ? "DEMO" : (isB2C ? "B2C" : "B2B"),
             metrics: {
               session_id: sessionId,
+              run_scope: runScope,
               distancia_cm: distanciaMedidaCm,
               norma_distancia_cm: "45-65",
               ...metrics
@@ -626,6 +647,11 @@
       }
 
       function actualizarDistanciaUI(motivoSinRostro) {
+        if (sesionCerradaPorInforme) {
+          btnIniciar.disabled = true;
+          return;
+        }
+
         if (!rostroDetectado) {
           estaBloqueado = true;
           mDist.textContent = "-- cm";
@@ -759,6 +785,8 @@
           modo: esFlujoDemo ? "demo" : (isB2C ? "b2c" : "b2b"),
           aprobado: payloadModulo.aprobado,
           efectividad: payloadModulo.efectividad,
+          precisionPct: payloadModulo.efectividad,
+          roces: payloadModulo.contactos,
           distanciaCm: distanciaMedidaCm,
           normaDistanciaCm: "45-65",
           biometria: payloadModulo.biometria,
@@ -780,11 +808,24 @@
         localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}`, JSON.stringify(registroEstandar));
         localStorage.setItem(`medico_${claveModulo}_${cleanRut}_${sessionId}`, "true");
 
-        localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulo_palancas`, JSON.stringify({
+        const payloadMenu = {
           ...payloadModulo,
+          precisionPct: payloadModulo.efectividad,
+          roces: payloadModulo.contactos,
           estado: "completado",
           completado: true
-        }));
+        };
+
+        localStorage.setItem(`smk_psicosensometrico_${runScope}_modulo_palancas`, JSON.stringify(payloadMenu));
+        localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulo_palancas`, JSON.stringify(payloadMenu));
+        localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_palancas`, JSON.stringify(payloadMenu));
+
+        try {
+          const rendidosScoped = JSON.parse(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulos_rendidos`) || "{}");
+          rendidosScoped.palancas = true;
+          rendidosScoped[claveModulo] = true;
+          localStorage.setItem(`smk_psicosensometrico_${runScope}_modulos_rendidos`, JSON.stringify(rendidosScoped));
+        } catch (_e) {}
 
         try {
           const rendidosPsico = JSON.parse(localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulos_rendidos`) || "{}");
@@ -853,7 +894,9 @@
 
       const maxSimulaciones = 1;
       const keySimSesion = `simulaciones_palancas_${cleanRut}_${sessionId}`;
-      let simConsumidas = parseInt(localStorage.getItem(keySimSesion), 10) || 0;
+      let simConsumidas = sesionCerradaPorInforme
+        ? maxSimulaciones
+        : (parseInt(localStorage.getItem(keySimSesion), 10) || 0);
       let faseActual = simConsumidas === 0 ? "DEMO" : "OFICIAL";
       let activo = false;
       let pausadoPorDistancia = false;
@@ -1021,10 +1064,16 @@
       function configurarRonda() {
         if (simConsumidas >= maxSimulaciones) {
           btnIniciar.disabled = true;
-          btnIniciar.textContent = "Simulación Oficial Completada (1/1)";
-          badgeFase.textContent = "🟢 Evaluación Completa (1 Demo + 1 Oficial)";
+          btnIniciar.textContent = sesionCerradaPorInforme
+            ? "🔒 Sesión Cerrada (No re-ejecutable)"
+            : "Simulación Oficial Completada (1/1)";
+          badgeFase.textContent = sesionCerradaPorInforme
+            ? "🔒 Sesión Cerrada"
+            : "🟢 Evaluación Completa (1 Demo + 1 Oficial)";
           badgeFase.className = "badge-fase oficial";
-          textoEstado.textContent = "Ya completaste la demo y la simulación oficial. Pulsa el botón inferior para volver al menú.";
+          textoEstado.textContent = sesionCerradaPorInforme
+            ? "Esta sesión ya fue cerrada tras emitir el informe. Pulsa el botón inferior para volver al menú."
+            : "Ya completaste la demo y la simulación oficial. Pulsa el botón inferior para volver al menú.";
           if (btnVolverMenuAbajo) btnVolverMenuAbajo.style.display = "block";
           generarCircuitoAntiMemorizacion(true);
           dibujar();
@@ -1078,7 +1127,7 @@
       }
 
       btnIniciar.addEventListener("click", () => {
-        if (activo || estaBloqueado || simConsumidas >= maxSimulaciones) return;
+        if (activo || estaBloqueado || simConsumidas >= maxSimulaciones || sesionCerradaPorInforme) return;
         activo = true;
         pausadoPorDistancia = false;
         btnIniciar.style.display = "none";
@@ -1197,10 +1246,12 @@
           totalSimulaciones: 1,
           toques: contactos,
           contactos,
+          roces: contactos,
           tiempo: tiempoEmpleado,
           tiempoError: segError,
           porcentajeAtrasoSeguidor: pctAtraso,
           efectividad,
+          precisionPct: efectividad,
           porcentaje: efectividad,
           aprobado,
           circuito: pista.nombre,

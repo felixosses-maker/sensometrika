@@ -24,7 +24,13 @@
             --blue-btn: #0284c7;
         }
 
-        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; touch-action: manipulation; }
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            touch-action: manipulation;
+        }
 
         body {
             background-color: var(--bg-color);
@@ -524,14 +530,14 @@
 
         function parseJsonSafe(raw) {
             if (!raw) return null;
-            try { return JSON.parse(raw); } catch (e) { return null; }
+            try { return JSON.parse(raw); } catch (_e) { return null; }
         }
 
         function sanitizarParteClave(val) {
             return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
         }
 
-        let datosUsuario = parseJsonSafe(localStorage.getItem('sensometrika_datos_usuario')) || {};
+        const datosUsuario = parseJsonSafe(localStorage.getItem('sensometrika_datos_usuario')) || {};
         const rutEvaluado = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || 'GENERICO';
         const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || 'GENERICO';
         const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `SESION_${cleanRut}_${Date.now()}`;
@@ -541,6 +547,11 @@
         const maxModParam = (urlParams.get('max_mod') || '').trim();
         const planScope = sanitizarParteClave([modeParam, planParam, ordenParam, blocksParam, maxModParam].filter(Boolean).join('_') || 'DEFAULT');
         const runScope = `${cleanRut || 'SINRUT'}_${planScope}_${sanitizarParteClave(sessionId)}`;
+
+        const sesionBloqueadaPorCierre =
+            localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_post_informe`) === 'true' ||
+            localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_bloqueado`) === 'true' ||
+            localStorage.getItem(`smk_psicosensometrico_${runScope}_post_informe`) === 'true';
 
         const perfilCargoRaw = (
             urlParams.get('perfilCargo') ||
@@ -669,7 +680,7 @@
         const OFICIAL_DONE_KEY = `sensometrika_${claveModulo}_oficial_completada_${cleanRut}_${sessionId}`;
 
         let faseActual = localStorage.getItem(DEMO_KEY) === 'true' ? 'OFICIAL' : 'DEMO';
-        let simulacionOficialBloqueada = localStorage.getItem(OFICIAL_DONE_KEY) === 'true';
+        let simulacionOficialBloqueada = sesionBloqueadaPorCierre || (localStorage.getItem(OFICIAL_DONE_KEY) === 'true');
 
         function marcarCompletadoDemo() {
             localStorage.setItem(DEMO_KEY, 'true');
@@ -680,16 +691,35 @@
 
         function marcarCompletadoOficialEnMenu(registroData) {
             const modIdMenu = 'carga_dual';
-            localStorage.setItem(`smk_psicosensometrico_${runScope}_modulo_${modIdMenu}`, JSON.stringify({
+            const payloadModulo = {
                 estado: 'completado',
                 completado: true,
                 timestamp: registroData.timestamp,
                 resumen: registroData
-            }));
-            const rendidosKey = `smk_psicosensometrico_${runScope}_modulos_rendidos`;
-            const rendidosActual = parseJsonSafe(localStorage.getItem(rendidosKey)) || {};
-            rendidosActual[modIdMenu] = true;
-            localStorage.setItem(rendidosKey, JSON.stringify(rendidosActual));
+            };
+            localStorage.setItem(`smk_psicosensometrico_${runScope}_modulo_${modIdMenu}`, JSON.stringify(payloadModulo));
+            localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_modulo_${modIdMenu}`, JSON.stringify(payloadModulo));
+
+            const rendidosScopedKey = `smk_psicosensometrico_${runScope}_modulos_rendidos`;
+            const rendidosScoped = parseJsonSafe(localStorage.getItem(rendidosScopedKey)) || {};
+            rendidosScoped[modIdMenu] = true;
+            rendidosScoped.cargadual = true;
+            localStorage.setItem(rendidosScopedKey, JSON.stringify(rendidosScoped));
+
+            const rendidosDirectoKey = `smk_psicosensometrico_${cleanRut}_${sessionId}_modulos_rendidos`;
+            const rendidosDirecto = parseJsonSafe(localStorage.getItem(rendidosDirectoKey)) || {};
+            rendidosDirecto[modIdMenu] = true;
+            rendidosDirecto.cargadual = true;
+            localStorage.setItem(rendidosDirectoKey, JSON.stringify(rendidosDirecto));
+
+            const metricaConsolidada = {
+                ...registroData,
+                precisionPct: registroData.bimanual_tracking_pct,
+                efectividad: registroData.bimanual_tracking_pct,
+                promedioMs: registroData.audio_rt_neto_ms || null
+            };
+            localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_cargadual`, JSON.stringify(metricaConsolidada));
+            localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_carga_dual`, JSON.stringify(metricaConsolidada));
         }
 
         function resolverDestinoCargaDual() {
@@ -728,12 +758,12 @@
         let timerInterval = null;
 
         // TAREA 1: RUTA Y CABINA
-        let jugador = { x: 200, y: 250, radio: 11, velocidad: cfgCargo.velocidadCabina };
-        let teclas = { left: false, right: false };
+        const jugador = { x: 200, y: 250, radio: 11, velocidad: cfgCargo.velocidadCabina };
+        const teclas = { left: false, right: false };
         let framesEnRuta = 0;
         let framesTotales = 0;
         let centroRutaX = 200;
-        let anchoRuta = cfgCargo.anchoRuta;
+        const anchoRuta = cfgCargo.anchoRuta;
         let desvioCurva = 0;
 
         // TAREA 2: TARGETS MOUSE / TOUCH
@@ -764,10 +794,12 @@
         function sincronizarEstadoFaseUI() {
             if (simulacionOficialBloqueada && !simulacionActiva) {
                 statusBadge.className = 'status-badge oficial-mode';
-                badgeText.textContent = 'Simulación Oficial Completada';
+                badgeText.textContent = sesionBloqueadaPorCierre ? 'Sesión Cerrada' : 'Simulación Oficial Completada';
                 btnStart.className = 'btn-start oficial-btn';
                 btnStart.disabled = true;
-                btnStart.textContent = '✓ SIMULACIÓN OFICIAL REGISTRADA';
+                btnStart.textContent = sesionBloqueadaPorCierre
+                    ? '🔒 SESIÓN CERRADA (NO RE-EJECUTABLE)'
+                    : '✓ SIMULACIÓN OFICIAL REGISTRADA';
                 return;
             }
 
@@ -836,7 +868,7 @@
             const eyeDistanceNormalized = Math.sqrt(dx * dx + dy * dy);
             if (!eyeDistanceNormalized) return;
 
-            let distCalculada = Math.round(9.5 / eyeDistanceNormalized);
+            const distCalculada = Math.round(9.5 / eyeDistanceNormalized);
             distanciaMedidaCm = Math.round(distanciaMedidaCm * 0.5 + distCalculada * 0.5);
 
             evaluarRangoDistancia();
@@ -922,9 +954,10 @@
             if (faseActual === 'OFICIAL' && simulacionOficialBloqueada) return;
 
             if (!audioCtx) {
-                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (AudioContextClass) audioCtx = new AudioContextClass();
             }
-            if (audioCtx.state === 'suspended') {
+            if (audioCtx && audioCtx.state === 'suspended') {
                 audioCtx.resume().catch(() => {});
             }
 
@@ -941,7 +974,6 @@
             tonoActivoTipo = null;
             tonoInicioMs = 0;
             objetivos = [];
-            anchoRuta = cfgCargo.anchoRuta;
             jugador.velocidad = cfgCargo.velocidadCabina;
 
             jugador.x = canvas.width / 2;

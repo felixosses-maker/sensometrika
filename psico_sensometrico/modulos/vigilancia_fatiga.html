@@ -541,6 +541,10 @@
   <script src="../smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
+      function sanitizarParteClave(val) {
+        return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
+      }
+
       const urlParams = new URLSearchParams(window.location.search);
       const claveModulo = urlParams.get("modulo") || "vigilancia";
       const rutParam = urlParams.get("rut") || localStorage.getItem("sensometrika_rut") || "";
@@ -552,6 +556,23 @@
         localStorage.getItem("smk_psicosensometrico_session_activa") ||
         localStorage.getItem("sensometrika_session_activa") ||
         `SESION_PSICO_${cleanRut}_LOCAL`;
+
+      const modeEfectivo = (urlParams.get("mode") || "b2b").trim();
+      const planEfectivo = (urlParams.get("plan") || localStorage.getItem("sensometrika_b2b_plan") || "").trim();
+      const ordenEfectiva = (urlParams.get("orden") || "").trim();
+      const blocksEfectivos = (urlParams.get("blocks") || "").trim();
+      const maxModEfectivo = (urlParams.get("max_mod") || "").trim();
+      const planScope = sanitizarParteClave(
+        [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
+          .filter(Boolean)
+          .join("_") || "DEFAULT"
+      );
+      const runScope = `${cleanRut}_${planScope}_${sanitizarParteClave(sessionId)}`;
+
+      const sesionCerradaPorInforme =
+        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_post_informe`) === "true" ||
+        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_bloqueado`) === "true" ||
+        localStorage.getItem(`smk_psicosensometrico_${runScope}_post_informe`) === "true";
 
       const LIMITE_COMPENSACION_MS = 250;
       const PISO_MINIMO_MS = 120;
@@ -590,6 +611,7 @@
             modality_code: "PSICOSENSOMETRICO_B2B",
             metrics: {
               session_id: sessionId,
+              run_scope: runScope,
               distancia_cm: distanciaMedidaCm,
               norma_distancia_cm: "45-65",
               ...metrics
@@ -601,13 +623,20 @@
       }
 
       function yaEjecutadoEnSesion() {
+        if (sesionCerradaPorInforme) return true;
         try {
           if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") return true;
-          const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
-          const rendidos = JSON.parse(localStorage.getItem(`${baseKey}_modulos_rendidos`) || "{}");
-          if (rendidos && rendidos.vigilancia === true) return true;
-          const modPayload = JSON.parse(localStorage.getItem(`${baseKey}_modulo_vigilancia`) || "null");
-          return Boolean(modPayload && (modPayload.estado === "completado" || modPayload.completado === true));
+          const keysBase = [
+            `smk_psicosensometrico_${cleanRut}_${sessionId}`,
+            `smk_psicosensometrico_${runScope}`
+          ];
+          for (const baseKey of keysBase) {
+            const rendidos = JSON.parse(localStorage.getItem(`${baseKey}_modulos_rendidos`) || "{}");
+            if (rendidos && rendidos.vigilancia === true) return true;
+            const modPayload = JSON.parse(localStorage.getItem(`${baseKey}_modulo_vigilancia`) || "null");
+            if (modPayload && (modPayload.estado === "completado" || modPayload.completado === true)) return true;
+          }
+          return false;
         } catch (_e) {
           return false;
         }
@@ -620,15 +649,17 @@
         return {
           marcarModuloCompletado(modId, payload) {
             try {
-              const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
-              localStorage.setItem(`${baseKey}_modulo_${modId}`, JSON.stringify({
-                ...payload,
-                completado: true
-              }));
-              const rendidosKey = `${baseKey}_modulos_rendidos`;
-              const rendidos = JSON.parse(localStorage.getItem(rendidosKey) || "{}");
-              rendidos[modId] = true;
-              localStorage.setItem(rendidosKey, JSON.stringify(rendidos));
+              const payloadFinal = { ...payload, completado: true };
+              [
+                `smk_psicosensometrico_${cleanRut}_${sessionId}`,
+                `smk_psicosensometrico_${runScope}`
+              ].forEach((baseKey) => {
+                localStorage.setItem(`${baseKey}_modulo_${modId}`, JSON.stringify(payloadFinal));
+                const rendidosKey = `${baseKey}_modulos_rendidos`;
+                const rendidos = JSON.parse(localStorage.getItem(rendidosKey) || "{}");
+                rendidos[modId] = true;
+                localStorage.setItem(rendidosKey, JSON.stringify(rendidos));
+              });
             } catch (_e) {}
           },
           irA(archivo) {
@@ -676,6 +707,9 @@
       const modalAyuda = document.getElementById("modalAyuda");
       document.getElementById("btnComoFunciona").addEventListener("click", () => modalAyuda.classList.add("open"));
       document.getElementById("btnCerrarAyuda").addEventListener("click", () => modalAyuda.classList.remove("open"));
+      modalAyuda.addEventListener("click", (e) => {
+        if (e.target === modalAyuda) modalAyuda.classList.remove("open");
+      });
 
       const pipVideo = document.getElementById("pipVideo");
       const pipFallback = document.getElementById("pipFallback");
@@ -712,7 +746,9 @@
         if (fase === "BLOQUEADO") {
           beaconRing.className = "beacon-ring oficial-ready";
           beaconRing.textContent = "LOCK";
-          btnAccion.textContent = "🔒 EJECUTADO · VOLVER AL MENÚ →";
+          btnAccion.textContent = sesionCerradaPorInforme
+            ? "🔒 SESIÓN CERRADA · VOLVER AL MENÚ →"
+            : "🔒 EJECUTADO · VOLVER AL MENÚ →";
           btnAccion.className = "btn-main-action oficial";
           btnAccion.disabled = false;
           return;
@@ -746,7 +782,6 @@
           return;
         }
 
-        // Estado IDLE
         if (fase === "OFICIAL") {
           beaconRing.className = "beacon-ring oficial-ready";
           beaconRing.textContent = d.ringTexto || "OFICIAL";
@@ -812,6 +847,12 @@
       }
 
       function actualizarDistanciaUI(motivoSinRostro) {
+        if (sesionCerradaPorInforme) {
+          estaBloqueado = true;
+          boxBlockDistancia.classList.remove("visible");
+          return;
+        }
+
         if (!rostroDetectado) {
           estaBloqueado = true;
           mDist.textContent = "-- cm";
@@ -851,7 +892,7 @@
       }
 
       function iniciarMediaPipe() {
-        if (mediaPipeIniciado) return;
+        if (mediaPipeIniciado || sesionCerradaPorInforme) return;
         mediaPipeIniciado = true;
         try {
           if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
@@ -967,11 +1008,17 @@
       if (yaEjecutadoEnSesion()) {
         fase = "BLOQUEADO";
         estadoCiclo = "BLOQUEADO";
-        txtFase.textContent = "Módulo Ejecutado en Esta Sesión 🔒";
+        txtFase.textContent = sesionCerradaPorInforme
+          ? "Sesión Cerrada 🔒"
+          : "Módulo Ejecutado en Esta Sesión 🔒";
         dotFase.style.background = "#10b981";
-        txtProgresoStage.textContent = "MÓDULO YA EJECUTADO";
-        txtSubStage.textContent = "Este módulo ya fue rendido en la sesión activa y no puede re-ejecutarse.";
-        txtEstado.textContent = "Registro ya consolidado en sesión. Vuelve al menú para continuar con los módulos pendientes.";
+        txtProgresoStage.textContent = sesionCerradaPorInforme ? "SESIÓN CERRADA" : "MÓDULO YA EJECUTADO";
+        txtSubStage.textContent = sesionCerradaPorInforme
+          ? "La sesión ya fue cerrada tras emitir el informe y no permite nuevas ejecuciones."
+          : "Este módulo ya fue rendido en la sesión activa y no puede re-ejecutarse.";
+        txtEstado.textContent = sesionCerradaPorInforme
+          ? "Sesión finalizada. Vuelve al menú para consultar el estado del expediente."
+          : "Registro ya consolidado en sesión. Vuelve al menú para continuar con los módulos pendientes.";
         sincronizarControlesVisuales();
       }
 
@@ -1001,6 +1048,8 @@
       async function guardarResultadoOficial(payload, bioReg) {
         env.marcarModuloCompletado("vigilancia", payload);
         const efectividad = Math.max(10, Math.min(100, 100 - (lapsos * 12) - (anticipaciones * 8)));
+        const payloadResumen = { ...payload, efectividad };
+
         try {
           const registroEstandar = {
             modulo: claveModulo,
@@ -1008,6 +1057,7 @@
             rut: rutParam || null,
             cleanRut,
             sessionId,
+            runScope,
             aprobado: payload.aprobado,
             efectividad,
             distanciaCm: distanciaMedidaCm,
@@ -1018,11 +1068,13 @@
               checkpointCapturado: Boolean(bioReg),
               timestamp: bioReg ? bioReg.timestamp : null
             },
-            metricas: { ...payload, efectividad },
+            metricas: payloadResumen,
             timestamp: new Date().toISOString()
           };
           localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`, "true");
           localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
+          localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_vigilancia`, JSON.stringify(payloadResumen));
+          localStorage.setItem(`smk_psicosensometrico_${runScope}_vigilancia`, JSON.stringify(payloadResumen));
         } catch (_e) {}
 
         await enviarTelemetriaSupabase("VIGILANCIA_PVT_OFICIAL", {
@@ -1045,7 +1097,7 @@
       }
 
       function programarSiguienteEstimulo() {
-        if (fase === "BLOQUEADO" || fase === "COMPLETADO" || estaBloqueado) return;
+        if (fase === "BLOQUEADO" || fase === "COMPLETADO" || estaBloqueado || sesionCerradaPorInforme) return;
         clearTimeout(timerEspera);
         pausadoPorDistancia = false;
         estadoCiclo = "ESPERA";
@@ -1167,7 +1219,7 @@
           return;
         }
 
-        if (estaBloqueado || pausadoPorDistancia) return;
+        if (estaBloqueado || pausadoPorDistancia || sesionCerradaPorInforme) return;
 
         if (estadoCiclo === "IDLE") {
           programarSiguienteEstimulo();
@@ -1228,6 +1280,10 @@
       });
 
       window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && modalAyuda.classList.contains("open")) {
+          modalAyuda.classList.remove("open");
+          return;
+        }
         if (e.code === "Space" || e.key === " ") {
           e.preventDefault();
           if (estaBloqueado && fase !== "BLOQUEADO" && fase !== "COMPLETADO") return;

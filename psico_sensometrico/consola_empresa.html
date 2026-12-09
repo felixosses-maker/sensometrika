@@ -6,6 +6,7 @@
   <title>SENSOMETRIKA | Consola de Evaluación Psicosensométrica de Empresa</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../supabase-telemetry.js" defer></script>
+  <script src="psico-sync-core.js"></script>
   <style>
     :root {
       --bg-color: #060b13;
@@ -298,6 +299,76 @@
     .form-group input:focus,
     .form-group select:focus {
       border-color: var(--accent-cyan);
+    }
+
+    .hdv-box {
+      grid-column: 1 / -1;
+      background: #070d17;
+      border: 1px solid #1e3a5f;
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .hdv-toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .hdv-toggle-title {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .hdv-toggle-sub {
+      font-size: 0.68rem;
+      color: var(--text-muted);
+    }
+
+    .hdv-switch-group {
+      display: inline-flex;
+      gap: 6px;
+    }
+
+    .btn-hdv-opt {
+      background: var(--bg-surface);
+      border: 1px solid #253854;
+      color: var(--text-secondary);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .btn-hdv-opt.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--accent-cyan);
+      color: var(--accent-cyan);
+    }
+
+    .hdv-fields {
+      display: none;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid #131f35;
+    }
+
+    .hdv-fields.open {
+      display: grid;
+    }
+
+    @media (max-width: 720px) {
+      .hdv-fields.open {
+        grid-template-columns: 1fr;
+      }
     }
 
     .btn-primary {
@@ -644,6 +715,38 @@
               <label for="inpTelefonoTrabajador">Teléfono WhatsApp / SMS (Opcional)</label>
               <input type="tel" id="inpTelefonoTrabajador" placeholder="Ej. +56987654321">
             </div>
+
+            <div class="hdv-box">
+              <div class="hdv-toggle-row">
+                <div>
+                  <div class="hdv-toggle-title">📄 Hoja de Vida del Conductor (HDV)</div>
+                  <div class="hdv-toggle-sub">Define si esta evaluación incluye HDV y carga su respaldo/estado desde consola</div>
+                </div>
+                <div class="hdv-switch-group" role="group" aria-label="Requiere Hoja de Vida del Conductor">
+                  <button type="button" class="btn-hdv-opt" id="btnHdvSi" data-hdv="true">Con HDV (Sí)</button>
+                  <button type="button" class="btn-hdv-opt active" id="btnHdvNo" data-hdv="false">Sin HDV (No)</button>
+                </div>
+              </div>
+
+              <div class="hdv-fields" id="hdvCamposConsola">
+                <div class="form-group">
+                  <label for="selHdvEstado">Estado HDV</label>
+                  <select id="selHdvEstado">
+                    <option value="PENDIENTE_CARGA">Pendiente de carga / revisión</option>
+                    <option value="SIN_ANOTACIONES">Sin anotaciones reportadas</option>
+                    <option value="CON_ANOTACIONES">Con anotaciones / infracciones</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="inpHdvAnotaciones">Anotaciones Reportadas</label>
+                  <input type="number" id="inpHdvAnotaciones" min="0" max="99" placeholder="Ej. 0">
+                </div>
+                <div class="form-group">
+                  <label for="inpHdvArchivo">Respaldo HDV (PDF / Imagen)</label>
+                  <input type="file" id="inpHdvArchivo" accept=".pdf,image/*">
+                </div>
+              </div>
+            </div>
           </div>
 
           <div style="margin-top: 12px;">
@@ -683,7 +786,7 @@
             <thead>
               <tr>
                 <th>Trabajador / RUT</th>
-                <th>Cargo Operacional</th>
+                <th>Cargo / HDV</th>
                 <th>Avance / Informe</th>
                 <th>Envío</th>
                 <th>Estado Enlace</th>
@@ -713,37 +816,35 @@
 
   <script>
     (function () {
+      const SyncCore = window.SmkPsicoSync;
       const urlParams = new URLSearchParams(window.location.search);
       const ENDPOINT_CORREO = "/api/enviar-correo";
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
 
-      function formatearRutChileno(valor) {
-        const limpio = String(valor || "").replace(/[^0-9kK]/g, "").toUpperCase();
-        if (!limpio) return "";
-        if (limpio.length === 1) return limpio;
+      let requiereHdvConsola = false;
+      let archivoHdvCargado = null;
 
-        const cuerpo = limpio.slice(0, -1).slice(0, 8);
-        const dv = limpio.slice(-1);
+      const limpiarRut = SyncCore
+        ? SyncCore.limpiarRut
+        : (rut) => String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
 
-        const cuerpoConPuntos = cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-        return `${cuerpoConPuntos}-${dv}`;
-      }
+      const formatearRutChileno = SyncCore
+        ? SyncCore.formatearRutChileno
+        : (valor) => {
+            const limpio = limpiarRut(valor);
+            if (!limpio) return "";
+            if (limpio.length === 1) return limpio;
+            const cuerpo = limpio.slice(0, -1).slice(0, 8).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+            return `${cuerpo}-${limpio.slice(-1)}`;
+          };
 
       function escaparHtml(str) {
-        const amp = String.fromCharCode(38) + "amp;";
-        const lt = String.fromCharCode(38) + "lt;";
-        const gt = String.fromCharCode(38) + "gt;";
-        const quot = String.fromCharCode(38) + "quot;";
-        const apos = String.fromCharCode(38) + "#39;";
-        const comillaDoble = String.fromCharCode(34);
-        const comillaSimple = String.fromCharCode(39);
-
         return String(str || "")
-          .split(String.fromCharCode(38)).join(amp)
-          .split(String.fromCharCode(60)).join(lt)
-          .split(String.fromCharCode(62)).join(gt)
-          .split(comillaDoble).join(quot)
-          .split(comillaSimple).join(apos);
+          .replace(/&/g, "\x26amp;")
+          .replace(/</g, "\x26lt;")
+          .replace(/>/g, "\x26gt;")
+          .replace(/"/g, "\x26quot;")
+          .replace(/'/g, "\x26#39;");
       }
 
       const modalConsola = document.getElementById("modalConsola");
@@ -774,8 +875,38 @@
         }
       });
 
-      const STORAGE_EMPRESA_KEY = "smk_psico_consola_empresa";
-      const STORAGE_NOMINA_KEY = "smk_psico_consola_nomina";
+      const btnHdvSi = document.getElementById("btnHdvSi");
+      const btnHdvNo = document.getElementById("btnHdvNo");
+      const hdvCamposConsola = document.getElementById("hdvCamposConsola");
+      const inpHdvArchivo = document.getElementById("inpHdvArchivo");
+
+      function establecerRequiereHdv(valor) {
+        requiereHdvConsola = Boolean(valor);
+        btnHdvSi.classList.toggle("active", requiereHdvConsola);
+        btnHdvNo.classList.toggle("active", !requiereHdvConsola);
+        hdvCamposConsola.classList.toggle("open", requiereHdvConsola);
+      }
+
+      btnHdvSi.addEventListener("click", () => establecerRequiereHdv(true));
+      btnHdvNo.addEventListener("click", () => establecerRequiereHdv(false));
+
+      inpHdvArchivo.addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) {
+          archivoHdvCargado = null;
+          return;
+        }
+        archivoHdvCargado = {
+          nombre: file.name,
+          tipo: file.type || "archivo",
+          tamanoKb: Math.max(1, Math.round(file.size / 1024)),
+          cargadoEnConsola: true,
+          fechaCarga: new Date().toLocaleString("es-CL", { hour12: false })
+        };
+      });
+
+      const STORAGE_EMPRESA_KEY = SyncCore ? SyncCore.STORAGE_KEYS.EMPRESA : "smk_psico_consola_empresa";
+      const STORAGE_NOMINA_KEY = SyncCore ? SyncCore.STORAGE_KEYS.NOMINA : "smk_psico_consola_nomina";
 
       const CARGOS_DEFAULT = [
         { id: "conductor_brigada_forestal", cargo: "Conductor Brigada Forestal", asignados: 10 },
@@ -788,11 +919,9 @@
       ];
 
       function parseSafe(raw, fallback) {
-        try {
-          return JSON.parse(raw) || fallback;
-        } catch (_e) {
-          return fallback;
-        }
+        return SyncCore ? SyncCore.parseJsonSafe(raw, fallback) : (() => {
+          try { return JSON.parse(raw) || fallback; } catch (_e) { return fallback; }
+        })();
       }
 
       function reconciliarCuposCargosConBolsa(base, cargoPreferido = "") {
@@ -979,10 +1108,6 @@
       let telemetriaRemotaPorClave = {};
       let suscripcionRealtimeActiva = false;
 
-      function limpiarRut(rut) {
-        return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
-      }
-
       function claveTrabajador(rut, sessionId) {
         const cRut = limpiarRut(rut);
         return sessionId ? `${cRut}|${sessionId}` : cRut;
@@ -1020,6 +1145,7 @@
           );
 
           if (!yaExiste) {
+            const reqHdv = Boolean(m.requiere_hdv);
             nomina.push({
               token: m.token || `SMK-PSICO-${cRut.slice(0, 6)}-REM`,
               sessionId,
@@ -1029,6 +1155,13 @@
               cargo: m.cargo || "Perfil Operacional",
               correo: m.correo_trabajador || m.correo || empresaData.correoApr || "",
               telefono: m.telefono || "",
+              requiereHdv: reqHdv,
+              hdv: reqHdv ? {
+                requerido: true,
+                estado: m.hdv_estado || "PENDIENTE_CARGA",
+                anotaciones: typeof m.hdv_anotaciones === "number" ? m.hdv_anotaciones : null,
+                archivoNombre: m.hdv_archivo || ""
+              } : null,
               estado: "RECIBIDO",
               correoEnviado: Boolean(m.correo_enviado),
               canalCorreo: m.correo_enviado ? "Enviado (sensometrika.com)" : "Registrado en Red",
@@ -1046,7 +1179,7 @@
         if (!sb) {
           if (pillEl) {
             pillEl.className = "live-pill local";
-            pillEl.textContent = "● Modo Respaldo Local (Act.)";
+            pillEl.textContent = "● Modo Respaldo Local (Activo)";
           }
           return;
         }
@@ -1103,8 +1236,9 @@
                 if (modCode.includes("PALANCA") || modCode.includes("BIMANUAL")) modulosDetectados.add("palancas");
                 if (modCode.includes("PUNTEO") || modCode.includes("LAHY")) modulosDetectados.add("punteo");
                 if (modCode.includes("PVT") || modCode.includes("VIGILANCIA") || modCode.includes("FATIGA")) modulosDetectados.add("pvt");
-                if (modCode.includes("CUESTIONARIO") || modCode.includes("FACTORES") || modCode.includes("INFORME_PSICO")) {
-                  if (modCode.includes("INFORME_PSICO")) modulosDetectados.add("informe");
+                if (modCode.includes("CARGA_DUAL") || modCode.includes("CARGADUAL")) modulosDetectados.add("cargadual");
+                if (modCode.includes("CUESTIONARIO") || modCode.includes("FACTORES") || modCode.includes("INFORME_PSICO") || modCode.includes("INFORME_PERICIAL")) {
+                  if (modCode.includes("INFORME")) modulosDetectados.add("informe");
                   else modulosDetectados.add("cuestionario");
                   if (m.dictamen) dictamen = m.dictamen;
                   if (m.folio) folio = m.folio;
@@ -1182,6 +1316,41 @@
         localStorage.setItem(STORAGE_NOMINA_KEY, JSON.stringify(nomina));
       }
 
+      function persistirHdvEnSesion(reg) {
+        const hdvPayload = reg.requiereHdv && reg.hdv
+          ? {
+              requerido: true,
+              estado: reg.hdv.estado || "PENDIENTE_CARGA",
+              anotaciones: reg.hdv.anotaciones ?? null,
+              archivoNombre: reg.hdv.archivoNombre || "",
+              cargadoEnConsola: Boolean(reg.hdv.archivoNombre),
+              fechaCarga: reg.hdv.fechaCarga || reg.fechaEmision
+            }
+          : { requerido: false };
+
+        if (SyncCore) {
+          SyncCore.guardarHdvConsolidado(reg.rut, reg.sessionId, hdvPayload);
+          SyncCore.guardarEstadoConsolidado({
+            rut: reg.rut,
+            sessionId: reg.sessionId,
+            nombre: reg.nombre,
+            cargo: reg.cargo,
+            empresa: empresaData.razonSocial,
+            estado: reg.estado || "RECIBIDO",
+            hdv: hdvPayload
+          });
+          return;
+        }
+
+        const cRut = limpiarRut(reg.rut) || "SINRUT";
+        const keyHdv = `smk_psicosensometrico_${cRut}_${reg.sessionId}_hdv`;
+        if (hdvPayload.requerido) {
+          localStorage.setItem(keyHdv, JSON.stringify(hdvPayload));
+        } else {
+          localStorage.removeItem(keyHdv);
+        }
+      }
+
       function obtenerBaseUrlCarpeta() {
         return window.location.href.substring(0, window.location.href.lastIndexOf("/") + 1);
       }
@@ -1252,8 +1421,18 @@
           cargo: reg.cargo,
           empresa: empresaData.razonSocial,
           rutEmpresa: empresaData.rutEmpresa,
-          correo_apr: empresaData.correoApr
+          correo_apr: empresaData.correoApr,
+          hdv_req: reg.requiereHdv ? "1" : "0"
         });
+        if (reg.requiereHdv && reg.hdv) {
+          params.set("hdv_estado", reg.hdv.estado || "PENDIENTE_CARGA");
+          if (reg.hdv.anotaciones !== null && reg.hdv.anotaciones !== undefined) {
+            params.set("hdv_anots", String(reg.hdv.anotaciones));
+          }
+          if (reg.hdv.archivoNombre) {
+            params.set("hdv_archivo", reg.hdv.archivoNombre);
+          }
+        }
         return `${base}verificacion_trabajador.html?${params.toString()}`;
       }
 
@@ -1268,16 +1447,25 @@
           nombre: reg.nombre,
           cargo: reg.cargo,
           empresa: empresaData.razonSocial,
-          correo_apr: empresaData.correoApr
+          correo_apr: empresaData.correoApr,
+          hdv_req: reg.requiereHdv ? "1" : "0"
         });
+        if (reg.requiereHdv && reg.hdv) {
+          params.set("hdv_estado", reg.hdv.estado || "PENDIENTE_CARGA");
+          if (reg.hdv.anotaciones !== null && reg.hdv.anotaciones !== undefined) {
+            params.set("hdv_anots", String(reg.hdv.anotaciones));
+          }
+          if (reg.hdv.archivoNombre) {
+            params.set("hdv_archivo", reg.hdv.archivoNombre);
+          }
+        }
         return `${base}informe.html?${params.toString()}`;
       }
 
       function construirEnlaceValidacion(reg, det) {
         const base = obtenerBaseUrlCarpeta();
-        const cRut = limpiarRut(reg.rut);
-        const infLocal = parseSafe(localStorage.getItem(`smk_psico_ultimo_informe`), null);
-        const folio = (det && det.folio) || (infLocal && infLocal.sessionId === reg.sessionId && infLocal.folio) || reg.token;
+        const infLocal = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
+        const folio = (det && det.folio) || (infLocal && infLocal.sessionId === reg.sessionId && infLocal.folio) || reg.ultimoFolio || reg.token;
         const params = new URLSearchParams({
           folio,
           session: reg.sessionId,
@@ -1286,9 +1474,9 @@
           cargo: reg.cargo,
           empresa: empresaData.razonSocial,
           correo_apr: empresaData.correoApr,
-          estado: (infLocal && infLocal.sessionId === reg.sessionId && infLocal.estado) || "APROBADO",
-          vigenciaMeses: String((infLocal && infLocal.vigenciaMeses) || 12),
-          vigenciaDias: String((infLocal && infLocal.vigenciaDias) || 365)
+          estado: (det && det.estadoResumen) || (infLocal && infLocal.sessionId === reg.sessionId && infLocal.estado) || "APROBADO",
+          vigenciaMeses: String((det && det.vigenciaMeses) || (infLocal && infLocal.sessionId === reg.sessionId && infLocal.vigenciaMeses) || 12),
+          vigenciaDias: String((infLocal && infLocal.sessionId === reg.sessionId && infLocal.vigenciaDias) || 365)
         });
         return `${base}validar.html?${params.toString()}`;
       }
@@ -1298,7 +1486,8 @@
         const asunto = encodeURIComponent(`Evaluación Psicosensométrica · ${empresaData.razonSocial}`);
         const cuerpo = encodeURIComponent(
           `Hola ${reg.nombre},\n\n` +
-          `Sensometrika te ha asignado tu evaluación psicosensométrica para el cargo "${reg.cargo}" en ${empresaData.razonSocial}.\n\n` +
+          `Sensometrika te ha asignado tu evaluación psicosensométrica para el cargo "${reg.cargo}" en ${empresaData.razonSocial}.\n` +
+          `HDV requerida: ${reg.requiereHdv ? "Sí (" + (reg.hdv?.estado || "Pendiente") + ")" : "No"}.\n\n` +
           `Enlace único: ${enlace}\n` +
           `Token: ${reg.token}\n\n` +
           `Soporte: contacto@sensometrika.com`
@@ -1311,6 +1500,12 @@
         const sId = reg.sessionId;
         const baseKey = `smk_psicosensometrico_${cRut || "SINRUT"}_${sId}`;
 
+        const estadoCore = SyncCore ? SyncCore.leerEstadoConsolidado(reg.rut, sId) : null;
+        const hdvCore = SyncCore ? SyncCore.leerHdvConsolidado(reg.rut, sId, reg.hdv) : reg.hdv;
+        if (hdvCore && reg.requiereHdv) {
+          reg.hdv = { ...(reg.hdv || {}), ...hdvCore };
+        }
+
         const rendidos = parseSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`), {});
         const modulosLocalCount = Object.keys(rendidos).filter(k => rendidos[k] === true).length;
 
@@ -1318,33 +1513,45 @@
         const infPorSession = infUltimo && (infUltimo.sessionId === sId || limpiarRut(infUltimo.rut) === cRut) ? infUltimo : null;
 
         const remoto = telemetriaRemotaPorClave[claveTrabajador(reg.rut, sId)] || null;
-        const modulosCount = Math.max(modulosLocalCount, remoto ? remoto.modulosCount : 0);
+        const modulosCount = Math.max(
+          modulosLocalCount,
+          remoto ? remoto.modulosCount : 0,
+          estadoCore && typeof estadoCore.modulosCount === "number" ? estadoCore.modulosCount : 0
+        );
 
         const informeListo = Boolean(
+          (estadoCore && estadoCore.informeListo) ||
           infPorSession ||
           (remoto && (remoto.dictamen || remoto.folio || remoto.modulosCount >= 4)) ||
           modulosCount >= 4
         );
 
         const verificado = Boolean(
+          (estadoCore && estadoCore.estado === "EN_EJECUCION") ||
           localStorage.getItem(`${baseKey}_verificado`) ||
           localStorage.getItem(`sensometrika_foto_${cRut}_${sId}`) ||
           localStorage.getItem(`sensometrika_firma_${cRut}_${sId}`) ||
           (remoto && (remoto.verificadoRemoto || remoto.eventosCount > 0))
         );
 
-        let estado = "RECIBIDO";
+        let estado = reg.estado || "RECIBIDO";
         if (informeListo) {
           estado = "EJECUTADO";
         } else if (verificado || modulosCount > 0) {
           estado = "EN_EJECUCION";
         }
 
-        const dictamen = (infPorSession && infPorSession.dictamen) || (remoto && remoto.dictamen) || null;
-        const folio = (infPorSession && infPorSession.folio) || (remoto && remoto.folio) || null;
-        const riesgoPct = (typeof infPorSession?.pctRiesgoEvaluacion === "number" ? infPorSession.pctRiesgoEvaluacion : (remoto && typeof remoto.riesgoPct === "number" ? remoto.riesgoPct : null));
+        const dictamen = (estadoCore && estadoCore.dictamen) || (infPorSession && infPorSession.dictamen) || (remoto && remoto.dictamen) || reg.ultimoDictamen || null;
+        const folio = (estadoCore && estadoCore.folio) || (infPorSession && infPorSession.folio) || (remoto && remoto.folio) || reg.ultimoFolio || null;
+        const estadoResumen = (estadoCore && estadoCore.estadoResumen) || (infPorSession && infPorSession.estado) || null;
+        const vigenciaMeses = (estadoCore && estadoCore.vigenciaMeses) || (infPorSession && infPorSession.vigenciaMeses) || null;
+        const riesgoPct = (typeof estadoCore?.pctRiesgoEvaluacion === "number"
+          ? estadoCore.pctRiesgoEvaluacion
+          : (typeof infPorSession?.pctRiesgoEvaluacion === "number"
+            ? infPorSession.pctRiesgoEvaluacion
+            : (remoto && typeof remoto.riesgoPct === "number" ? remoto.riesgoPct : null)));
 
-        return { estado, modulosCount, dictamen, folio, riesgoPct, informeListo };
+        return { estado, modulosCount, dictamen, folio, estadoResumen, vigenciaMeses, riesgoPct, informeListo };
       }
 
       async function despacharCorreoTrabajador(reg) {
@@ -1420,6 +1627,7 @@
             token: reg.token,
             session_id: reg.sessionId,
             cargo: reg.cargo,
+            requiere_hdv: Boolean(reg.requiereHdv),
             correo_apr: empresaData.correoApr
           }
         );
@@ -1508,8 +1716,11 @@
         nomina.forEach(reg => {
           const det = obtenerDetalleProgresoTrabajador(reg);
           reg.estado = det.estado;
+          if (det.folio) reg.ultimoFolio = det.folio;
+          if (det.dictamen) reg.ultimoDictamen = det.dictamen;
           detallesPorToken[reg.token] = det;
-          if (det.estado === "EJECUTADO") {
+
+          if (det.estado === "EJECUTADO" && det.informeListo) {
             ejecutadosCount++;
             dispararInformeAutomaticoSiCorresponde(reg);
           }
@@ -1521,6 +1732,7 @@
           nomina: nomina.map(r => ({
             token: r.token,
             estado: r.estado,
+            hdv: r.hdv,
             correoEnviado: r.correoEnviado,
             canalCorreo: r.canalCorreo,
             det: detallesPorToken[r.token]
@@ -1597,6 +1809,10 @@
           const correoClase = correoOk ? "mail-ok" : "mail-pend";
           const correoTexto = reg.canalCorreo || (correoOk ? "Enviado (sensometrika.com)" : "Pendiente / Reintentar");
 
+          const hdvBadge = reg.requiereHdv
+            ? `<span style="display:block;font-size:0.66rem;color:${reg.hdv?.estado === "PENDIENTE_CARGA" ? "#fbbf24" : "#34d399"};margin-top:3px;">HDV: ${escaparHtml(reg.hdv?.estado || "PENDIENTE_CARGA")}${reg.hdv?.archivoNombre ? ` · ${escaparHtml(reg.hdv.archivoNombre)}` : ""}</span>`
+            : `<span style="display:block;font-size:0.66rem;color:var(--text-muted);margin-top:3px;">HDV: No aplica</span>`;
+
           const progresoHtml = `
             <div class="resumen-progreso">
               <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.riesgoPct === "number" ? ` · Riesgo: <strong>${det.riesgoPct}%</strong>` : ""}</span>
@@ -1620,6 +1836,7 @@
             </td>
             <td>
               <span style="color:var(--accent-cyan); font-weight:700;">${escaparHtml(reg.cargo)}</span>
+              ${hdvBadge}
             </td>
             <td>${progresoHtml}</td>
             <td>
@@ -1675,6 +1892,7 @@
       }
 
       async function sincronizarTiempoReal(forzarRender = false) {
+        nomina = parseSafe(localStorage.getItem(STORAGE_NOMINA_KEY), nomina);
         await hidratarResultadosTiempoRealDesdeSupabase();
         renderizarTodo(forzarRender);
       }
@@ -1715,6 +1933,20 @@
         const token = `SMK-PSICO-${cRut.slice(0, 6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
         const sessionId = `SESION_PSICO_${cRut}_${Date.now()}`;
 
+        const hdvEstadoVal = document.getElementById("selHdvEstado").value;
+        const hdvAnotsRaw = document.getElementById("inpHdvAnotaciones").value;
+        const hdvAnotsNum = hdvAnotsRaw !== "" && !Number.isNaN(Number(hdvAnotsRaw))
+          ? Math.max(0, parseInt(hdvAnotsRaw, 10))
+          : null;
+
+        const hdvObj = requiereHdvConsola ? {
+          requerido: true,
+          estado: hdvEstadoVal,
+          anotaciones: hdvAnotsNum,
+          archivoNombre: archivoHdvCargado?.nombre || "",
+          fechaCarga: archivoHdvCargado?.fechaCarga || new Date().toLocaleString("es-CL", { hour12: false })
+        } : null;
+
         const nuevoReg = {
           token,
           sessionId,
@@ -1724,12 +1956,16 @@
           cargo,
           correo,
           telefono,
+          requiereHdv: requiereHdvConsola,
+          hdv: hdvObj,
           estado: "RECIBIDO",
           correoEnviado: false,
           canalCorreo: "Pendiente / Reintentar",
           tsEmision: Date.now(),
           fechaEmision: new Date().toLocaleString("es-CL", { hour12: false })
         };
+
+        persistirHdvEnSesion(nuevoReg);
 
         const resCorreo = await despacharCorreoTrabajador(nuevoReg);
         nomina.unshift(nuevoReg);
@@ -1746,6 +1982,10 @@
             cargo,
             correo_trabajador: correo,
             telefono,
+            requiere_hdv: requiereHdvConsola,
+            hdv_estado: hdvObj ? hdvObj.estado : "NO_APLICA",
+            hdv_anotaciones: hdvObj ? hdvObj.anotaciones : null,
+            hdv_archivo: hdvObj ? hdvObj.archivoNombre : "",
             correo_enviado: resCorreo.ok,
             correo_error: resCorreo.error || null,
             cupos_emitidos: nomina.length,
@@ -1756,6 +1996,8 @@
         actualizarPanelEnlacesRapidos(nuevoReg);
         renderizarTodo(true);
         document.getElementById("formEmitirTrabajador").reset();
+        archivoHdvCargado = null;
+        establecerRequiereHdv(false);
 
         if (resCorreo.ok) {
           mostrarModal(

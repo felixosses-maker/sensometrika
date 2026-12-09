@@ -443,6 +443,10 @@
   <script src="../smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
+      function sanitizarParteClave(val) {
+        return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
+      }
+
       const urlParams = new URLSearchParams(window.location.search);
       const claveModulo = urlParams.get("modulo") || "punteo";
       const rutParam = urlParams.get("rut") || localStorage.getItem("sensometrika_rut") || "";
@@ -454,6 +458,19 @@
         localStorage.getItem("smk_psicosensometrico_session_activa") ||
         localStorage.getItem("sensometrika_session_activa") ||
         `SESION_PSICO_${cleanRut}_LOCAL`;
+
+      const modeParam = (urlParams.get("mode") || "b2b").trim();
+      const planParam = (urlParams.get("plan") || "").trim();
+      const ordenParam = (urlParams.get("orden") || "").trim();
+      const blocksParam = (urlParams.get("blocks") || "").trim();
+      const maxModParam = (urlParams.get("max_mod") || "").trim();
+      const planScope = sanitizarParteClave([modeParam, planParam, ordenParam, blocksParam, maxModParam].filter(Boolean).join("_") || "DEFAULT");
+      const runScope = `${cleanRut}_${planScope}_${sanitizarParteClave(sessionId)}`;
+
+      const sesionCerradaPorInforme =
+        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_post_informe`) === "true" ||
+        localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_bloqueado`) === "true" ||
+        localStorage.getItem(`smk_psicosensometrico_${runScope}_post_informe`) === "true";
 
       const LIMITE_COMPENSACION_MS = 250;
       const PISO_MINIMO_MS = 120;
@@ -486,6 +503,7 @@
             modality_code: "PSICOSENSOMETRICO_B2B",
             metrics: {
               session_id: sessionId,
+              run_scope: runScope,
               distancia_cm: distanciaMedidaCm,
               norma_distancia_cm: "45-65",
               ...metrics
@@ -497,9 +515,15 @@
       }
 
       function yaEjecutadoEnSesion() {
+        if (sesionCerradaPorInforme) return true;
         try {
           const estandarFlag = localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`);
           if (estandarFlag === "true") return true;
+          const rendidosScoped = JSON.parse(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulos_rendidos`) || "{}");
+          if (rendidosScoped && rendidosScoped.punteo === true) return true;
+          const modScoped = JSON.parse(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_punteo`) || "null");
+          if (modScoped && (modScoped.estado === "completado" || modScoped.completado === true)) return true;
+
           const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
           const rendidos = JSON.parse(localStorage.getItem(`${baseKey}_modulos_rendidos`) || "{}");
           if (rendidos && rendidos.punteo === true) return true;
@@ -755,9 +779,13 @@
       let tiempoErrorMs = 0;
 
       if (fase === "BLOQUEADO") {
-        txtFase.textContent = "Módulo Ejecutado en Esta Sesión 🔒";
+        txtFase.textContent = sesionCerradaPorInforme
+          ? "Sesión Cerrada 🔒"
+          : "Módulo Ejecutado en Esta Sesión 🔒";
         dotFase.style.background = "#10b981";
-        txtEstado.textContent = "Este módulo ya fue ejecutado en la sesión activa y no puede re-ejecutarse.";
+        txtEstado.textContent = sesionCerradaPorInforme
+          ? "La sesión ya fue cerrada tras emitir el informe y no permite nuevas ejecuciones."
+          : "Este módulo ya fue ejecutado en la sesión activa y no puede re-ejecutarse.";
         btnAccion.textContent = "🔒 EJECUTADO · VOLVER AL MENÚ →";
         btnAccion.className = "btn-main-action oficial";
         btnAccion.disabled = false;
@@ -836,6 +864,7 @@
             sessionId,
             aprobado: payload.aprobado,
             efectividad: payload.efectividad,
+            precisionPct: payload.precision,
             distanciaCm: distanciaMedidaCm,
             normaDistanciaCm: "45-65",
             biometria: {
@@ -851,11 +880,22 @@
           localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`, "true");
           localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
 
-          const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
-          localStorage.setItem(`${baseKey}_modulo_punteo`, JSON.stringify({
+          const payloadCompleto = {
             ...payload,
+            precisionPct: payload.precision,
+            efectividad: payload.precision,
             completado: true
-          }));
+          };
+
+          localStorage.setItem(`smk_psicosensometrico_${runScope}_modulo_punteo`, JSON.stringify(payloadCompleto));
+          const rendidosScopedKey = `smk_psicosensometrico_${runScope}_modulos_rendidos`;
+          const rendidosScoped = JSON.parse(localStorage.getItem(rendidosScopedKey) || "{}");
+          rendidosScoped.punteo = true;
+          localStorage.setItem(rendidosScopedKey, JSON.stringify(rendidosScoped));
+
+          const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
+          localStorage.setItem(`${baseKey}_modulo_punteo`, JSON.stringify(payloadCompleto));
+          localStorage.setItem(`${baseKey}_punteo`, JSON.stringify(payloadCompleto));
           const rendidosKey = `${baseKey}_modulos_rendidos`;
           const rendidos = JSON.parse(localStorage.getItem(rendidosKey) || "{}");
           rendidos.punteo = true;
@@ -863,7 +903,7 @@
 
           const sesionCons = JSON.parse(localStorage.getItem("sensometrika_psico_sesion") || "{}");
           sesionCons.modulos = sesionCons.modulos || {};
-          sesionCons.modulos.punteo = payload;
+          sesionCons.modulos.punteo = payloadCompleto;
           localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionCons));
         } catch (_e) {}
 
@@ -977,6 +1017,7 @@
             tiempoErrorMs: Math.round(tiempoErrorMs),
             tiempoErrorSeg: tErrorSeg,
             precision,
+            precisionPct: precision,
             efectividad: precision,
             distanciaCm: distanciaMedidaCm,
             aprobado,

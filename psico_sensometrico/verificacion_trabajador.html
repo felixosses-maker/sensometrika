@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>SENSOMETRIKA | Verificación de Identidad y Consentimiento</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="psico-sync-core.js" onerror="window.__psicoSyncMissing = true;"></script>
   <script src="../supabase-telemetry.js" defer></script>
   <style>
     :root {
@@ -124,14 +125,16 @@
       color: var(--text-muted);
     }
 
-    input[type="text"] {
+    input[type="text"],
+    select,
+    input[type="file"] {
       width: 100%;
       background: var(--bg-surface);
       border: 1px solid #293952;
       border-radius: 10px;
       padding: 10px 12px;
       color: var(--text-primary);
-      font-size: 0.9rem;
+      font-size: 0.86rem;
     }
 
     input[type="text"]:read-only {
@@ -141,9 +144,71 @@
       cursor: not-allowed;
     }
 
-    input[type="text"]:focus {
+    input[type="text"]:focus,
+    select:focus,
+    input[type="file"]:focus {
       outline: none;
       border-color: var(--accent-cyan);
+    }
+
+    .hdv-help {
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+      line-height: 1.42;
+      background: #040914;
+      border: 1px dashed #29466b;
+      border-radius: 10px;
+      padding: 9px 11px;
+    }
+
+    .hdv-alerta-bloqueo {
+      font-size: 0.72rem;
+      color: #fde68a;
+      line-height: 1.4;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.5);
+      border-radius: 10px;
+      padding: 8px 11px;
+    }
+
+    .hdv-adjuntos-lista {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .hdv-adjunto-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #040914;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+    }
+
+    .hdv-adjunto-preview {
+      width: 34px;
+      height: 34px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid #293952;
+      flex-shrink: 0;
+    }
+
+    .btn-quitar-adj {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
     }
 
     .cam-box {
@@ -581,6 +646,29 @@
       </div>
     </section>
 
+    <section class="card" id="secHdvTrabajador" style="display: none;">
+      <div class="section-title">3b. Hoja de Vida del Conductor (HDV)</div>
+      <div class="hdv-help" id="lblHdvGuia">
+        Esta evaluación requiere <strong>Hoja de Vida del Conductor (HDV)</strong>. Adjunta <strong>1 PDF</strong> o <strong>hasta 3 fotos</strong> (1 si cabe completa; 2 o 3 si necesitas dividirla para que se lea bien). <strong>El informe no se generará hasta subir el archivo y finalizar el proceso.</strong>
+      </div>
+      <div class="hdv-alerta-bloqueo" id="lblHdvEstadoBloqueo">
+        ⚠ Si el archivo queda pendiente, el informe permanecerá bloqueado hasta subirlo y completar el proceso.
+      </div>
+      <div class="field">
+        <label for="selHdvDeclaracion">Estado / Declaración HDV</label>
+        <select id="selHdvDeclaracion">
+          <option value="PENDIENTE_CARGA">Pendiente de adjuntar (informe bloqueado)</option>
+          <option value="SIN_ANOTACIONES">Sin anotaciones reportadas</option>
+          <option value="CON_ANOTACIONES">Con anotaciones / infracciones</option>
+        </select>
+      </div>
+      <div class="field" id="grupoCargaHdvTrabajador">
+        <label for="inpHdvArchivosTrabajador">Adjuntar HDV (PDF o hasta 3 fotos)</label>
+        <input id="inpHdvArchivosTrabajador" type="file" accept="application/pdf,image/*" multiple>
+      </div>
+      <div class="hdv-adjuntos-lista" id="listaAdjuntosHdv"></div>
+    </section>
+
     <section class="card">
       <div class="section-title">4. Firma Digital del Trabajador</div>
       <div class="firma-wrap">
@@ -651,6 +739,10 @@
   <script src="smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
+      const SyncCore = window.SmkPsicoSync || null;
+      const MAX_FOTOS_HDV = 3;
+      const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
+
       const urlParams = new URLSearchParams(window.location.search);
       const forzarReevaluacion = urlParams.get("reeval") === "1";
 
@@ -659,9 +751,15 @@
         try { return JSON.parse(raw); } catch (e) { return null; }
       }
 
+      function limpiarRut(r) {
+        if (SyncCore && typeof SyncCore.limpiarRut === "function") return SyncCore.limpiarRut(r);
+        return String(r || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
       const modalAviso = document.getElementById("modalAvisoSimulador");
       const titAviso = document.getElementById("titModalAvisoSimulador");
       const txtAviso = document.getElementById("txtModalAvisoSimulador");
+      const modalTerminos = document.getElementById("modalTerminos");
 
       function mostrarAvisoSimulador(mensaje, titulo = "Aviso del Simulador") {
         titAviso.textContent = titulo;
@@ -679,6 +777,34 @@
         if (e.target === modalAviso) cerrarAvisoSimulador();
       });
 
+      document.getElementById("btnAbrirTerminos").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        modalTerminos.classList.add("abierto");
+      });
+      document.getElementById("btnCerrarTerminos").addEventListener("click", () => {
+        modalTerminos.classList.remove("abierto");
+      });
+      document.getElementById("btnAceptarCerrarTerminos").addEventListener("click", () => {
+        document.getElementById("chkConsentimiento").checked = true;
+        modalTerminos.classList.remove("abierto");
+      });
+      modalTerminos.addEventListener("click", (e) => {
+        if (e.target === modalTerminos) modalTerminos.classList.remove("abierto");
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          if (modalAviso.classList.contains("abierto")) {
+            cerrarAvisoSimulador();
+            return;
+          }
+          if (modalTerminos.classList.contains("abierto")) {
+            modalTerminos.classList.remove("abierto");
+          }
+        }
+      });
+
       const sesionGuardada = parseJsonSafe(localStorage.getItem("sensometrika_sesion")) || {};
       const tokenParam = urlParams.get("token") || sesionGuardada.token || "";
       const correoAprParam = urlParams.get("correo_apr") || sesionGuardada.correo_apr || "";
@@ -693,7 +819,7 @@
         || "";
 
       const rutUrlParam = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
-      const cleanRutUrl = rutUrlParam.replace(/[^0-9Kk]/g, "").toUpperCase();
+      const cleanRutUrl = limpiarRut(rutUrlParam);
       const sessionUrlParam = urlParams.get("session") || "";
 
       function crearEnvFallback() {
@@ -732,12 +858,52 @@
       const sesionBaseEfectiva = sessionUrlParam || env.sessionId || sesionGuardada.session || "";
       const usrGlobalPrevio = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"));
 
+      function estaSesionCerradaPorInforme(rClean) {
+        const candidatosRut = [rClean, cleanRutUrl, limpiarRut(usrGlobalPrevio?.rut)].filter(Boolean);
+        const candidatosSes = [sesionBaseEfectiva, usrGlobalPrevio?.session].filter(Boolean);
+        for (const r of candidatosRut) {
+          for (const s of candidatosSes) {
+            if (
+              localStorage.getItem(`smk_psicosensometrico_${r}_${s}_post_informe`) === "true" ||
+              localStorage.getItem(`smk_psicosensometrico_${r}_${s}_bloqueado`) === "true"
+            ) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+
+      const claveHdvSesion = SyncCore && typeof SyncCore.claveHdvTrabajador === "function"
+        ? SyncCore.claveHdvTrabajador(cleanRutUrl, sesionBaseEfectiva)
+        : `smk_psicosensometrico_${cleanRutUrl || "SINRUT"}_${sesionBaseEfectiva}_hdv`;
+
+      const hdvPrevioGuardado = parseJsonSafe(localStorage.getItem(claveHdvSesion))
+        || (SyncCore && typeof SyncCore.leerHdvConsolidado === "function" ? SyncCore.leerHdvConsolidado(cleanRutUrl, sesionBaseEfectiva) : null);
+
+      const hdvReqParam = urlParams.get("hdv_req");
+      const requiereHdv = hdvReqParam === "1"
+        || hdvReqParam === "true"
+        || Boolean(hdvPrevioGuardado && hdvPrevioGuardado.requerido);
+
+      const hdvEstadoUrl = urlParams.get("hdv_estado") || (hdvPrevioGuardado && hdvPrevioGuardado.estado) || "PENDIENTE_CARGA";
+      const hdvArchivoUrl = urlParams.get("hdv_archivo") || (hdvPrevioGuardado && hdvPrevioGuardado.archivoNombre) || "";
+      const yaCargadoEnConsola = Boolean(
+        hdvArchivoUrl || (hdvPrevioGuardado && hdvPrevioGuardado.cargadoEnConsola)
+      );
+
+      let adjuntosHdv = Array.isArray(hdvPrevioGuardado?.adjuntos) ? [...hdvPrevioGuardado.adjuntos] : [];
+
       function buscarIdentidadYaRegistrada() {
+        if (estaSesionCerradaPorInforme(cleanRutUrl)) {
+          return usrGlobalPrevio || { rut: rutUrlParam, session: sesionBaseEfectiva, postInforme: true };
+        }
         if (forzarReevaluacion) return null;
+
         const rutsCandidatos = [];
         if (cleanRutUrl) rutsCandidatos.push(cleanRutUrl);
         if (usrGlobalPrevio && usrGlobalPrevio.rut) {
-          const cleanUsr = usrGlobalPrevio.rut.replace(/[^0-9Kk]/g, "").toUpperCase();
+          const cleanUsr = limpiarRut(usrGlobalPrevio.rut);
           if (cleanUsr && !rutsCandidatos.includes(cleanUsr)) rutsCandidatos.push(cleanUsr);
         }
 
@@ -751,7 +917,7 @@
         }
 
         if (usrGlobalPrevio && (usrGlobalPrevio.registroCompletado || usrGlobalPrevio.bloqueado || usrGlobalPrevio.verificado)) {
-          const cleanUsr = (usrGlobalPrevio.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+          const cleanUsr = limpiarRut(usrGlobalPrevio.rut || "");
           const mismaSesion = !sesionBaseEfectiva || usrGlobalPrevio.session === sesionBaseEfectiva;
           const mismoRut = !cleanRutUrl || cleanUsr === cleanRutUrl;
           if (mismaSesion && mismoRut) {
@@ -771,10 +937,13 @@
         const perfilReg = (reg && reg.perfilCargo) || perfilCargoParam || "conductor";
         const empresaReg = (reg && reg.empresa) || (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "") || sesionGuardada.empresa || "Empresa Mandante";
         const sesionReg = (reg && reg.session) || sesionBaseEfectiva;
-        const cleanRegRut = (rutReg || "").replace(/[^0-9Kk]/g, "").toUpperCase() || "SINRUT";
+        const cleanRegRut = limpiarRut(rutReg || "") || "SINRUT";
         const latReg = (reg && reg.latenciaEquipoMs)
           || parseInt(localStorage.getItem(`smk_psicosensometrico_${cleanRegRut}_${sesionReg}_latencia_ms`) || "0", 10)
           || 0;
+
+        const hdvActual = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRegRut}_${sesionReg}_hdv`));
+        const hdvPendienteFlag = Boolean(requiereHdv && hdvActual && hdvActual.hdvPendiente);
 
         const qs = new URLSearchParams({
           env: "psicosensometrico",
@@ -784,9 +953,22 @@
           perfilCargo: perfilReg,
           empresa: empresaReg,
           session: sesionReg,
-          latenciaMs: String(latReg)
+          latenciaMs: String(latReg),
+          hdv_req: requiereHdv ? "1" : "0",
+          hdv_pendiente: hdvPendienteFlag ? "1" : "0"
         });
+        if (estaSesionCerradaPorInforme(cleanRegRut)) {
+          qs.set("postInforme", "1");
+        }
+        if (requiereHdv && hdvActual) {
+          if (hdvActual.estado) qs.set("hdv_estado", hdvActual.estado);
+          if (hdvActual.archivoNombre) qs.set("hdv_archivo", hdvActual.archivoNombre);
+        }
         if (urlParams.get("mode")) qs.set("mode", urlParams.get("mode"));
+        if (urlParams.get("plan")) qs.set("plan", urlParams.get("plan"));
+        if (urlParams.get("orden")) qs.set("orden", urlParams.get("orden"));
+        if (urlParams.get("blocks")) qs.set("blocks", urlParams.get("blocks"));
+        if (urlParams.get("max_mod")) qs.set("max_mod", urlParams.get("max_mod"));
         if (tokenParam) qs.set("token", String(tokenParam));
         if (correoAprParam) qs.set("correo_apr", String(correoAprParam));
         if (rutEmpresaParam) qs.set("rutEmpresa", String(rutEmpresaParam));
@@ -794,12 +976,10 @@
         return `menu_b2b.html?${qs.toString()}`;
       }
 
-      // Al reingresar a una sesión ya verificada y bloqueada, no se vuelve a registrar
-      // ni a modificar hora, latencia o firma: se redirige directo al menú de módulos.
       if (sesionBloqueada) {
         document.addEventListener("DOMContentLoaded", () => {
           document.getElementById("bannerBloqueo").style.display = "block";
-          document.querySelectorAll("input, button").forEach((el) => {
+          document.querySelectorAll("input, button, select").forEach((el) => {
             if (el.id !== "btnAbrirTerminos" && el.id !== "btnCerrarTerminos" && el.id !== "btnAceptarCerrarTerminos") {
               el.disabled = true;
             }
@@ -845,21 +1025,169 @@
       if (cargoInicial) inpCargo.value = cargoInicial;
       if (empresaInicial) inpEmpresa.value = empresaInicial;
 
-      const modalTerminos = document.getElementById("modalTerminos");
-      document.getElementById("btnAbrirTerminos").addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        modalTerminos.classList.add("abierto");
+      const secHdvTrabajador = document.getElementById("secHdvTrabajador");
+      const selHdvDeclaracion = document.getElementById("selHdvDeclaracion");
+      const inpHdvArchivosTrabajador = document.getElementById("inpHdvArchivosTrabajador");
+      const listaAdjuntosHdv = document.getElementById("listaAdjuntosHdv");
+      const lblHdvGuia = document.getElementById("lblHdvGuia");
+      const lblHdvEstadoBloqueo = document.getElementById("lblHdvEstadoBloqueo");
+
+      function leerArchivoComoDataUrl(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+
+      function actualizarAvisoEstadoHdv() {
+        if (!requiereHdv) return;
+        const tieneRespaldo = adjuntosHdv.length > 0 || yaCargadoEnConsola;
+        if (tieneRespaldo) {
+          lblHdvEstadoBloqueo.style.background = "rgba(16, 185, 129, 0.12)";
+          lblHdvEstadoBloqueo.style.borderColor = "rgba(16, 185, 129, 0.5)";
+          lblHdvEstadoBloqueo.style.color = "#6ee7b7";
+          lblHdvEstadoBloqueo.textContent = "✓ Archivo HDV cargado: el informe podrá generarse al finalizar el proceso.";
+        } else {
+          lblHdvEstadoBloqueo.style.background = "rgba(245, 158, 11, 0.12)";
+          lblHdvEstadoBloqueo.style.borderColor = "rgba(245, 158, 11, 0.5)";
+          lblHdvEstadoBloqueo.style.color = "#fde68a";
+          lblHdvEstadoBloqueo.textContent = "⚠ Archivo HDV pendiente: no se generará informe hasta subir el archivo y finalizar el proceso.";
+        }
+      }
+
+      function renderizarAdjuntosHdv() {
+        listaAdjuntosHdv.innerHTML = "";
+        if (yaCargadoEnConsola && adjuntosHdv.length === 0) {
+          const item = document.createElement("div");
+          item.className = "hdv-adjunto-item";
+          item.innerHTML = `<span>✓ Respaldo cargado desde consola: <strong>${hdvArchivoUrl || "HDV"}</strong></span>`;
+          listaAdjuntosHdv.appendChild(item);
+          actualizarAvisoEstadoHdv();
+          return;
+        }
+
+        adjuntosHdv.forEach((adj, idx) => {
+          const item = document.createElement("div");
+          item.className = "hdv-adjunto-item";
+          const imgHtml = adj.dataUrl && String(adj.tipo || "").startsWith("image/")
+            ? `<img src="${adj.dataUrl}" alt="${adj.nombre}" class="hdv-adjunto-preview">`
+            : `<span>📄</span>`;
+          item.innerHTML = `
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              ${imgHtml}
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${adj.nombre} (${adj.tamanoKb} KB)</span>
+            </div>
+            <button type="button" class="btn-quitar-adj" data-idx="${idx}">Quitar</button>
+          `;
+          listaAdjuntosHdv.appendChild(item);
+        });
+
+        listaAdjuntosHdv.querySelectorAll(".btn-quitar-adj").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const idx = parseInt(btn.getAttribute("data-idx"), 10);
+            adjuntosHdv.splice(idx, 1);
+            if (adjuntosHdv.length === 0 && !yaCargadoEnConsola) {
+              selHdvDeclaracion.value = "PENDIENTE_CARGA";
+            }
+            renderizarAdjuntosHdv();
+          });
+        });
+
+        actualizarAvisoEstadoHdv();
+      }
+
+      if (requiereHdv) {
+        secHdvTrabajador.style.display = "flex";
+        if (["PENDIENTE_CARGA", "SIN_ANOTACIONES", "CON_ANOTACIONES"].includes(hdvEstadoUrl)) {
+          selHdvDeclaracion.value = hdvEstadoUrl;
+        }
+        if (yaCargadoEnConsola) {
+          lblHdvGuia.innerHTML = `La empresa ya registró un respaldo de <strong>HDV</strong> para esta evaluación (<strong>${hdvArchivoUrl || hdvEstadoUrl}</strong>). Puedes actualizar el estado o agregar hasta ${MAX_FOTOS_HDV} fotos/PDF si necesitas complementar.`;
+        }
+        renderizarAdjuntosHdv();
+      }
+
+      selHdvDeclaracion.addEventListener("change", () => {
+        if (!requiereHdv) return;
+        const tieneRespaldo = adjuntosHdv.length > 0 || yaCargadoEnConsola;
+        if (selHdvDeclaracion.value !== "PENDIENTE_CARGA" && !tieneRespaldo) {
+          mostrarAvisoSimulador(
+            "Debes adjuntar el archivo de HDV (PDF o hasta 3 fotos) para declarar el resultado y habilitar la generación del informe.",
+            "Archivo HDV Requerido"
+          );
+          selHdvDeclaracion.value = "PENDIENTE_CARGA";
+        }
+        actualizarAvisoEstadoHdv();
       });
-      document.getElementById("btnCerrarTerminos").addEventListener("click", () => {
-        modalTerminos.classList.remove("abierto");
-      });
-      document.getElementById("btnAceptarCerrarTerminos").addEventListener("click", () => {
-        chkConsentimiento.checked = true;
-        modalTerminos.classList.remove("abierto");
-      });
-      modalTerminos.addEventListener("click", (e) => {
-        if (e.target === modalTerminos) modalTerminos.classList.remove("abierto");
+
+      inpHdvArchivosTrabajador.addEventListener("change", async (e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = "";
+        if (files.length === 0) return;
+
+        const validSizeFiles = files.filter(f => f.size <= MAX_ARCHIVO_HDV_BYTES);
+        if (validSizeFiles.length === 0) {
+          mostrarAvisoSimulador(
+            "Cada archivo de HDV debe pesar como máximo 5 MB.",
+            "Tamaño de Archivo Excedido"
+          );
+          return;
+        }
+
+        const esPdfNuevo = validSizeFiles.some(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+        if (esPdfNuevo) {
+          const pdfFile = validSizeFiles.find(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+          const dataUrl = await leerArchivoComoDataUrl(pdfFile);
+          adjuntosHdv = [{
+            nombre: pdfFile.name,
+            tipo: "application/pdf",
+            esFoto: false,
+            tamanoKb: Math.max(1, Math.round(pdfFile.size / 1024)),
+            dataUrl
+          }];
+          if (selHdvDeclaracion.value === "PENDIENTE_CARGA") {
+            selHdvDeclaracion.value = "SIN_ANOTACIONES";
+          }
+          renderizarAdjuntosHdv();
+          return;
+        }
+
+        adjuntosHdv = adjuntosHdv.filter(a => a.esFoto !== false);
+
+        const disponibles = MAX_FOTOS_HDV - adjuntosHdv.length;
+        if (disponibles <= 0) {
+          mostrarAvisoSimulador(
+            `Puedes adjuntar como máximo ${MAX_FOTOS_HDV} fotos de la Hoja de Vida. Quita una foto si deseas reemplazarla.`,
+            `Máximo ${MAX_FOTOS_HDV} Fotos`
+          );
+          return;
+        }
+
+        const seleccionadas = validSizeFiles.slice(0, disponibles);
+        if (validSizeFiles.length > disponibles) {
+          mostrarAvisoSimulador(
+            `Solo se agregaron ${disponibles} foto(s) porque el límite es de ${MAX_FOTOS_HDV} fotos por evaluación.`,
+            `Límite de ${MAX_FOTOS_HDV} Fotos`
+          );
+        }
+
+        for (const f of seleccionadas) {
+          const dataUrl = await leerArchivoComoDataUrl(f);
+          adjuntosHdv.push({
+            nombre: f.name,
+            tipo: f.type || "image/jpeg",
+            esFoto: true,
+            tamanoKb: Math.max(1, Math.round(f.size / 1024)),
+            dataUrl
+          });
+        }
+
+        if (adjuntosHdv.length > 0 && selHdvDeclaracion.value === "PENDIENTE_CARGA") {
+          selHdvDeclaracion.value = "SIN_ANOTACIONES";
+        }
+        renderizarAdjuntosHdv();
       });
 
       const boxLatencia = document.getElementById("boxLatencia");
@@ -1190,6 +1518,17 @@
           return;
         }
 
+        const tieneRespaldoHdv = adjuntosHdv.length > 0 || yaCargadoEnConsola;
+        const hdvPendiente = Boolean(requiereHdv && !tieneRespaldoHdv);
+        const informeHabilitado = !requiereHdv || tieneRespaldoHdv;
+
+        if (requiereHdv && hdvPendiente) {
+          mostrarAvisoSimulador(
+            "El archivo de HDV quedó pendiente: el proceso continuará, pero el informe NO se generará hasta subir el archivo (PDF o hasta 3 fotos) y finalizar el proceso.",
+            "HDV Pendiente · Informe Bloqueado"
+          );
+        }
+
         clearTimeout(timerEstimulo);
         muestreoActivo = false;
 
@@ -1198,9 +1537,34 @@
         const nowTs = ahoraDate.toLocaleString("es-CL", { hour12: false });
         const nowIso = ahoraDate.toISOString();
 
-        const cleanNuevoRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
+        const cleanNuevoRut = limpiarRut(rut);
         const sesionId = sesionBaseEfectiva || `SESION_PSICO_${cleanNuevoRut || "EVAL"}_${Date.now()}`;
         const baseClaveSesion = `smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionId}`;
+
+        let payloadHdv = null;
+        if (requiereHdv) {
+          const fotosCount = adjuntosHdv.filter(a => a.esFoto !== false).length;
+          const nombresAdj = adjuntosHdv.map(a => a.nombre).join(", ") || hdvArchivoUrl || "";
+          payloadHdv = {
+            requerido: true,
+            estado: hdvPendiente ? "PENDIENTE_CARGA" : (selHdvDeclaracion.value || "SIN_ANOTACIONES"),
+            archivoNombre: nombresAdj,
+            cantidadFotos: fotosCount,
+            totalAdjuntos: adjuntosHdv.length,
+            adjuntos: adjuntosHdv,
+            cargadoPorTrabajador: adjuntosHdv.length > 0,
+            cargadoEnConsola: yaCargadoEnConsola,
+            hdvPendiente,
+            informeHabilitado,
+            fechaRegistro: nowTs
+          };
+          try {
+            localStorage.setItem(`${baseClaveSesion}_hdv`, JSON.stringify(payloadHdv));
+          } catch (_e) {}
+          if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
+            SyncCore.guardarHdvConsolidado(rut, sesionId, payloadHdv);
+          }
+        }
 
         const payloadIdentidad = {
           nombre,
@@ -1218,6 +1582,10 @@
           latenciaMuestreoMetodo: "5_TOQUES_VALIDOS_2_3_4",
           foto: fotoCapturadaEnPaso,
           firma: firmaUrl,
+          requiereHdv,
+          hdvPendiente,
+          informeHabilitado,
+          hdv: payloadHdv,
           consentimiento: true,
           verificado: true,
           registroCompletado: true,
@@ -1226,41 +1594,59 @@
           fechaRegistroISO: nowIso
         };
 
-        localStorage.setItem("smk_psicosensometrico_session_activa", sesionId);
-        localStorage.setItem("smk_psicosensometrico_usuario", JSON.stringify(payloadIdentidad));
-        localStorage.setItem("sensometrika_cargo", cargo);
-        localStorage.setItem("sensometrika_cargo_perfil", perfilCargoParam);
-        localStorage.setItem("sensometrika_b2b_empresa", empresa);
-        localStorage.setItem(`${baseClaveSesion}_identidad`, JSON.stringify(payloadIdentidad));
-        localStorage.setItem(`${baseClaveSesion}_latencia_ms`, String(latenciaEquipoMs));
-        localStorage.setItem(`${baseClaveSesion}_verificado`, "true");
-        localStorage.setItem(`${baseClaveSesion}_fecha_registro`, nowTs);
+        try {
+          localStorage.setItem("smk_psicosensometrico_session_activa", sesionId);
+          localStorage.setItem("smk_psicosensometrico_usuario", JSON.stringify(payloadIdentidad));
+          localStorage.setItem("sensometrika_cargo", cargo);
+          localStorage.setItem("sensometrika_cargo_perfil", perfilCargoParam);
+          localStorage.setItem("sensometrika_b2b_empresa", empresa);
+          localStorage.setItem(`${baseClaveSesion}_identidad`, JSON.stringify(payloadIdentidad));
+          localStorage.setItem(`${baseClaveSesion}_latencia_ms`, String(latenciaEquipoMs));
+          localStorage.setItem(`${baseClaveSesion}_verificado`, "true");
+          localStorage.setItem(`${baseClaveSesion}_fecha_registro`, nowTs);
+        } catch (_e) {}
+
+        if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
+          SyncCore.guardarEstadoConsolidado({
+            rut,
+            nombre,
+            cargo,
+            empresa,
+            sessionId: sesionId,
+            estado: "EN_EJECUCION",
+            hdv: payloadHdv
+          });
+        }
 
         if (fotoCapturadaEnPaso) {
           const regCp1 = { imagen: fotoCapturadaEnPaso, timestamp: nowTs, fechaISO: nowIso, checkpoint: "cp1" };
-          if (cleanNuevoRut) {
-            localStorage.setItem(`sensometrika_cp1_${cleanNuevoRut}`, JSON.stringify(regCp1));
-            localStorage.setItem(`sensometrika_foto_${cleanNuevoRut}_${sesionId}`, fotoCapturadaEnPaso);
-            localStorage.setItem("sensometrika_cp1_img", fotoCapturadaEnPaso);
-          }
-          localStorage.setItem("sensometrika_checkpoint_1", JSON.stringify(regCp1));
-          localStorage.setItem(`${baseClaveSesion}_cp1`, JSON.stringify(regCp1));
-          const sesionConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
-          sesionConsolidada.checkpoints = sesionConsolidada.checkpoints || {};
-          if (!sesionConsolidada.checkpoints.cp1) {
-            sesionConsolidada.checkpoints.cp1 = regCp1;
-          }
-          if (!sesionConsolidada.cp1_ts) {
-            sesionConsolidada.cp1_ts = nowTs;
-          }
-          if (!sesionConsolidada.fechaInicioOriginal) {
-            sesionConsolidada.fechaInicioOriginal = nowIso;
-          }
-          localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionConsolidada));
+          try {
+            if (cleanNuevoRut) {
+              localStorage.setItem(`sensometrika_cp1_${cleanNuevoRut}`, JSON.stringify(regCp1));
+              localStorage.setItem(`sensometrika_foto_${cleanNuevoRut}_${sesionId}`, fotoCapturadaEnPaso);
+              localStorage.setItem("sensometrika_cp1_img", fotoCapturadaEnPaso);
+            }
+            localStorage.setItem("sensometrika_checkpoint_1", JSON.stringify(regCp1));
+            localStorage.setItem(`${baseClaveSesion}_cp1`, JSON.stringify(regCp1));
+            const sesionConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
+            sesionConsolidada.checkpoints = sesionConsolidada.checkpoints || {};
+            if (!sesionConsolidada.checkpoints.cp1) {
+              sesionConsolidada.checkpoints.cp1 = regCp1;
+            }
+            if (!sesionConsolidada.cp1_ts) {
+              sesionConsolidada.cp1_ts = nowTs;
+            }
+            if (!sesionConsolidada.fechaInicioOriginal) {
+              sesionConsolidada.fechaInicioOriginal = nowIso;
+            }
+            localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionConsolidada));
+          } catch (_e) {}
         }
 
         if (firmaUrl && cleanNuevoRut) {
-          localStorage.setItem(`sensometrika_firma_${cleanNuevoRut}_${sesionId}`, firmaUrl);
+          try {
+            localStorage.setItem(`sensometrika_firma_${cleanNuevoRut}_${sesionId}`, firmaUrl);
+          } catch (_e) {}
         }
 
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -1279,6 +1665,12 @@
               fecha_registro_iso: nowIso,
               latencia_equipo_ms: latenciaEquipoMs,
               latencia_metodo: "5_TOQUES_VALIDOS_2_3_4",
+              requiere_hdv: requiereHdv,
+              hdv_pendiente: hdvPendiente,
+              informe_habilitado: informeHabilitado,
+              hdv_estado: payloadHdv ? payloadHdv.estado : "NO_APLICA",
+              hdv_adjuntos_count: payloadHdv ? payloadHdv.totalAdjuntos : 0,
+              hdv_fotos_count: payloadHdv ? payloadHdv.cantidadFotos : 0,
               tiene_foto: Boolean(fotoCapturadaEnPaso),
               tiene_firma: Boolean(firmaUrl || tieneFirma),
               consentimiento: true

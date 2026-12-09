@@ -26,17 +26,12 @@
 
     .top-bar {
       width: 100%;
-      max-width: 450px;
+      max-width: 460px;
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
-    }
-
-    .vig-switch {
-      display: inline-flex;
-      gap: 6px;
     }
 
     .btn-top {
@@ -56,15 +51,9 @@
       color: #ffffff;
     }
 
-    .btn-top.active {
-      background: rgba(16, 185, 129, 0.16);
-      border-color: #10b981;
-      color: #6ee7b7;
-    }
-
     .cert-card {
       width: 100%;
-      max-width: 450px;
+      max-width: 460px;
       background: #ffffff;
       border-radius: 22px;
       padding: 24px 20px 22px;
@@ -255,10 +244,6 @@
 </head>
 <body>
   <div class="top-bar">
-    <div class="vig-switch">
-      <button type="button" id="btnVig6M" class="btn-top">6 Meses (180d · Alerta 150d)</button>
-      <button type="button" id="btnVig12M" class="btn-top">1 Año (365d · Alerta 335d)</button>
-    </div>
     <button type="button" class="btn-top" onclick="window.print()">Imprimir / Guardar</button>
   </div>
 
@@ -293,6 +278,10 @@
           <td class="cargo-val" id="valCargo">--</td>
         </tr>
         <tr>
+          <th>Perfil Operativo:</th>
+          <td id="valPerfilCargo">--</td>
+        </tr>
+        <tr>
           <th>Empresa / Mandante:</th>
           <td id="valEmpresa">--</td>
         </tr>
@@ -301,11 +290,15 @@
           <td id="valFolio">--</td>
         </tr>
         <tr>
+          <th>Riesgo / Aptitud / Cob.:</th>
+          <td id="valMetricasResumen">--</td>
+        </tr>
+        <tr>
           <th>Fecha de Emisión:</th>
           <td id="valFechaEmision">--</td>
         </tr>
         <tr>
-          <th>Plazo de Vigencia:</th>
+          <th>Vigencia Automática:</th>
           <td id="valPlazoVigencia">--</td>
         </tr>
         <tr>
@@ -332,7 +325,23 @@
 
   <script>
     (function () {
+      const VIGENCIAS_VALIDAS = [3, 6, 9, 12];
+      const DIAS_POR_VIGENCIA = { 3: 90, 6: 180, 9: 270, 12: 365 };
       const params = new URLSearchParams(window.location.search);
+
+      function normalizarMeses(val) {
+        const n = parseInt(val, 10);
+        return VIGENCIAS_VALIDAS.includes(n) ? n : null;
+      }
+
+      function inferirMesesDesdeDias(dias) {
+        const d = parseInt(dias, 10);
+        if (!d || d <= 0) return null;
+        if (d <= 105) return 3;
+        if (d <= 210) return 6;
+        if (d <= 300) return 9;
+        return 12;
+      }
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
@@ -350,14 +359,30 @@
         if (!rawVal) return new Date();
         if (rawVal instanceof Date && !Number.isNaN(rawVal.getTime())) return rawVal;
         const s = String(rawVal).trim();
-        // Soporta DD-MM-YYYY o DD/MM/YYYY
-        const m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
+        const m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:,?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
         if (m) {
-          const d = new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+          const d = new Date(
+            parseInt(m[3], 10),
+            parseInt(m[2], 10) - 1,
+            parseInt(m[1], 10),
+            m[4] ? parseInt(m[4], 10) : 0,
+            m[5] ? parseInt(m[5], 10) : 0,
+            m[6] ? parseInt(m[6], 10) : 0
+          );
           if (!Number.isNaN(d.getTime())) return d;
         }
         const parsed = new Date(s);
         return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+      }
+
+      function calcularVencimientoCalendario(inicioDate, meses) {
+        const venc = new Date(inicioDate.getTime());
+        const diaOriginal = venc.getDate();
+        venc.setMonth(venc.getMonth() + meses);
+        if (venc.getDate() !== diaOriginal) {
+          venc.setDate(0);
+        }
+        return venc;
       }
 
       const folioParam = params.get("folio") || params.get("session") || localStorage.getItem("smk_psico_session") || "SESION_PSICO_LOCAL";
@@ -368,26 +393,50 @@
       const nombre = (params.get("nombre") ? decodeURIComponent(params.get("nombre")) : "") || informeGuardado.nombre || "Trabajador Evaluado";
       const rut = (params.get("rut") ? decodeURIComponent(params.get("rut")) : "") || informeGuardado.rut || "--";
       const cargo = (params.get("cargo") ? decodeURIComponent(params.get("cargo")) : "") || informeGuardado.cargo || "Operador / Conductor";
+      const perfilCargo = (params.get("perfilCargo") ? decodeURIComponent(params.get("perfilCargo")) : "") || informeGuardado.perfilCargo || cargo;
       const empresa = (params.get("empresa") ? decodeURIComponent(params.get("empresa")) : "") || informeGuardado.empresa || "Empresa Mandante";
       const correoEncargado = (params.get("correo_apr") ? decodeURIComponent(params.get("correo_apr")) : "") || informeGuardado.correoEncargado || "";
       const hashParam = params.get("hash") || informeGuardado.hash || "--";
       const estadoParam = (params.get("estado") || informeGuardado.estado || "CON OBSERVACIONES").toUpperCase();
       const fechaEmisionDate = parseFechaEmision(params.get("emision") || informeGuardado.fechaEmision);
 
-      function resolverVigenciaInicial() {
-        const qMeses = parseInt(params.get("vigenciaMeses") || params.get("meses") || "0", 10);
-        if (qMeses === 6 || qMeses === 12) return qMeses;
-        const qDias = parseInt(params.get("vigenciaDias") || informeGuardado.vigenciaDias || "0", 10);
-        if (qDias > 0) return qDias <= 200 ? 6 : 12;
-        if (informeGuardado.vigenciaMeses === 6 || informeGuardado.vigenciaMeses === 12) return informeGuardado.vigenciaMeses;
-        return 12; // 1 año (365 días) por defecto, conmutable a 6 meses (180 días)
+      const riesgoPct = params.get("riesgoPct") ?? informeGuardado.pctRiesgoEvaluacion ?? null;
+      const aptitudPct = params.get("aptitudPct") ?? informeGuardado.indiceAptitudEvaluacion ?? null;
+      const coberturaPct = params.get("coberturaPct") ?? informeGuardado.pctCobertura ?? null;
+      const vigenciaMotivo = (params.get("vigenciaMotivo") ? decodeURIComponent(params.get("vigenciaMotivo")) : "")
+        || informeGuardado.vigenciaMotivo
+        || "Asignación automática del simulador";
+
+      const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
+      const sessionId = params.get("session") || informeGuardado.sessionId || folioParam;
+      const claveVigenciaGuardada = `smk_psico_vigencia_meses_${cleanRut || "SINRUT"}_${sessionId}`;
+
+      function resolverVigenciaAutomatica() {
+        const deQuery = normalizarMeses(params.get("vigenciaMeses") || params.get("meses"));
+        if (deQuery) return deQuery;
+
+        const desdeDias = inferirMesesDesdeDias(params.get("vigenciaDias") || informeGuardado.vigenciaDias);
+        if (desdeDias) return desdeDias;
+
+        const desdeInforme = normalizarMeses(informeGuardado.vigenciaMeses);
+        if (desdeInforme) return desdeInforme;
+
+        const guardado = normalizarMeses(localStorage.getItem(claveVigenciaGuardada));
+        if (guardado) return guardado;
+
+        const riesgoNum = Number(riesgoPct);
+        if (estadoParam.includes("OBSERV") || estadoParam.includes("EVALU") || estadoParam.includes("REPROB") || (!Number.isNaN(riesgoNum) && riesgoNum > 35)) {
+          return 6;
+        }
+        return 12;
       }
 
-      let vigenciaMeses = resolverVigenciaInicial();
+      const vigenciaMeses = resolverVigenciaAutomatica();
+      localStorage.setItem(claveVigenciaGuardada, String(vigenciaMeses));
 
       async function notificarAlertaEncargado(configVig) {
         if (!correoEncargado) return;
-        const claveAlerta = `smk_psico_alerta_${configVig.alertaDias}d_${folioParam}`;
+        const claveAlerta = `smk_psico_alerta_${configVig.meses}m_${folioParam}`;
         if (localStorage.getItem(claveAlerta) === "true") return;
 
         const alertaObj = {
@@ -395,11 +444,13 @@
           rut,
           nombre,
           cargo,
+          perfilCargo,
           empresa,
           correoEncargado,
           vigenciaMeses: configVig.meses,
           vigenciaDias: configVig.dias,
-          alertaDias: configVig.alertaDias,
+          vigenciaMotivo,
+          diasAnticipacionAlerta: configVig.diasAnticipacion,
           diasTranscurridos: configVig.diasTranscurridos,
           fechaVencimiento: fmtFecha(configVig.vencimientoDate),
           fechaAlerta: fmtFecha(configVig.alertaDate),
@@ -419,7 +470,7 @@
               tipo: "alerta_vigencia_psicosensometrico",
               to: correoEncargado,
               bcc: "contacto@sensometrika.com",
-              subject: `Alerta de Vigencia (${configVig.alertaDias} días) · ${nombre} · Folio ${folioParam}`,
+              subject: `Alerta de Vigencia (${configVig.meses}M) · ${nombre} · Folio ${folioParam}`,
               alerta: alertaObj
             })
           });
@@ -427,33 +478,38 @@
       }
 
       function renderizarEstadoVigencia() {
-        const es6Meses = vigenciaMeses === 6;
-        const vigenciaDias = es6Meses ? 180 : 365;
-        const alertaDias = es6Meses ? 150 : 335;
+        const vigenciaDias = DIAS_POR_VIGENCIA[vigenciaMeses] || vigenciaMeses * 30;
+        const diasAnticipacion = vigenciaMeses === 3 ? 15 : 30;
 
-        const vencimientoDate = new Date(fechaEmisionDate.getTime() + vigenciaDias * 24 * 60 * 60 * 1000);
-        const alertaDate = new Date(fechaEmisionDate.getTime() + alertaDias * 24 * 60 * 60 * 1000);
+        const vencimientoDate = calcularVencimientoCalendario(fechaEmisionDate, vigenciaMeses);
+        const alertaDate = new Date(vencimientoDate.getTime() - diasAnticipacion * 24 * 60 * 60 * 1000);
         const ahora = new Date();
 
         const msPorDia = 24 * 60 * 60 * 1000;
         const diasTranscurridos = Math.max(0, Math.floor((ahora.getTime() - fechaEmisionDate.getTime()) / msPorDia));
         const diasRestantes = Math.max(0, Math.ceil((vencimientoDate.getTime() - ahora.getTime()) / msPorDia));
         const estaVencida = ahora.getTime() > vencimientoDate.getTime();
-        const enVentanaAlerta = !estaVencida && diasTranscurridos >= alertaDias;
+        const enVentanaAlerta = !estaVencida && ahora.getTime() >= alertaDate.getTime();
 
-        document.getElementById("btnVig6M").classList.toggle("active", es6Meses);
-        document.getElementById("btnVig12M").classList.toggle("active", !es6Meses);
-
+        const etiquetaMeses = vigenciaMeses === 12 ? "1 Año (12 meses · ~365d)" : `${vigenciaMeses} Meses (~${vigenciaDias}d)`;
         document.getElementById("valTrabajador").textContent = nombre.toUpperCase();
         document.getElementById("valRut").textContent = rut;
         document.getElementById("valCargo").textContent = cargo.toUpperCase();
+        document.getElementById("valPerfilCargo").textContent = String(perfilCargo || cargo).replace(/_/g, " ").toUpperCase();
         document.getElementById("valEmpresa").textContent = empresa.toUpperCase();
         document.getElementById("valFolio").textContent = folioParam;
+
+        const partesMetricas = [];
+        if (riesgoPct !== null && riesgoPct !== "") partesMetricas.push(`Riesgo ${riesgoPct}%`);
+        if (aptitudPct !== null && aptitudPct !== "") partesMetricas.push(`Aptitud ${aptitudPct}%`);
+        if (coberturaPct !== null && coberturaPct !== "") partesMetricas.push(`Cob. ${coberturaPct}%`);
+        document.getElementById("valMetricasResumen").textContent = partesMetricas.length > 0 ? partesMetricas.join(" · ") : "Registrado en folio";
+
         document.getElementById("valFechaEmision").textContent = fmtFecha(fechaEmisionDate);
-        document.getElementById("valPlazoVigencia").textContent = es6Meses ? "6 Meses (180 días)" : "1 Año (365 días)";
+        document.getElementById("valPlazoVigencia").textContent = etiquetaMeses;
         document.getElementById("valVencimiento").textContent = fmtFecha(vencimientoDate);
-        document.getElementById("valAlertaEncargado").textContent = `Día ${alertaDias} (${fmtFecha(alertaDate)})`;
-        document.getElementById("valHashLine").textContent = `Estado: ${estadoParam} · Vigencia: ${vigenciaDias}d · Alerta: ${alertaDias}d · Hash: ${hashParam}`;
+        document.getElementById("valAlertaEncargado").textContent = `${fmtFecha(alertaDate)} (${diasAnticipacion}d antes)`;
+        document.getElementById("valHashLine").textContent = `Estado: ${estadoParam} · Vigencia Auto: ${vigenciaMeses}m (~${vigenciaDias}d) · Alerta: -${diasAnticipacion}d · Hash: ${hashParam}`;
 
         const statusBox = document.getElementById("statusBox");
         const statusTitulo = document.getElementById("statusTitulo");
@@ -465,7 +521,7 @@
         if (estadoParam.includes("APROB") && !estadoParam.includes("REPROB")) {
           statusBox.className = "status-box";
           statusTitulo.textContent = "✓ EVALUACIÓN PSICOSENSOMÉTRICA APROBADA";
-          statusSub.textContent = `FOLIO VERIFICADO · VIGENCIA ${vigenciaDias} DÍAS (${diasRestantes}d RESTANTES)`;
+          statusSub.textContent = `FOLIO VERIFICADO · VIGENCIA AUTO ${vigenciaMeses}M (${diasRestantes}d RESTANTES)`;
           verdictPill.className = "verdict-pill";
           verdictPill.textContent = "✓ APROBADO";
         } else if (estadoParam.includes("REPROB")) {
@@ -477,7 +533,7 @@
         } else {
           statusBox.className = "status-box observaciones";
           statusTitulo.textContent = "● DICTAMEN CON OBSERVACIONES / CONTRASTE";
-          statusSub.textContent = `VIGENCIA REFERENCIAL: ${vigenciaDias} DÍAS (${diasRestantes}d) · SUJETO A CONTRASTE`;
+          statusSub.textContent = `VIGENCIA AUTO: ${vigenciaMeses}M (${diasRestantes}d) · SUJETO A CONTRASTE`;
           verdictPill.className = "verdict-pill observaciones";
           verdictPill.textContent = "● OBSERVACIONES";
         }
@@ -486,40 +542,30 @@
           vigPill.className = "verdict-pill reprobado";
           vigPill.textContent = "VENCIDA";
           alertNotice.className = "alert-notice expired";
-          alertNotice.innerHTML = `<strong>Vigencia vencida (${fmtFecha(vencimientoDate)}):</strong> Superó los ${vigenciaDias} días. Se requiere reevaluación${correoEncargado ? ` · Aviso enviado a <strong>${correoEncargado}</strong>` : ""}.`;
+          alertNotice.innerHTML = `<strong>Vigencia vencida (${fmtFecha(vencimientoDate)}):</strong> Superó el plazo automático de ${vigenciaMeses} meses (${vigenciaMotivo}). Se requiere reevaluación${correoEncargado ? ` · Aviso enviado a <strong>${correoEncargado}</strong>` : ""}.`;
         } else if (enVentanaAlerta) {
           vigPill.className = "verdict-pill observaciones";
-          vigPill.textContent = `◷ ALERTA DÍA ${alertaDias} (${diasRestantes}d)`;
+          vigPill.textContent = `◷ ALERTA PREVIA (${diasRestantes}d)`;
           alertNotice.className = "alert-notice warn";
-          alertNotice.innerHTML = `<strong>Alerta preventiva activa (umbral ${alertaDias} días · ${fmtFecha(alertaDate)}):</strong> Quedan ${diasRestantes} días para vencer (${fmtFecha(vencimientoDate)}). Programar reevaluación${correoEncargado ? ` · Encargado: <strong>${correoEncargado}</strong>` : ""}.`;
+          alertNotice.innerHTML = `<strong>Alerta preventiva activa (desde ${fmtFecha(alertaDate)}, ${diasAnticipacion} días antes):</strong> Quedan ${diasRestantes} días para vencer (${fmtFecha(vencimientoDate)}). ${vigenciaMotivo}${correoEncargado ? ` · Encargado: <strong>${correoEncargado}</strong>` : ""}.`;
         } else {
           vigPill.className = "verdict-pill";
           vigPill.textContent = `◷ VIGENTE (${diasRestantes}d RESTANTES)`;
           alertNotice.className = "alert-notice";
-          alertNotice.innerHTML = `<strong>Control de vigencia (${es6Meses ? "6 meses / 180 días" : "1 año / 365 días"}):</strong> Alerta automática al encargado programada para el <strong>día ${alertaDias} (${fmtFecha(alertaDate)})</strong>, 30 días antes del vencimiento (${fmtFecha(vencimientoDate)}).`;
+          alertNotice.innerHTML = `<strong>Vigencia automática (${etiquetaMeses}):</strong> ${vigenciaMotivo}. Alerta al encargado programada para el <strong>${fmtFecha(alertaDate)}</strong> (${diasAnticipacion} días antes del vencimiento el ${fmtFecha(vencimientoDate)}).`;
         }
 
         if (estaVencida || enVentanaAlerta) {
           notificarAlertaEncargado({
             meses: vigenciaMeses,
             dias: vigenciaDias,
-            alertaDias,
+            diasAnticipacion,
             diasTranscurridos,
             vencimientoDate,
             alertaDate
           });
         }
       }
-
-      document.getElementById("btnVig6M").addEventListener("click", () => {
-        vigenciaMeses = 6;
-        renderizarEstadoVigencia();
-      });
-
-      document.getElementById("btnVig12M").addEventListener("click", () => {
-        vigenciaMeses = 12;
-        renderizarEstadoVigencia();
-      });
 
       renderizarEstadoVigencia();
 
