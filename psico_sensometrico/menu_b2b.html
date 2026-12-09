@@ -276,10 +276,37 @@
       text-transform: uppercase;
       cursor: pointer;
       margin-top: 4px;
+      transition: opacity 0.15s ease, filter 0.15s ease;
     }
 
-    .btn-informe:hover {
+    .btn-informe:hover:not(:disabled) {
       filter: brightness(1.06);
+    }
+
+    .btn-informe:disabled {
+      background: #1e293b;
+      color: #64748b;
+      border: 1px solid #334155;
+      cursor: not-allowed;
+      opacity: 0.75;
+    }
+
+    .estado-envio-informe {
+      text-align: center;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      min-height: 18px;
+      line-height: 1.35;
+    }
+
+    .estado-envio-informe.ok {
+      color: #6ee7b7;
+      font-weight: 700;
+    }
+
+    .estado-envio-informe.warn {
+      color: #fcd34d;
+      font-weight: 700;
     }
 
     .footer-contact {
@@ -445,8 +472,8 @@
           <span class="guia-paso-txt" id="guiaPsicoModulos">Cada módulo se ejecuta una vez por sesión; siga las consignas de cada prueba sin anticiparse ni forzar respuestas.</span>
         </div>
         <div class="guia-paso">
-          <span class="guia-paso-tit">3. Complete el recorrido antes de ver el informe</span>
-          <span class="guia-paso-txt">No cierre ni actualice el navegador durante una prueba. Al avanzar por los módulos, podrá revisar el informe pericial.</span>
+          <span class="guia-paso-tit">3. Complete todos los módulos para habilitar el informe</span>
+          <span class="guia-paso-txt">El informe pericial se habilita al finalizar el total de los módulos de este bloque y se envía automáticamente al encargado de la empresa.</span>
         </div>
       </div>
 
@@ -487,7 +514,10 @@
 
     <section class="mod-list" id="listaModulos"></section>
 
-    <button type="button" id="btnVerInforme" class="btn-informe">📊 Ver Informe Pericial →</button>
+    <button type="button" id="btnVerInforme" class="btn-informe" disabled aria-disabled="true">
+      🔒 Complete todos los módulos para ver el informe
+    </button>
+    <div id="estadoEnvioInforme" class="estado-envio-informe"></div>
 
     <footer class="footer-contact">
       Soporte y contacto: <a href="mailto:contacto@sensometrika.com">contacto@sensometrika.com</a>
@@ -497,6 +527,9 @@
   <script src="smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
+      const ENDPOINT_CORREO = "/api/enviar-correo";
+      const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
+
       const MODULOS = [
         {
           id: "reactimetro",
@@ -547,72 +580,126 @@
         try { return JSON.parse(raw); } catch (e) { return null; }
       }
 
+      function normalizarRut(rut) {
+        return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
+      function sanitizarParteClave(val) {
+        return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
+      }
+
       const urlParams = new URLSearchParams(window.location.search);
       const usrPsico = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
-      const sesionBase = parseJsonSafe(localStorage.getItem("sensometrika_sesion")) || {};
 
       const rutUrl = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
-      const cleanRutUrl = rutUrl.replace(/[^0-9Kk]/g, "").toUpperCase();
+      const cleanRutUrl = normalizarRut(rutUrl);
+      const cleanRutUsr = normalizarRut(usrPsico.rut || "");
       const sessionUrl = (urlParams.get("session") || "").trim();
+      const inviteIdParam = (urlParams.get("invite_id") || "").trim();
+      const modeParam = (urlParams.get("mode") || "").trim();
+      const planParam = (urlParams.get("plan") || "").trim();
+      const ordenParam = (urlParams.get("orden") || "").trim();
+      const blocksParam = (urlParams.get("blocks") || "").trim();
+      const maxModParam = (urlParams.get("max_mod") || "").trim();
+      const correoAprUrl = (urlParams.get("correo_apr") || urlParams.get("correoEncargado") || "").trim();
 
-      const usrPsicoValido = Boolean(
+      const usrPsicoCoincide = Boolean(
         usrPsico
         && (usrPsico.rut || usrPsico.nombre)
-        && (!cleanRutUrl || (usrPsico.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() === cleanRutUrl)
-        && (!sessionUrl || usrPsico.session === sessionUrl)
+        && (!cleanRutUrl || cleanRutUsr === cleanRutUrl)
+        && (!sessionUrl || !usrPsico.session || usrPsico.session === sessionUrl)
+        && (!planParam || !usrPsico.plan || String(usrPsico.plan).toUpperCase() === planParam.toUpperCase())
+        && (!blocksParam || !usrPsico.blocks || String(usrPsico.blocks) === blocksParam)
       );
+
+      const cleanRut = cleanRutUrl || (usrPsicoCoincide ? cleanRutUsr : "");
+
+      const modeEfectivo = modeParam || (usrPsicoCoincide ? (usrPsico.mode || "") : "") || "b2b";
+      const planEfectivo = planParam || (usrPsicoCoincide ? (usrPsico.plan || "") : "") || "";
+      const ordenEfectiva = ordenParam || (usrPsicoCoincide ? (usrPsico.orden || "") : "") || "";
+      const blocksEfectivos = blocksParam || (usrPsicoCoincide ? (usrPsico.blocks || "") : "") || "";
+      const maxModEfectivo = maxModParam || (usrPsicoCoincide ? (usrPsico.max_mod || "") : "") || "";
+
+      const sessionId = sessionUrl
+        || inviteIdParam
+        || (usrPsicoCoincide && usrPsico.session ? usrPsico.session : "")
+        || `SESION_PSICO_${cleanRut || "SINRUT"}_${sanitizarParteClave([modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos].filter(Boolean).join("_") || "UNICA")}`;
+
+      const planScope = sanitizarParteClave(
+        [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
+          .filter(Boolean)
+          .join("_") || "DEFAULT"
+      );
+      const runScope = `${cleanRut || "SINRUT"}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
       const fallbackNombre = decodeURIComponent(
         urlParams.get("nombre")
-        || (usrPsicoValido ? usrPsico.nombre : "")
+        || (usrPsicoCoincide ? usrPsico.nombre : "")
         || "Evaluado"
       );
       const fallbackRut = decodeURIComponent(
         rutUrl
-        || (usrPsicoValido ? usrPsico.rut : "")
+        || (usrPsicoCoincide ? usrPsico.rut : "")
         || "--"
       );
       const fallbackCargo = decodeURIComponent(
         urlParams.get("cargo")
-        || (usrPsicoValido ? usrPsico.cargo : "")
-        || sesionBase.cargo
+        || (usrPsicoCoincide ? usrPsico.cargo : "")
         || "--"
       );
       const fallbackEmpresa = decodeURIComponent(
         urlParams.get("empresa")
-        || (usrPsicoValido ? usrPsico.empresa : "")
-        || sesionBase.empresa
+        || (usrPsicoCoincide ? usrPsico.empresa : "")
         || "Empresa Mandante"
       );
       const perfilCargo = (
         urlParams.get("perfilCargo")
-        || (usrPsicoValido ? usrPsico.perfilCargo : "")
-        || sesionBase.perfilCargo
-        || localStorage.getItem("sensometrika_cargo_perfil")
+        || (usrPsicoCoincide ? usrPsico.perfilCargo : "")
         || "conductor"
       ).toLowerCase();
       const cupos = urlParams.get("cupos")
-        || (usrPsicoValido ? usrPsico.cupos : "")
-        || sesionBase.cantidadEvaluaciones
-        || localStorage.getItem("sensometrika_b2b_cupos")
+        || (usrPsicoCoincide ? usrPsico.cupos : "")
         || "";
 
-      const modeParam = urlParams.get("mode") || (usrPsicoValido ? usrPsico.mode : "") || "";
-      const inviteIdParam = urlParams.get("invite_id") || (usrPsicoValido ? usrPsico.invite_id : "") || "";
-      const blocksParam = urlParams.get("blocks") || (usrPsicoValido ? usrPsico.blocks : "") || "";
-      const maxModParam = urlParams.get("max_mod") || (usrPsicoValido ? usrPsico.max_mod : "") || "";
+      function resolverCorreoEncargadoEmpresa() {
+        if (correoAprUrl) return correoAprUrl;
+        if (usrPsicoCoincide && usrPsico.correo_apr) return String(usrPsico.correo_apr).trim();
+        const empresaConsola = parseJsonSafe(localStorage.getItem("smk_psico_consola_empresa"));
+        if (empresaConsola && empresaConsola.correoApr) return String(empresaConsola.correoApr).trim();
+        const nominaGlobal = parseJsonSafe(localStorage.getItem("smk_psico_consola_nomina"));
+        if (Array.isArray(nominaGlobal)) {
+          const match = nominaGlobal.find(r =>
+            r && (r.sessionId === sessionId || normalizarRut(r.rut) === cleanRut) && r.correo_apr
+          );
+          if (match && match.correo_apr) return String(match.correo_apr).trim();
+        }
+        const claveUltima = `sensometrika_b2b_ultima_consola_${cleanRut || "GENERAL"}`;
+        const ultConsola = parseJsonSafe(localStorage.getItem(claveUltima));
+        if (ultConsola && ultConsola.correo_apr) return String(ultConsola.correo_apr).trim();
+        return "";
+      }
 
-      const cleanRut = fallbackRut.replace(/[^0-9Kk]/g, "").toUpperCase();
-      const sessionId = sessionUrl
-        || inviteIdParam
-        || (usrPsicoValido ? usrPsico.session : "")
-        || localStorage.getItem("smk_psicosensometrico_session_activa")
-        || `SESION_PSICO_${cleanRut || "EVAL"}_LOCAL`;
+      const correoEncargadoEmpresa = resolverCorreoEncargadoEmpresa();
 
-      localStorage.setItem("sensometrika_cargo_perfil", perfilCargo);
-      if (cupos) localStorage.setItem("sensometrika_b2b_cupos", String(cupos));
+      const keySnapshotScoped = `smk_psico_menu_ctx_${runScope}`;
+      localStorage.setItem(keySnapshotScoped, JSON.stringify({
+        rut: fallbackRut,
+        cleanRut,
+        nombre: fallbackNombre,
+        cargo: fallbackCargo,
+        empresa: fallbackEmpresa,
+        correo_apr: correoEncargadoEmpresa,
+        perfilCargo,
+        mode: modeEfectivo,
+        plan: planEfectivo,
+        orden: ordenEfectiva,
+        blocks: blocksEfectivos,
+        max_mod: maxModEfectivo,
+        session: sessionId,
+        cupos
+      }));
 
-      const keyGuiaPsico = `smk_psico_guia_${cleanRut || "SINRUT"}_${sessionId}`;
+      const keyGuiaPsico = `smk_psico_guia_${runScope}`;
       const etiquetaPerfil = ETIQUETAS_PERFIL[perfilCargo] || "Conductor";
 
       window.toggleBotonGuiaPsico = function () {
@@ -652,12 +739,18 @@
             evaluated_rut: fallbackRut,
             evaluated_name: fallbackNombre,
             module_code: moduleCode,
-            modality_code: `PERFIL_${perfilCargo.toUpperCase()}`,
+            modality_code: planEfectivo ? `PLAN_${planEfectivo.toUpperCase()}` : `PERFIL_${perfilCargo.toUpperCase()}`,
             metrics: {
               cargo: fallbackCargo,
               perfil_cargo: perfilCargo,
               session_id: sessionId,
-              mode: modeParam || "b2b",
+              run_scope: runScope,
+              mode: modeEfectivo,
+              plan: planEfectivo || null,
+              orden: ordenEfectiva || null,
+              blocks: blocksEfectivos || null,
+              max_mod: maxModEfectivo || null,
+              correo_apr: correoEncargadoEmpresa || null,
               invite_id: inviteIdParam || null,
               ...extraMetrics
             },
@@ -668,9 +761,18 @@
       }
 
       function crearEnvFallback() {
-        const rendidosKey = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_modulos_rendidos`;
-        const rendidos = parseJsonSafe(localStorage.getItem(rendidosKey)) || {};
-        const idSesion = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_identidad`)) || {};
+        const rendidosKeyScoped = `smk_psicosensometrico_${runScope}_modulos_rendidos`;
+        const rendidosKeyLegado = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_modulos_rendidos`;
+        const rendidos = parseJsonSafe(localStorage.getItem(rendidosKeyScoped))
+          || (!planEfectivo && !blocksEfectivos && !ordenEfectiva ? parseJsonSafe(localStorage.getItem(rendidosKeyLegado)) : null)
+          || {};
+
+        const idKeyScoped = `smk_psicosensometrico_${runScope}_identidad`;
+        const idKeyLegado = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_identidad`;
+        const idSesion = parseJsonSafe(localStorage.getItem(idKeyScoped))
+          || (!planEfectivo && !blocksEfectivos && !ordenEfectiva ? parseJsonSafe(localStorage.getItem(idKeyLegado)) : null)
+          || {};
+
         return {
           nombre: fallbackNombre,
           rut: fallbackRut,
@@ -678,13 +780,18 @@
           empresa: fallbackEmpresa,
           obtenerIdentidad() {
             return {
-              foto: idSesion.foto || (usrPsicoValido ? (usrPsico.foto || usrPsico.fotoBase64 || "") : "")
+              foto: idSesion.foto || (usrPsicoCoincide ? (usrPsico.foto || usrPsico.fotoBase64 || "") : "")
             };
           },
           estaModuloCompletado(modId) {
-            if (rendidos[modId]) return true;
-            const modPayload = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_modulo_${modId}`));
-            return Boolean(modPayload && (modPayload.estado === "completado" || modPayload.completado === true));
+            if (rendidos[modId] === true) return true;
+            const modScoped = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_${modId}`));
+            if (modScoped && (modScoped.estado === "completado" || modScoped.completado === true)) return true;
+            if (!planEfectivo && !blocksEfectivos && !ordenEfectiva) {
+              const modLegado = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_modulo_${modId}`));
+              return Boolean(modLegado && (modLegado.estado === "completado" || modLegado.completado === true));
+            }
+            return false;
           },
           construirQuery(extra = {}) {
             const params = new URLSearchParams(window.location.search);
@@ -695,10 +802,13 @@
             if (!params.get("perfilCargo") && perfilCargo) params.set("perfilCargo", perfilCargo);
             if (!params.get("cupos") && cupos) params.set("cupos", String(cupos));
             if (!params.get("session") && sessionId) params.set("session", sessionId);
-            if (!params.get("mode") && modeParam) params.set("mode", modeParam);
+            if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
+            if (!params.get("plan") && planEfectivo) params.set("plan", planEfectivo);
+            if (!params.get("orden") && ordenEfectiva) params.set("orden", ordenEfectiva);
+            if (!params.get("correo_apr") && correoEncargadoEmpresa) params.set("correo_apr", correoEncargadoEmpresa);
             if (!params.get("invite_id") && inviteIdParam) params.set("invite_id", inviteIdParam);
-            if (!params.get("blocks") && blocksParam) params.set("blocks", blocksParam);
-            if (!params.get("max_mod") && maxModParam) params.set("max_mod", maxModParam);
+            if (!params.get("blocks") && blocksEfectivos) params.set("blocks", blocksEfectivos);
+            if (!params.get("max_mod") && maxModEfectivo) params.set("max_mod", maxModEfectivo);
             params.set("env", "psicosensometrico");
             Object.entries(extra).forEach(([k, v]) => {
               if (v !== undefined && v !== null) params.set(k, String(v));
@@ -749,23 +859,38 @@
         avatarBox.innerHTML = `<img src="${identidad.foto}" alt="${env.nombre || fallbackNombre}">`;
       }
 
+      const estadosModulos = MODULOS.map(m => ({
+        ...m,
+        quemado: typeof env.estaModuloCompletado === "function"
+          ? Boolean(env.estaModuloCompletado(m.id))
+          : false
+      }));
+
+      const totalRequeridos = (() => {
+        const parsedMax = parseInt(maxModEfectivo, 10);
+        if (Number.isFinite(parsedMax) && parsedMax > 0) {
+          return Math.min(MODULOS.length, parsedMax);
+        }
+        return MODULOS.length;
+      })();
+
+      const completadosCount = estadosModulos.filter(m => m.quemado).length;
+      const todosCompletados = completadosCount >= totalRequeridos;
+
       const listaEl = document.getElementById("listaModulos");
-      listaEl.innerHTML = MODULOS.map(m => {
-        const quemado = typeof env.estaModuloCompletado === "function"
-          ? env.estaModuloCompletado(m.id)
-          : false;
+      listaEl.innerHTML = estadosModulos.map(m => {
         const extraQuery = typeof env.construirQuery === "function"
           ? env.construirQuery({ modulo: m.id })
           : queryBase;
-        const href = quemado ? "javascript:void(0)" : `${m.archivo}${extraQuery}`;
+        const href = m.quemado ? "javascript:void(0)" : `${m.archivo}${extraQuery}`;
         return `
-          <a href="${href}" data-mod-id="${m.id}" data-quemado="${quemado ? "1" : "0"}" aria-disabled="${quemado ? "true" : "false"}" class="mod-card ${quemado ? "quemado" : ""}">
+          <a href="${href}" data-mod-id="${m.id}" data-quemado="${m.quemado ? "1" : "0"}" aria-disabled="${m.quemado ? "true" : "false"}" class="mod-card ${m.quemado ? "quemado" : ""}">
             <div class="mod-info">
               <span class="mod-title">${m.num}. ${m.titulo}</span>
-              <span class="mod-desc">${quemado ? "Módulo ejecutado en esta sesión (no re-ejecutable)." : m.desc}</span>
+              <span class="mod-desc">${m.quemado ? "Módulo ejecutado en este bloque/sesión (no re-ejecutable)." : m.desc}</span>
             </div>
-            <span class="mod-badge ${quemado ? "done" : "go"}">
-              ${quemado ? "🔒 EJECUTADO" : "INICIAR →"}
+            <span class="mod-badge ${m.quemado ? "done" : "go"}">
+              ${m.quemado ? "🔒 EJECUTADO" : "INICIAR →"}
             </span>
           </a>
         `;
@@ -788,13 +913,124 @@
         }
       });
 
-      document.getElementById("btnVerInforme").addEventListener("click", () => {
-        dispararEventoMenu("ABRIR_INFORME_PERICIAL", { destino: "informe.html" });
-        if (typeof env.irA === "function") {
-          env.irA("informe.html");
-        } else {
-          window.location.href = `informe.html${queryBase}`;
+      const btnInforme = document.getElementById("btnVerInforme");
+      const estadoEnvioEl = document.getElementById("estadoEnvioInforme");
+      const keyAutoEnvio = `smk_psico_auto_envio_apr_${runScope}`;
+
+      function construirUrlInformeDestino() {
+        const params = new URLSearchParams(queryBase.startsWith("?") ? queryBase.slice(1) : queryBase);
+        if (!params.get("env")) params.set("env", "psicosensometrico");
+        if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
+        if (!params.get("session") && sessionId) params.set("session", sessionId);
+        if (!params.get("rut") && fallbackRut && fallbackRut !== "--") params.set("rut", fallbackRut);
+        if (!params.get("nombre") && fallbackNombre) params.set("nombre", fallbackNombre);
+        if (!params.get("cargo") && fallbackCargo && fallbackCargo !== "--") params.set("cargo", fallbackCargo);
+        if (!params.get("empresa") && fallbackEmpresa) params.set("empresa", fallbackEmpresa);
+        if (!params.get("correo_apr") && correoEncargadoEmpresa) params.set("correo_apr", correoEncargadoEmpresa);
+        const q = params.toString();
+        return `informe.html${q ? `?${q}` : ""}`;
+      }
+
+      async function enviarInformeAutomaticoEncargado() {
+        if (!todosCompletados) return;
+        if (localStorage.getItem(keyAutoEnvio) === "ENVIADO") {
+          estadoEnvioEl.textContent = correoEncargadoEmpresa
+            ? `✓ Informe enviado automáticamente a ${correoEncargadoEmpresa}`
+            : "✓ Batería completa registrada para envío a la empresa";
+          estadoEnvioEl.className = "estado-envio-informe ok";
+          return;
         }
+
+        const enlaceInformeAbs = new URL(construirUrlInformeDestino(), window.location.href).toString();
+        const destinoCorreo = correoEncargadoEmpresa || "contacto@sensometrika.com";
+        const asunto = `Informe Psicosensométrico Completado · ${fallbackNombre} (${fallbackRut}) — ${fallbackEmpresa}`;
+        const texto =
+          `Se ha completado la totalidad de los módulos psicosensométricos (${completadosCount}/${totalRequeridos}) para:\n\n` +
+          `• Trabajador: ${fallbackNombre}\n` +
+          `• RUT: ${fallbackRut}\n` +
+          `• Cargo: ${fallbackCargo}\n` +
+          `• Empresa: ${fallbackEmpresa}\n` +
+          `• Sesión / Bloque: ${sessionId} (${planScope})\n\n` +
+          `Enlace del informe: ${enlaceInformeAbs}\n` +
+          `Remitente oficial: notificaciones@sensometrika.com`;
+
+        let enviadoOk = false;
+        try {
+          const resp = await fetch(ENDPOINT_CORREO, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              tipo: "b2b_dictamen_apr",
+              from: REMITENTE_OFICIAL,
+              to: destinoCorreo,
+              emailDestino: destinoCorreo,
+              bcc: "contacto@sensometrika.com",
+              replyTo: "contacto@sensometrika.com",
+              nombreTrabajador: fallbackNombre,
+              rutTrabajador: fallbackRut,
+              cargo: fallbackCargo,
+              empresa: fallbackEmpresa,
+              sessionId,
+              runScope,
+              plan: planEfectivo || null,
+              orden: ordenEfectiva || null,
+              blocks: blocksEfectivos || null,
+              modulosCompletados: completadosCount,
+              totalModulos: totalRequeridos,
+              enlace: enlaceInformeAbs,
+              subject: asunto,
+              text: texto
+            })
+          });
+          let data = {};
+          try { data = await resp.json(); } catch (_e) { data = {}; }
+          enviadoOk = Boolean(resp.ok && data.ok !== false && data.success !== false);
+        } catch (_err) {
+          enviadoOk = false;
+        }
+
+        dispararEventoMenu("INFORME_B2B_ENVIADO_ENCARGADO", {
+          correo_encargado: destinoCorreo,
+          correo_apr_configurado: correoEncargadoEmpresa || null,
+          correo_enviado: enviadoOk,
+          modulos_completados: completadosCount,
+          total_modulos: totalRequeridos,
+          enlace_informe: enlaceInformeAbs
+        });
+
+        if (enviadoOk) {
+          localStorage.setItem(keyAutoEnvio, "ENVIADO");
+          estadoEnvioEl.textContent = `✓ Informe enviado automáticamente a ${destinoCorreo}`;
+          estadoEnvioEl.className = "estado-envio-informe ok";
+        } else {
+          estadoEnvioEl.textContent = correoEncargadoEmpresa
+            ? `Aviso registrado para ${correoEncargadoEmpresa} (reintento automático activo)`
+            : "Batería completada (sin correo de encargado configurado en la sesión)";
+          estadoEnvioEl.className = "estado-envio-informe warn";
+        }
+      }
+
+      if (!todosCompletados) {
+        btnInforme.disabled = true;
+        btnInforme.setAttribute("aria-disabled", "true");
+        btnInforme.textContent = `🔒 Módulos completados: ${completadosCount} de ${totalRequeridos}`;
+        estadoEnvioEl.textContent = "El botón de informe y el envío automático al encargado se activan al completar todos los módulos.";
+        estadoEnvioEl.className = "estado-envio-informe";
+      } else {
+        btnInforme.disabled = false;
+        btnInforme.setAttribute("aria-disabled", "false");
+        btnInforme.textContent = "📊 Ver Informe Pericial →";
+        enviarInformeAutomaticoEncargado();
+      }
+
+      btnInforme.addEventListener("click", () => {
+        if (!todosCompletados) return;
+        dispararEventoMenu("ABRIR_INFORME_PERICIAL", {
+          destino: "informe.html",
+          modulos_completados: completadosCount,
+          total_modulos: totalRequeridos
+        });
+        window.location.href = construirUrlInformeDestino();
       });
 
       window.abrirGuiaPsico(false);
