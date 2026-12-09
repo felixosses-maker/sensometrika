@@ -98,6 +98,25 @@
       text-transform: uppercase;
     }
 
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.66rem;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #6ee7b7;
+    }
+
+    .live-pill.local {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fcd34d;
+    }
+
     .context-banner {
       background: linear-gradient(135deg, rgba(2, 132, 199, 0.14), rgba(11, 19, 32, 0.96));
       border: 1px solid rgba(56, 189, 248, 0.32);
@@ -394,7 +413,7 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      min-width: 860px;
+      min-width: 880px;
     }
 
     th {
@@ -493,6 +512,13 @@
       font-weight: 800;
     }
 
+    .btn-xs.qr {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: var(--accent-cyan);
+      color: var(--accent-cyan);
+      font-weight: 800;
+    }
+
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -554,6 +580,7 @@
       <span class="brand-badge">🧠 Evaluación Psicosensométrica · Empresa</span>
       <h1 class="brand-title">Consola de Evaluación Psicosensométrica de Empresa</h1>
       <span class="brand-sub">Gestión de Bolsa Psicosensométrica · Enlaces Únicos por Trabajador</span>
+      <span class="live-pill local" id="lblEstadoLive">● Sincronizando telemetría...</span>
     </header>
 
     <div class="context-banner" id="bannerEstadoBolsa">
@@ -562,7 +589,7 @@
         <span id="lblDetalleEstadoBolsa">Estás operando en la Consola Psicosensométrica de tu empresa. Los cupos adicionales que compres se sumarán a esta bolsa.</span>
       </div>
       <div class="banner-actions">
-        <button type="button" class="btn-comprar-mas" id="btnSincronizarAhora">↻ Actualizar Resultados</button>
+        <button type="button" class="btn-comprar-mas" id="btnSincronizarAhora">↻ Actualizar en Vivo</button>
         <a href="index.html" class="btn-comprar-mas" id="btnComprarMasEvaluaciones">+ Comprar más evaluaciones</a>
       </div>
     </div>
@@ -582,7 +609,7 @@
           <span class="kpi-val amber" id="kpiEmitidos">0</span>
         </div>
         <div class="kpi-box">
-          <span class="kpi-label">Evaluaciones Ejecutadas</span>
+          <span class="kpi-label">Evaluaciones / Informes</span>
           <span class="kpi-val" id="kpiEjecutados">0</span>
         </div>
       </section>
@@ -657,7 +684,7 @@
               <tr>
                 <th>Trabajador / RUT</th>
                 <th>Cargo Operacional</th>
-                <th>Avance / Resultados</th>
+                <th>Avance / Informe</th>
                 <th>Envío</th>
                 <th>Estado Enlace</th>
                 <th>Acciones</th>
@@ -949,25 +976,108 @@
         return null;
       }
 
-      let telemetriaRemotaPorRut = {};
+      let telemetriaRemotaPorClave = {};
+      let suscripcionRealtimeActiva = false;
+
+      function limpiarRut(rut) {
+        return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
+      function claveTrabajador(rut, sessionId) {
+        const cRut = limpiarRut(rut);
+        return sessionId ? `${cRut}|${sessionId}` : cRut;
+      }
+
+      function fusionarEmisionesRemotasEnNomina(filas) {
+        if (!Array.isArray(filas) || filas.length === 0) return;
+
+        const empresaActualNorm = String(empresaData.razonSocial || "").trim().toLowerCase();
+        const sesionEmpresaActual = String(empresaData.sessionId || "").trim();
+
+        filas.forEach(f => {
+          const modCode = String(f.module_code || "").toUpperCase();
+          if (modCode !== "EMISION_ENLACE_TRABAJADOR") return;
+
+          const m = f.metrics || {};
+          const empFilaNorm = String(f.company_id || "").trim().toLowerCase();
+          const sesEmpFila = String(m.empresa_session_id || "").trim();
+
+          const coincideEmpresa =
+            (sesionEmpresaActual && sesEmpFila && sesEmpFila === sesionEmpresaActual) ||
+            (empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm && empresaActualNorm !== "empresa mandante");
+
+          if (!coincideEmpresa) return;
+
+          const rutRaw = f.evaluated_rut || m.rut || "";
+          const cRut = limpiarRut(rutRaw);
+          if (!cRut) return;
+
+          const sessionId = String(m.session_id || m.session || `SESION_PSICO_${cRut}_REMOTO`);
+          const yaExiste = nomina.some(r =>
+            r.sessionId === sessionId ||
+            (m.token && r.token === m.token) ||
+            (limpiarRut(r.rut) === cRut && Math.abs(new Date(f.created_at || 0).getTime() - (r.tsEmision || 0)) < 5000)
+          );
+
+          if (!yaExiste) {
+            nomina.push({
+              token: m.token || `SMK-PSICO-${cRut.slice(0, 6)}-REM`,
+              sessionId,
+              empresaSessionId: sesEmpFila || sesionEmpresaActual,
+              nombre: f.evaluated_name || m.nombre || "Trabajador Evaluado",
+              rut: formatearRutChileno(rutRaw) || rutRaw,
+              cargo: m.cargo || "Perfil Operacional",
+              correo: m.correo_trabajador || m.correo || empresaData.correoApr || "",
+              telefono: m.telefono || "",
+              estado: "RECIBIDO",
+              correoEnviado: Boolean(m.correo_enviado),
+              canalCorreo: m.correo_enviado ? "Enviado (sensometrika.com)" : "Registrado en Red",
+              tsEmision: f.created_at ? new Date(f.created_at).getTime() : Date.now(),
+              fechaEmision: f.created_at ? new Date(f.created_at).toLocaleString("es-CL", { hour12: false }) : new Date().toLocaleString("es-CL", { hour12: false })
+            });
+          }
+        });
+      }
 
       async function hidratarResultadosTiempoRealDesdeSupabase() {
         const sb = await esperarClienteSupabase(5);
-        if (!sb || nomina.length === 0) return;
+        const pillEl = document.getElementById("lblEstadoLive");
+
+        if (!sb) {
+          if (pillEl) {
+            pillEl.className = "live-pill local";
+            pillEl.textContent = "● Modo Respaldo Local (Act.)";
+          }
+          return;
+        }
 
         try {
-          const { data: filas } = await sb
+          const { data: filas, error } = await sb
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
-            .limit(200);
+            .limit(300);
 
-          if (!Array.isArray(filas)) return;
+          if (error || !Array.isArray(filas)) {
+            if (pillEl) {
+              pillEl.className = "live-pill local";
+              pillEl.textContent = "● Sincronización Local Activa";
+            }
+            return;
+          }
+
+          if (pillEl) {
+            pillEl.className = "live-pill";
+            pillEl.textContent = "● En Vivo · Multi-Terminal Conectado";
+          }
+
+          fusionarEmisionesRemotasEnNomina(filas);
 
           const mapa = {};
           nomina.forEach(reg => {
             const cRut = limpiarRut(reg.rut);
             if (!cRut) return;
+
             const coinciden = filas.filter(f => {
               const fRut = limpiarRut(f.evaluated_rut);
               if (fRut !== cRut) return false;
@@ -979,29 +1089,67 @@
             if (coinciden.length > 0) {
               const modulosDetectados = new Set();
               let dictamen = null;
+              let folio = null;
+              let riesgoPct = null;
+              let verificadoRemoto = false;
+
               coinciden.forEach(f => {
                 const modCode = String(f.module_code || "").toUpperCase();
+                const m = f.metrics || {};
+                if (modCode.includes("VERIFIC") || modCode.includes("BIOMETR") || modCode.includes("INICIO_SESION")) {
+                  verificadoRemoto = true;
+                }
                 if (modCode.includes("REACT")) modulosDetectados.add("reactimetro");
                 if (modCode.includes("PALANCA") || modCode.includes("BIMANUAL")) modulosDetectados.add("palancas");
                 if (modCode.includes("PUNTEO") || modCode.includes("LAHY")) modulosDetectados.add("punteo");
                 if (modCode.includes("PVT") || modCode.includes("VIGILANCIA") || modCode.includes("FATIGA")) modulosDetectados.add("pvt");
-                if (modCode.includes("CUESTIONARIO") || modCode.includes("INFORME_PSICO")) {
-                  modulosDetectados.add("cuestionario");
-                  const m = f.metrics || {};
+                if (modCode.includes("CUESTIONARIO") || modCode.includes("FACTORES") || modCode.includes("INFORME_PSICO")) {
+                  if (modCode.includes("INFORME_PSICO")) modulosDetectados.add("informe");
+                  else modulosDetectados.add("cuestionario");
                   if (m.dictamen) dictamen = m.dictamen;
+                  if (m.folio) folio = m.folio;
+                  if (typeof m.pct_riesgo_evaluacion === "number") riesgoPct = m.pct_riesgo_evaluacion;
                 }
               });
 
-              mapa[cRut] = {
+              const key = claveTrabajador(reg.rut, reg.sessionId);
+              mapa[key] = {
                 modulosCount: modulosDetectados.size,
                 dictamen,
+                folio,
+                riesgoPct,
+                verificadoRemoto,
                 eventosCount: coinciden.length
               };
             }
           });
 
-          telemetriaRemotaPorRut = mapa;
-        } catch (_err) {}
+          telemetriaRemotaPorClave = mapa;
+        } catch (_err) {
+          if (pillEl) {
+            pillEl.className = "live-pill local";
+            pillEl.textContent = "● Sincronización Local Activa";
+          }
+        }
+      }
+
+      async function suscribirRealtimeSupabase() {
+        if (suscripcionRealtimeActiva) return;
+        const sb = await esperarClienteSupabase(6);
+        if (!sb || typeof sb.channel !== "function") return;
+        suscripcionRealtimeActiva = true;
+
+        try {
+          sb.channel(`smk-psico-consola-${empresaData.sessionId || "live"}`)
+            .on(
+              "postgres_changes",
+              { event: "*", schema: "public", table: "evaluaciones_pro_b2b" },
+              () => {
+                sincronizarTiempoReal(true);
+              }
+            )
+            .subscribe();
+        } catch (_e) {}
       }
 
       async function registrarTelemetriaConsola(moduleCode, evaluatedRut, evaluatedName, modalityCode, metrics = {}) {
@@ -1034,10 +1182,6 @@
         localStorage.setItem(STORAGE_NOMINA_KEY, JSON.stringify(nomina));
       }
 
-      function limpiarRut(rut) {
-        return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
-      }
-
       function obtenerBaseUrlCarpeta() {
         return window.location.href.substring(0, window.location.href.lastIndexOf("/") + 1);
       }
@@ -1068,7 +1212,6 @@
         chipsCont.innerHTML = "";
 
         listaCargos.forEach(c => {
-          const usadosCargo = nomina.filter(r => r.cargo === c.cargo).length;
           const restantesCargo = obtenerCuposCargoDisponibles(c.cargo);
 
           const opt = document.createElement("option");
@@ -1130,6 +1273,26 @@
         return `${base}informe.html?${params.toString()}`;
       }
 
+      function construirEnlaceValidacion(reg, det) {
+        const base = obtenerBaseUrlCarpeta();
+        const cRut = limpiarRut(reg.rut);
+        const infLocal = parseSafe(localStorage.getItem(`smk_psico_ultimo_informe`), null);
+        const folio = (det && det.folio) || (infLocal && infLocal.sessionId === reg.sessionId && infLocal.folio) || reg.token;
+        const params = new URLSearchParams({
+          folio,
+          session: reg.sessionId,
+          rut: reg.rut,
+          nombre: reg.nombre,
+          cargo: reg.cargo,
+          empresa: empresaData.razonSocial,
+          correo_apr: empresaData.correoApr,
+          estado: (infLocal && infLocal.sessionId === reg.sessionId && infLocal.estado) || "APROBADO",
+          vigenciaMeses: String((infLocal && infLocal.vigenciaMeses) || 12),
+          vigenciaDias: String((infLocal && infLocal.vigenciaDias) || 365)
+        });
+        return `${base}validar.html?${params.toString()}`;
+      }
+
       function armarMailtoTrabajador(reg) {
         const enlace = construirEnlaceTrabajador(reg);
         const asunto = encodeURIComponent(`Evaluación Psicosensométrica · ${empresaData.razonSocial}`);
@@ -1151,37 +1314,37 @@
         const rendidos = parseSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`), {});
         const modulosLocalCount = Object.keys(rendidos).filter(k => rendidos[k] === true).length;
 
-        const informeGuardado = parseSafe(localStorage.getItem(`${baseKey}_informe`), null)
-          || parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
+        const infUltimo = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
+        const infPorSession = infUltimo && (infUltimo.sessionId === sId || limpiarRut(infUltimo.rut) === cRut) ? infUltimo : null;
 
-        const remoto = telemetriaRemotaPorRut[cRut] || null;
+        const remoto = telemetriaRemotaPorClave[claveTrabajador(reg.rut, sId)] || null;
         const modulosCount = Math.max(modulosLocalCount, remoto ? remoto.modulosCount : 0);
 
-        const completadoPorInforme = Boolean(
-          (informeGuardado && (informeGuardado.sessionId === sId || limpiarRut(informeGuardado.rut) === cRut)) ||
-          (remoto && remoto.dictamen)
+        const informeListo = Boolean(
+          infPorSession ||
+          (remoto && (remoto.dictamen || remoto.folio || remoto.modulosCount >= 4)) ||
+          modulosCount >= 4
         );
 
         const verificado = Boolean(
           localStorage.getItem(`${baseKey}_verificado`) ||
           localStorage.getItem(`sensometrika_foto_${cRut}_${sId}`) ||
           localStorage.getItem(`sensometrika_firma_${cRut}_${sId}`) ||
-          (remoto && remoto.eventosCount > 0)
+          (remoto && (remoto.verificadoRemoto || remoto.eventosCount > 0))
         );
 
         let estado = "RECIBIDO";
-        if (completadoPorInforme || modulosCount >= 4) {
+        if (informeListo) {
           estado = "EJECUTADO";
         } else if (verificado || modulosCount > 0) {
           estado = "EN_EJECUCION";
         }
 
-        const dictamen =
-          (informeGuardado && (informeGuardado.sessionId === sId || limpiarRut(informeGuardado.rut) === cRut) && informeGuardado.dictamen) ||
-          (remoto && remoto.dictamen) ||
-          null;
+        const dictamen = (infPorSession && infPorSession.dictamen) || (remoto && remoto.dictamen) || null;
+        const folio = (infPorSession && infPorSession.folio) || (remoto && remoto.folio) || null;
+        const riesgoPct = (typeof infPorSession?.pctRiesgoEvaluacion === "number" ? infPorSession.pctRiesgoEvaluacion : (remoto && typeof remoto.riesgoPct === "number" ? remoto.riesgoPct : null));
 
-        return { estado, modulosCount, dictamen };
+        return { estado, modulosCount, dictamen, folio, riesgoPct, informeListo };
       }
 
       async function despacharCorreoTrabajador(reg) {
@@ -1331,10 +1494,10 @@
 
         if (libres === 0) {
           tituloEl.textContent = `Consola Psicosensométrica · Bolsa Agotada (${nombreEmp})`;
-          detalleEl.textContent = `Has utilizado los ${empresaData.cuposTotal} cupos psicosensométricos contratados (${ejecutadosCount} ejecutados). Compra más evaluaciones para emitir nuevos enlaces.`;
+          detalleEl.textContent = `Has utilizado los ${empresaData.cuposTotal} cupos psicosensométricos contratados (${ejecutadosCount} con informe/ejecutados). Compra más evaluaciones para emitir nuevos enlaces.`;
         } else {
           tituloEl.textContent = `Consola Psicosensométrica de Empresa · ${nombreEmp}`;
-          detalleEl.textContent = `Estado actual: ${libres} cupos disponibles de ${empresaData.cuposTotal} contratados (${emitidos} emitidos · ${ejecutadosCount} ejecutados). Si compras más evaluaciones, se sumarán automáticamente a esta misma bolsa.`;
+          detalleEl.textContent = `Estado actual: ${libres} cupos disponibles de ${empresaData.cuposTotal} contratados (${emitidos} emitidos · ${ejecutadosCount} ejecutados/informes). Si compras más evaluaciones, se sumarán automáticamente a esta misma bolsa.`;
         }
       }
 
@@ -1415,9 +1578,10 @@
         }
 
         filtrados.forEach(reg => {
-          const det = detallesPorToken[reg.token] || { estado: reg.estado, modulosCount: 0, dictamen: null };
+          const det = detallesPorToken[reg.token] || { estado: reg.estado, modulosCount: 0, dictamen: null, folio: null, riesgoPct: null, informeListo: false };
           const urlTrabajador = construirEnlaceTrabajador(reg);
           const urlInforme = construirEnlaceInforme(reg);
+          const urlValidar = construirEnlaceValidacion(reg, det);
           const urlWa = armarUrlWhatsapp(reg);
           const urlSms = armarUrlSms(reg);
           const urlMailto = armarMailtoTrabajador(reg);
@@ -1435,13 +1599,17 @@
 
           const progresoHtml = `
             <div class="resumen-progreso">
-              <span>Módulos: <strong>${det.modulosCount}</strong></span>
-              ${det.dictamen ? `<span>Dictamen: <strong>${escaparHtml(det.dictamen)}</strong></span>` : `<span>${reg.estado === "EJECUTADO" ? "Informe listo" : "En seguimiento"}</span>`}
+              <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.riesgoPct === "number" ? ` · Riesgo: <strong>${det.riesgoPct}%</strong>` : ""}</span>
+              ${det.folio ? `<span>Folio: <strong>${escaparHtml(det.folio)}</strong></span>` : ""}
+              ${det.dictamen ? `<span>Dictamen: <strong>${escaparHtml(det.dictamen)}</strong></span>` : `<span>${det.informeListo ? "Informe disponible" : "En seguimiento"}</span>`}
             </div>
           `;
 
-          const informeCellHtml = reg.estado === "EJECUTADO"
-            ? `<a href="${escaparHtml(urlInforme)}" target="_blank" rel="noopener noreferrer" class="btn-xs informe">📄 Ver Informe</a>`
+          const informeCellHtml = det.informeListo
+            ? `<div class="row-actions">
+                 <a href="${escaparHtml(urlInforme)}" target="_blank" rel="noopener noreferrer" class="btn-xs informe">📄 Ver Informe</a>
+                 <a href="${escaparHtml(urlValidar)}" target="_blank" rel="noopener noreferrer" class="btn-xs qr">✓ Validar</a>
+               </div>`
             : `<span style="font-size:0.7rem; color: var(--text-muted);">Pendiente</span>`;
 
           const tr = document.createElement("tr");
@@ -1506,9 +1674,9 @@
         });
       }
 
-      async function sincronizarTiempoReal() {
+      async function sincronizarTiempoReal(forzarRender = false) {
         await hidratarResultadosTiempoRealDesdeSupabase();
-        renderizarTodo(false);
+        renderizarTodo(forzarRender);
       }
 
       const rutInput = document.getElementById("inpRutTrabajador");
@@ -1559,6 +1727,7 @@
           estado: "RECIBIDO",
           correoEnviado: false,
           canalCorreo: "Pendiente / Reintentar",
+          tsEmision: Date.now(),
           fechaEmision: new Date().toLocaleString("es-CL", { hour12: false })
         };
 
@@ -1576,6 +1745,7 @@
             session_id: sessionId,
             cargo,
             correo_trabajador: correo,
+            telefono,
             correo_enviado: resCorreo.ok,
             correo_error: resCorreo.error || null,
             cupos_emitidos: nomina.length,
@@ -1637,8 +1807,7 @@
       });
 
       document.getElementById("btnSincronizarAhora").addEventListener("click", async () => {
-        await hidratarResultadosTiempoRealDesdeSupabase();
-        renderizarTodo(true);
+        await sincronizarTiempoReal(true);
       });
 
       document.querySelectorAll(".pill-filter").forEach(pill => {
@@ -1650,11 +1819,16 @@
         });
       });
 
-      window.addEventListener("storage", () => renderizarTodo(false));
-      setInterval(sincronizarTiempoReal, 3000);
+      window.addEventListener("storage", () => {
+        nomina = parseSafe(localStorage.getItem(STORAGE_NOMINA_KEY), nomina);
+        renderizarTodo(false);
+      });
+
+      suscribirRealtimeSupabase();
+      setInterval(() => sincronizarTiempoReal(false), 3000);
 
       renderizarTodo(true);
-      sincronizarTiempoReal();
+      sincronizarTiempoReal(true);
     })();
   </script>
 </body>
