@@ -229,19 +229,31 @@
     }
 
     .beacon-ring {
-      width: 88px;
-      height: 88px;
+      width: 92px;
+      height: 92px;
       border-radius: 50%;
       border: 3px solid #334155;
       background: #0d172a;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 0.88rem;
+      font-size: 0.86rem;
       font-weight: 900;
       color: #94a3b8;
       font-variant-numeric: tabular-nums;
+      cursor: pointer;
       transition: transform 0.08s ease, border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease, color 0.12s ease;
+    }
+
+    .beacon-ring:active {
+      transform: scale(0.96);
+    }
+
+    .beacon-ring.listo {
+      border-color: var(--accent-amber);
+      background: rgba(245, 158, 11, 0.14);
+      box-shadow: 0 0 22px rgba(245, 158, 11, 0.3);
+      color: #fbbf24;
     }
 
     .beacon-ring.espera {
@@ -253,10 +265,17 @@
 
     .beacon-ring.alerta {
       border-color: #ef4444;
-      background: rgba(239, 68, 68, 0.24);
-      box-shadow: 0 0 34px rgba(239, 68, 68, 0.72);
-      color: #fecaca;
+      background: #ef4444;
+      box-shadow: 0 0 34px rgba(239, 68, 68, 0.82);
+      color: #ffffff;
       transform: scale(1.06);
+    }
+
+    .beacon-ring.oficial-ready {
+      border-color: #10b981;
+      background: rgba(16, 185, 129, 0.18);
+      box-shadow: 0 0 26px rgba(16, 185, 129, 0.4);
+      color: #6ee7b7;
     }
 
     .stage-progreso {
@@ -302,6 +321,11 @@
       cursor: pointer;
       color: #030712;
       background: var(--accent-amber);
+      transition: background 0.12s ease, color 0.12s ease, transform 0.08s ease;
+    }
+
+    .btn-main-action:active:not(:disabled) {
+      transform: scale(0.99);
     }
 
     .btn-main-action:disabled {
@@ -310,9 +334,16 @@
       cursor: not-allowed;
     }
 
+    .btn-main-action.espera {
+      background: #0f291e;
+      color: #4ade80;
+      border: 1.5px solid #22c55e;
+    }
+
     .btn-main-action.responder {
       background: var(--accent-red);
       color: #ffffff;
+      box-shadow: 0 0 22px rgba(239, 68, 68, 0.45);
     }
 
     .btn-main-action.oficial {
@@ -439,7 +470,7 @@
 
       <div class="vigilance-stage">
         <div id="txtProgresoStage" class="stage-progreso">SERIE 0 / 3 · CALIBRACIÓN</div>
-        <div id="beaconRing" class="beacon-ring">ESPERA</div>
+        <div id="beaconRing" class="beacon-ring listo" role="button" tabindex="0" aria-label="Señal de vigilancia y respuesta">INICIAR</div>
         <div id="txtSubStage" class="stage-sub">
           Mantén 45–65 cm y la atención sin anticiparte hasta que aparezca la señal roja
         </div>
@@ -501,7 +532,7 @@
       <ul>
         <li><strong>Distancia (45–65 cm):</strong> si sales del rango o no se detecta el rostro, la tanda se bloquea/pausa automáticamente.</li>
         <li><strong>Intervalos variables:</strong> la espera cambia aleatoriamente entre 1,6 s y 4,1 s para evitar memorización por ritmo.</li>
-        <li><strong>Reacciona a la señal roja:</strong> pulsa el botón o barra espaciadora apenas aparezca la alerta.</li>
+        <li><strong>Reacciona a la señal roja:</strong> pulsa el botón inferior, el círculo rojo o la barra espaciadora apenas aparezca la alerta.</li>
       </ul>
       <button type="button" class="btn-main-action oficial" id="btnCerrarAyuda">Entendido</button>
     </div>
@@ -676,6 +707,61 @@
       let demoCompletados = 0;
       let ultimoInputTs = 0;
 
+      function sincronizarControlesVisuales(detalle) {
+        const d = detalle || {};
+        if (fase === "BLOQUEADO") {
+          beaconRing.className = "beacon-ring oficial-ready";
+          beaconRing.textContent = "LOCK";
+          btnAccion.textContent = "🔒 EJECUTADO · VOLVER AL MENÚ →";
+          btnAccion.className = "btn-main-action oficial";
+          btnAccion.disabled = false;
+          return;
+        }
+
+        if (fase === "COMPLETADO") {
+          beaconRing.className = "beacon-ring oficial-ready";
+          beaconRing.textContent = "MENÚ";
+          btnAccion.textContent = d.btnTexto || "✓ EJECUTADO · VOLVER AL MENÚ →";
+          btnAccion.className = "btn-main-action oficial";
+          btnAccion.disabled = false;
+          return;
+        }
+
+        if (estadoCiclo === "ACTIVO") {
+          beaconRing.className = "beacon-ring alerta";
+          beaconRing.textContent = "¡YA!";
+          btnAccion.textContent = "RESPONDER SEÑAL ROJA";
+          btnAccion.className = "btn-main-action responder";
+          btnAccion.disabled = estaBloqueado;
+          return;
+        }
+
+        if (estadoCiclo === "ESPERA") {
+          const conteoActual = d.conteoActual || (fase === "OFICIAL" ? tiemposCrudos.length + 1 : demoCompletados + 1);
+          beaconRing.className = "beacon-ring espera";
+          beaconRing.textContent = `${conteoActual}/${metaEstimulos}`;
+          btnAccion.textContent = "RESPONDER SEÑAL ROJA";
+          btnAccion.className = "btn-main-action responder";
+          btnAccion.disabled = estaBloqueado;
+          return;
+        }
+
+        // Estado IDLE
+        if (fase === "OFICIAL") {
+          beaconRing.className = "beacon-ring oficial-ready";
+          beaconRing.textContent = d.ringTexto || "OFICIAL";
+          btnAccion.textContent = "▶ INICIAR VIGILANCIA OFICIAL";
+          btnAccion.className = "btn-main-action oficial";
+          btnAccion.disabled = estaBloqueado;
+        } else {
+          beaconRing.className = "beacon-ring listo";
+          beaconRing.textContent = d.ringTexto || "INICIAR";
+          btnAccion.textContent = "▶ INICIAR CALIBRACIÓN DEMO";
+          btnAccion.className = "btn-main-action";
+          btnAccion.disabled = estaBloqueado;
+        }
+      }
+
       function pausarPorBloqueo() {
         if (pausadoPorDistancia) return;
         if (estadoCiclo === "ESPERA" || estadoCiclo === "ACTIVO") {
@@ -701,18 +787,19 @@
 
         if (estadoCiclo === "ACTIVO" && tEstimuloInicio > 0) {
           tEstimuloInicio += deltaPausa;
+          sincronizarControlesVisuales();
         } else if (estadoCiclo === "ESPERA" && deadlineEsperaMs > 0) {
           const restante = Math.max(50, deadlineEsperaMs - pausaInicioMs);
           deadlineEsperaMs = ahora + restante;
+          sincronizarControlesVisuales();
           timerEspera = setTimeout(() => {
             deadlineEsperaMs = 0;
             timerEspera = null;
             if (estadoCiclo !== "ESPERA" || estaBloqueado) return;
             estadoCiclo = "ACTIVO";
-            beaconRing.className = "beacon-ring alerta";
-            beaconRing.textContent = "¡YA!";
             txtSubStage.textContent = "¡Señal roja activa! Responde de inmediato";
             tEstimuloInicio = performance.now();
+            sincronizarControlesVisuales();
           }, restante);
         }
 
@@ -733,7 +820,7 @@
           camPipTag.textContent = "Sin rostro";
           lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:var(--accent-red);">-- cm</b>`;
           boxBlockDistancia.classList.add("visible");
-          if (fase !== "BLOQUEADO") btnAccion.disabled = true;
+          if (fase !== "BLOQUEADO" && fase !== "COMPLETADO") btnAccion.disabled = true;
           pausarPorBloqueo();
           return;
         }
@@ -755,7 +842,7 @@
           camPipTag.textContent = "Fuera";
           lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
           boxBlockDistancia.classList.add("visible");
-          if (fase !== "BLOQUEADO") btnAccion.disabled = true;
+          if (fase !== "BLOQUEADO" && fase !== "COMPLETADO") btnAccion.disabled = true;
           if (estadoCiclo === "ESPERA" || estadoCiclo === "ACTIVO") {
             txtEstado.textContent = `Fuera de distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
           }
@@ -882,14 +969,10 @@
         estadoCiclo = "BLOQUEADO";
         txtFase.textContent = "Módulo Ejecutado en Esta Sesión 🔒";
         dotFase.style.background = "#10b981";
-        beaconRing.className = "beacon-ring";
-        beaconRing.textContent = "LOCK";
         txtProgresoStage.textContent = "MÓDULO YA EJECUTADO";
         txtSubStage.textContent = "Este módulo ya fue rendido en la sesión activa y no puede re-ejecutarse.";
         txtEstado.textContent = "Registro ya consolidado en sesión. Vuelve al menú para continuar con los módulos pendientes.";
-        btnAccion.textContent = "🔒 EJECUTADO · VOLVER AL MENÚ →";
-        btnAccion.className = "btn-main-action oficial";
-        btnAccion.disabled = false;
+        sincronizarControlesVisuales();
       }
 
       function calcularSigma(arr) {
@@ -962,18 +1045,15 @@
       }
 
       function programarSiguienteEstimulo() {
-        if (fase === "BLOQUEADO" || estaBloqueado) return;
+        if (fase === "BLOQUEADO" || fase === "COMPLETADO" || estaBloqueado) return;
         clearTimeout(timerEspera);
         pausadoPorDistancia = false;
         estadoCiclo = "ESPERA";
         const conteoActual = fase === "OFICIAL" ? tiemposCrudos.length + 1 : demoCompletados + 1;
         const etiquetaFase = fase === "OFICIAL" ? "OFICIAL" : "CALIBRACIÓN";
-        beaconRing.className = "beacon-ring espera";
-        beaconRing.textContent = `${conteoActual}/${metaEstimulos}`;
         txtProgresoStage.textContent = `SERIE ${conteoActual} / ${metaEstimulos} · ${etiquetaFase}`;
         txtSubStage.textContent = `Estímulo ${conteoActual} de ${metaEstimulos} · Espera la señal roja`;
-        btnAccion.textContent = "RESPONDER SEÑAL ROJA";
-        btnAccion.className = "btn-main-action responder";
+        sincronizarControlesVisuales({ conteoActual });
 
         const delayMs = Math.floor(Math.random() * (4100 - 1600 + 1)) + 1600;
         deadlineEsperaMs = performance.now() + delayMs;
@@ -982,10 +1062,9 @@
           timerEspera = null;
           if (estadoCiclo !== "ESPERA" || estaBloqueado) return;
           estadoCiclo = "ACTIVO";
-          beaconRing.className = "beacon-ring alerta";
-          beaconRing.textContent = "¡YA!";
           txtSubStage.textContent = "¡Señal roja activa! Responde de inmediato";
           tEstimuloInicio = performance.now();
+          sincronizarControlesVisuales();
         }, delayMs);
       }
 
@@ -994,8 +1073,6 @@
         deadlineEsperaMs = 0;
         pausadoPorDistancia = false;
         estadoCiclo = "IDLE";
-        beaconRing.className = "beacon-ring";
-        beaconRing.textContent = "FIN";
 
         const promedioCrudoMs = tiemposCrudos.length
           ? Math.round(tiemposCrudos.reduce((a, b) => a + b, 0) / tiemposCrudos.length)
@@ -1028,15 +1105,13 @@
             : compensacionAplicada
               ? `Latencia equipo ${latenciaEquipoMs} ms (compensación activa, piso ${PISO_MINIMO_MS} ms).`
               : "Listo para iniciar Vigilancia Oficial.";
-          btnAccion.textContent = "▶ INICIAR VIGILANCIA OFICIAL";
-          btnAccion.className = "btn-main-action oficial";
-          btnAccion.disabled = estaBloqueado;
 
           mLatencia.textContent = "-- ms";
           mSigma.textContent = "-- ms";
           mLapsos.textContent = "0";
           mAnticip.textContent = "0";
           mUltimo.textContent = "-- ms";
+          sincronizarControlesVisuales({ ringTexto: "OFICIAL" });
         } else if (fase === "OFICIAL") {
           fase = "COMPLETADO";
           const aprobado = promedioMs > 0 && promedioMs <= 400 && lapsos <= 1 && anticipaciones <= 2;
@@ -1076,9 +1151,7 @@
             ? `Crudo: ${promedioCrudoMs} ms · Comp.: ${promedioCompensadoMs} ms · σ: ${sigmaMs} ms`
             : `Métricas de vigilancia registradas · Distancia: ${distanciaMedidaCm} cm.`;
           txtEstado.textContent = `Promedio: ${promedioMs} ms · Dispersión σ: ${sigmaMs} ms · Lapsos: ${lapsos}.`;
-          btnAccion.textContent = `✓ EJECUTADO (${promedioMs} ms) · VOLVER AL MENÚ →`;
-          btnAccion.className = "btn-main-action oficial";
-          btnAccion.disabled = false;
+          sincronizarControlesVisuales({ btnTexto: `✓ EJECUTADO (${promedioMs} ms) · VOLVER AL MENÚ →` });
         }
       }
 
@@ -1114,8 +1187,6 @@
           const rtComp = compensarTiempo(rtCrudo);
           const rtUtil = compensacionAplicada ? rtComp : rtCrudo;
           estadoCiclo = "IDLE";
-          beaconRing.className = "beacon-ring";
-          beaconRing.textContent = `${rtUtil}ms`;
 
           if (fase === "OFICIAL") {
             tiemposCrudos.push(rtCrudo);
@@ -1128,6 +1199,7 @@
                 ? `Respuesta: ${rtComp} ms comp. (${rtCrudo} ms crudo).`
                 : `Respuesta registrada: ${rtCrudo} ms.`;
             if (tiemposCrudos.length >= metaEstimulos) {
+              sincronizarControlesVisuales({ ringTexto: `${rtUtil}ms` });
               cerrarFase();
               return;
             }
@@ -1136,20 +1208,29 @@
             mUltimo.textContent = `${rtUtil} ms`;
             txtEstado.textContent = `Ensayo demo ${demoCompletados}/${metaEstimulos}: ${rtUtil} ms.`;
             if (demoCompletados >= metaEstimulos) {
+              sincronizarControlesVisuales({ ringTexto: `${rtUtil}ms` });
               cerrarFase();
               return;
             }
           }
+          sincronizarControlesVisuales({ ringTexto: `${rtUtil}ms` });
           programarSiguienteEstimulo();
         }
       }
 
       btnAccion.addEventListener("click", manejarPulsacion);
+      beaconRing.addEventListener("click", manejarPulsacion);
+      beaconRing.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          manejarPulsacion();
+        }
+      });
 
       window.addEventListener("keydown", (e) => {
         if (e.code === "Space" || e.key === " ") {
           e.preventDefault();
-          if (estaBloqueado && fase !== "BLOQUEADO") return;
+          if (estaBloqueado && fase !== "BLOQUEADO" && fase !== "COMPLETADO") return;
           manejarPulsacion();
         }
       });
