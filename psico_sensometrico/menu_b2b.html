@@ -1158,6 +1158,23 @@
 
       let enviandoInformeEnCurso = false;
 
+      function construirUrlInformePericial() {
+        const params = new URLSearchParams();
+        params.set("env", "psicosensometrico");
+        if (modeEfectivo) params.set("mode", modeEfectivo);
+        if (sessionId) params.set("session", sessionId);
+        if (fallbackRut && fallbackRut !== "--") params.set("rut", fallbackRut);
+        if (fallbackNombre) params.set("nombre", fallbackNombre);
+        if (fallbackCargo && fallbackCargo !== "--") params.set("cargo", fallbackCargo);
+        if (fallbackEmpresa) params.set("empresa", fallbackEmpresa);
+        if (planEfectivo) params.set("plan", planEfectivo);
+        if (ordenEfectiva) params.set("orden", ordenEfectiva);
+        if (blocksEfectivos) params.set("blocks", blocksEfectivos);
+        if (maxModEfectivo) params.set("max_mod", maxModEfectivo);
+        if (correoEncargadoEmpresa) params.set("correo_apr", correoEncargadoEmpresa);
+        return `informe.html?${params.toString()}`;
+      }
+
       function construirUrlDestinoTrabajador() {
         const params = new URLSearchParams(queryBase.startsWith("?") ? queryBase.slice(1) : queryBase);
         if (!params.get("env")) params.set("env", "psicosensometrico");
@@ -1174,21 +1191,86 @@
         return `resultado_trabajador.html${q ? `?${q}` : ""}`;
       }
 
+      function sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs) {
+        const folioGenerado = `SMK-B2B-${Date.now()}`;
+        const payloadEstado = {
+          rut: fallbackRut,
+          cleanRut,
+          nombre: fallbackNombre,
+          cargo: fallbackCargo,
+          empresa: fallbackEmpresa,
+          sessionId,
+          runScope,
+          estado: "EJECUTADO",
+          estadoEnlace: "EJECUTADO",
+          informeListo: true,
+          informeEstado: "EMITIDO",
+          folio: folioGenerado,
+          enlaceInforme: enlaceInformeAbs,
+          modulosCompletados: completadosCount,
+          totalModulos: totalRequeridos,
+          fechaCierre: new Date().toISOString()
+        };
+
+        try {
+          if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
+            SyncCore.guardarEstadoConsolidado(payloadEstado);
+          }
+
+          const nomina = parseJsonSafe(localStorage.getItem("smk_psico_consola_nomina"));
+          if (Array.isArray(nomina)) {
+            const nominaActualizada = nomina.map(item => {
+              if (!item || typeof item !== "object") return item;
+              const mismoRut = cleanRut && normalizarRut(item.rut) === cleanRut;
+              const mismaSession = sessionId && (item.sessionId === sessionId || item.session === sessionId);
+              if (mismaSession || mismoRut) {
+                return {
+                  ...item,
+                  estado: "EJECUTADO",
+                  estadoEnlace: "EJECUTADO",
+                  modulosCompletados: completadosCount,
+                  totalModulos: totalRequeridos,
+                  informeListo: true,
+                  informeEstado: "EMITIDO",
+                  folio: item.folio || folioGenerado,
+                  enlaceInforme: enlaceInformeAbs,
+                  fechaEjecucion: new Date().toISOString()
+                };
+              }
+              return item;
+            });
+            localStorage.setItem("smk_psico_consola_nomina", JSON.stringify(nominaActualizada));
+          }
+        } catch (_e) {}
+
+        dispararEventoMenu("INFORME_PERICIAL_EMITIDO_B2B", {
+          estado: "EJECUTADO",
+          informe_listo: true,
+          folio: folioGenerado,
+          enlace_informe_pericial: enlaceInformeAbs,
+          modulos_completados: completadosCount,
+          total_modulos: totalRequeridos
+        });
+      }
+
       async function enviarInformeAutomaticoEncargado() {
         if (!todosCompletados || !tieneRespaldoHdvValido()) return false;
+        const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
+        const enlaceTrabajadorAbs = new URL(construirUrlDestinoTrabajador(), window.location.href).toString();
+
         if (localStorage.getItem(keyAutoEnvio) === "ENVIADO") {
+          sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
           estadoEnvioEl.textContent = correoEncargadoEmpresa
-            ? `✓ Informe enviado automáticamente a ${correoEncargadoEmpresa}`
-            : "✓ Batería completa registrada para envío a la empresa";
+            ? `✓ Informe pericial enviado automáticamente a ${correoEncargadoEmpresa}`
+            : "✓ Batería completa e informe pericial registrados para la empresa";
           estadoEnvioEl.className = "estado-envio-informe ok";
           return true;
         }
         if (enviandoInformeEnCurso) return false;
         enviandoInformeEnCurso = true;
 
-        const enlaceResultadoAbs = new URL(construirUrlDestinoTrabajador(), window.location.href).toString();
         const destinoCorreo = correoEncargadoEmpresa || "contacto@sensometrika.com";
-        const asunto = `Informe Psicosensométrico Completado · ${fallbackNombre} (${fallbackRut}) — ${fallbackEmpresa}`;
+        const asunto = `Informe Pericial Psicosensométrico · ${fallbackNombre} (${fallbackRut}) — ${fallbackEmpresa}`;
         const texto =
           `Se ha completado la totalidad de los módulos psicosensométricos (${completadosCount}/${totalRequeridos}) para:\n\n` +
           `• Trabajador: ${fallbackNombre}\n` +
@@ -1196,7 +1278,8 @@
           `• Cargo: ${fallbackCargo}\n` +
           `• Empresa: ${fallbackEmpresa}\n` +
           `• Sesión / Bloque: ${sessionId} (${planScope})\n\n` +
-          `Vista de cierre del trabajador: ${enlaceResultadoAbs}\n` +
+          `Informe pericial (Empresa / APR): ${enlaceInformeAbs}\n` +
+          `Resumen de cierre del trabajador: ${enlaceTrabajadorAbs}\n` +
           `Remitente oficial: notificaciones@sensometrika.com`;
 
         let enviadoOk = false;
@@ -1222,7 +1305,9 @@
               blocks: blocksEfectivos || null,
               modulosCompletados: completadosCount,
               totalModulos: totalRequeridos,
-              enlace: enlaceResultadoAbs,
+              enlace: enlaceInformeAbs,
+              enlaceInforme: enlaceInformeAbs,
+              enlaceTrabajador: enlaceTrabajadorAbs,
               subject: asunto,
               text: texto
             })
@@ -1236,18 +1321,21 @@
           enviandoInformeEnCurso = false;
         }
 
+        sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
+
         dispararEventoMenu("INFORME_B2B_ENVIADO_ENCARGADO", {
           correo_encargado: destinoCorreo,
           correo_apr_configurado: correoEncargadoEmpresa || null,
           correo_enviado: enviadoOk,
           modulos_completados: completadosCount,
           total_modulos: totalRequeridos,
-          enlace_resultado_trabajador: enlaceResultadoAbs
+          enlace_informe_pericial: enlaceInformeAbs,
+          enlace_resultado_trabajador: enlaceTrabajadorAbs
         });
 
         if (enviadoOk) {
           localStorage.setItem(keyAutoEnvio, "ENVIADO");
-          estadoEnvioEl.textContent = `✓ Informe enviado automáticamente a ${destinoCorreo}`;
+          estadoEnvioEl.textContent = `✓ Informe pericial enviado automáticamente a ${destinoCorreo}`;
           estadoEnvioEl.className = "estado-envio-informe ok";
         } else {
           estadoEnvioEl.textContent = correoEncargadoEmpresa
@@ -1370,25 +1458,11 @@
         }
         if (!todosCompletados || !tieneRespaldoHdvValido()) return;
 
-        if (localStorage.getItem(keyAutoEnvio) !== "ENVIADO") {
-          await enviarInformeAutomaticoEncargado();
-        }
+        await enviarInformeAutomaticoEncargado();
 
         localStorage.setItem(clavePostInformeDirecta, "true");
         localStorage.setItem(claveBloqueadoDirecta, "true");
         localStorage.setItem(clavePostInformeScoped, "true");
-
-        if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
-          SyncCore.guardarEstadoConsolidado({
-            rut: fallbackRut,
-            nombre: fallbackNombre,
-            cargo: fallbackCargo,
-            empresa: fallbackEmpresa,
-            sessionId,
-            estado: "EJECUTADO",
-            informeListo: true
-          });
-        }
 
         dispararEventoMenu("CIERRE_SESION_TRABAJADOR", {
           destino: "resultado_trabajador.html",

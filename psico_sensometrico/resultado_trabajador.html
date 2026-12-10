@@ -607,11 +607,13 @@
         }
       });
 
-      const rutParam = urlParams.get("rut") || localStorage.getItem("sensometrika_rut") || "";
+      const usrPsico = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"), null);
+      const rutParam = urlParams.get("rut") || localStorage.getItem("sensometrika_rut") || (usrPsico && usrPsico.rut) || "";
       const cRut = limpiarRut(rutParam);
       const sessionId =
         urlParams.get("session") ||
         (cRut ? localStorage.getItem(`sensometrika_active_session_${cRut}`) : "") ||
+        (usrPsico && usrPsico.session) ||
         localStorage.getItem("sensometrika_session_activa") ||
         "";
 
@@ -673,7 +675,27 @@
         if (!tieneIdentificadorValido) return {};
         const a = parseJsonSafe(localStorage.getItem(`${scopedKey}_modulos_rendidos`), {});
         const b = parseJsonSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`), {});
-        return { ...b, ...a };
+        const combinado = { ...b, ...a };
+
+        const ids = [
+          "reactimetro", "reactimetro_avanzado",
+          "palancas", "palancas_bimanual",
+          "punteo",
+          "vigilancia", "pvt", "fatiga",
+          "carga_dual", "cargadual",
+          "test_factores", "test"
+        ];
+        ids.forEach(id => {
+          const r1 = parseJsonSafe(localStorage.getItem(`${scopedKey}_modulo_${id}`), null);
+          const r2 = parseJsonSafe(localStorage.getItem(`${baseKey}_modulo_${id}`), null);
+          const r3 = parseJsonSafe(localStorage.getItem(`${scopedKey}_${id}`), null);
+          const r4 = parseJsonSafe(localStorage.getItem(`${baseKey}_${id}`), null);
+          const obj = r1 || r2 || r3 || r4;
+          if (obj && (obj.completado === true || obj.estado === "completado" || obj.estado === "EJECUTADO")) {
+            combinado[id] = true;
+          }
+        });
+        return combinado;
       }
 
       const modulosRendidosMap = leerMapaRendidos();
@@ -699,10 +721,6 @@
       const mCargaDual = leerMetricaModulo(["carga_dual", "cargadual"]);
 
       function construirModulosDesdeSesion() {
-        if (resumenSesion && resumenSesion.resumenDesempeno && Array.isArray(resumenSesion.resumenDesempeno.modulos)) {
-          return resumenSesion.resumenDesempeno.modulos;
-        }
-
         const latReact = mReact && (mReact.promedioMs ?? mReact.promedio ?? mReact.promedioTiempo);
         const antReact = mReact && (mReact.anticipaciones ?? 0);
 
@@ -719,7 +737,7 @@
           {
             codigo: "REACTIMETRO",
             nombre: "Tiempo de Reacción y Frenado",
-            ejecutado: Boolean(modulosRendidosMap.reactimetro || mReact),
+            ejecutado: Boolean(modulosRendidosMap.reactimetro || modulosRendidosMap.reactimetro_avanzado || mReact),
             solicitado: true,
             resumenEjecutado: latReact != null
               ? `Tiempo promedio: ${Math.round(Number(latReact))} ms${antReact ? ` · ${antReact} anticipación(es)` : " · Sin anticipaciones"}`
@@ -731,7 +749,7 @@
           {
             codigo: "PALANCAS",
             nombre: "Coordinación Bimanual (Palancas)",
-            ejecutado: Boolean(modulosRendidosMap.palancas || mPalancas),
+            ejecutado: Boolean(modulosRendidosMap.palancas || modulosRendidosMap.palancas_bimanual || mPalancas),
             solicitado: true,
             resumenEjecutado: precPal != null
               ? `Precisión de trayectoria: ${Math.round(Number(precPal))}% · ${rocesPal} contacto(s) de borde`
@@ -802,9 +820,9 @@
       const ejecutadosList = modulosFinales.filter(m => m.estado === "EJECUTADO");
       const pendientesList = modulosFinales.filter(m => m.estado === "PENDIENTE");
 
-      const estadoBateria =
-        (resumenSesion && resumenSesion.estadoBateria) ||
-        (ejecutadosList.length > 0 && pendientesList.length === 0 ? "COMPLETADA" : "PARCIAL");
+      const estadoBateria = ejecutadosList.length > 0 && pendientesList.length === 0
+        ? "COMPLETADA"
+        : "PARCIAL";
 
       const latencias = [];
       if (mReact && (mReact.promedioMs ?? mReact.promedio ?? mReact.promedioTiempo) != null) {
@@ -813,10 +831,9 @@
       if (mVigilancia && (mVigilancia.promedioMs ?? mVigilancia.latenciaMedia ?? mVigilancia.promedioTiempo ?? mVigilancia.promedio) != null) {
         latencias.push(Number(mVigilancia.promedioMs ?? mVigilancia.latenciaMedia ?? mVigilancia.promedioTiempo ?? mVigilancia.promedio));
       }
-      const latenciaGlobal =
-        (resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.latenciaPromedioMs != null)
-          ? resumenSesion.resumenDesempeno.latenciaPromedioMs
-          : (latencias.length > 0 ? Math.round(latencias.reduce((a, b) => a + b, 0) / latencias.length) : null);
+      const latenciaGlobal = latencias.length > 0
+        ? Math.round(latencias.reduce((a, b) => a + b, 0) / latencias.length)
+        : null;
 
       const precisiones = [];
       if (mPalancas && (mPalancas.precisionPct ?? mPalancas.precision ?? mPalancas.efectividad) != null) {
@@ -828,10 +845,9 @@
       if (mVigilancia && mVigilancia.efectividad != null) {
         precisiones.push(Number(mVigilancia.efectividad));
       }
-      const efectividadGlobal =
-        (resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.efectividadPct != null)
-          ? resumenSesion.resumenDesempeno.efectividadPct
-          : (precisiones.length > 0 ? Math.round((precisiones.reduce((a, b) => a + b, 0) / precisiones.length) * 10) / 10 : null);
+      const efectividadGlobal = precisiones.length > 0
+        ? Math.round((precisiones.reduce((a, b) => a + b, 0) / precisiones.length) * 10) / 10
+        : null;
 
       const etiquetaAtencion = (() => {
         if (ejecutadosList.length === 0) return "Pendiente";
@@ -851,11 +867,9 @@
         : new Date().toLocaleString("es-CL", { hour12: false });
 
       const focosActivos = ejecutadosList.map(m => m.focoSugerido).filter(Boolean);
-      const lecturaFormativa =
-        (resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.lecturaFormativa) ||
-        (focosActivos.length > 0
-          ? `Completaste ${ejecutadosList.length} módulo(s) de evaluación. Como punto de mejora continua en operación: ${focosActivos[0]}`
-          : "Has completado tu sesión de evaluación. Mantén hábitos de descanso adecuados y respeta los tiempos de reacción preventiva en ruta o faena.");
+      const lecturaFormativa = focosActivos.length > 0
+        ? `Completaste ${ejecutadosList.length} módulo(s) de evaluación. Como punto de mejora continua en operación: ${focosActivos[0]}`
+        : "Has completado tu sesión de evaluación. Mantén hábitos de descanso adecuados y respeta los tiempos de reacción preventiva en ruta o faena.";
 
       const jsonTrabajadorLimpio = {
         sessionId,
@@ -867,7 +881,7 @@
         estadoBateria,
         envioEmpresa: {
           informeGenerado: true,
-          enviado: true,
+          enviado: estadoBateria === "COMPLETADA",
           correoDestino: correoApr,
           fechaEnvio: new Date().toISOString()
         },

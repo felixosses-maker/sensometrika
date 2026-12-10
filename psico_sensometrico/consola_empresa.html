@@ -1506,9 +1506,33 @@
           reg.hdv = { ...(reg.hdv || {}), ...hdvCore };
         }
 
-        const rendidos = parseSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`), {});
-        const modulosLocalCount = Object.keys(rendidos).filter(k => rendidos[k] === true).length;
+        const modulosDetectadosSet = new Set();
+        const rendidosBase = parseSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`), {});
+        Object.keys(rendidosBase).forEach(k => {
+          if (rendidosBase[k] === true) modulosDetectadosSet.add(k);
+        });
 
+        if (cRut && sId) {
+          const prefijoSesion = `smk_psicosensometrico_${cRut}_`;
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (!k || !k.startsWith(prefijoSesion) || !k.includes(sId)) continue;
+            if (k.endsWith("_modulos_rendidos")) {
+              const mapaScope = parseSafe(localStorage.getItem(k), {});
+              Object.keys(mapaScope).forEach(mId => {
+                if (mapaScope[mId] === true) modulosDetectadosSet.add(mId);
+              });
+            } else if (k.includes("_modulo_")) {
+              const objMod = parseSafe(localStorage.getItem(k), null);
+              if (objMod && (objMod.completado === true || objMod.estado === "completado" || objMod.estado === "EJECUTADO")) {
+                const parteMod = k.split("_modulo_")[1];
+                if (parteMod) modulosDetectadosSet.add(parteMod);
+              }
+            }
+          }
+        }
+
+        const modulosLocalCount = modulosDetectadosSet.size;
         const infUltimo = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
         const infPorSession = infUltimo && (infUltimo.sessionId === sId || limpiarRut(infUltimo.rut) === cRut) ? infUltimo : null;
 
@@ -1516,11 +1540,14 @@
         const modulosCount = Math.max(
           modulosLocalCount,
           remoto ? remoto.modulosCount : 0,
+          estadoCore && typeof estadoCore.modulosCompletados === "number" ? estadoCore.modulosCompletados : 0,
           estadoCore && typeof estadoCore.modulosCount === "number" ? estadoCore.modulosCount : 0
         );
 
         const informeListo = Boolean(
-          (estadoCore && estadoCore.informeListo) ||
+          reg.estado === "EJECUTADO" ||
+          reg.informeListo === true ||
+          (estadoCore && (estadoCore.informeListo === true || estadoCore.estado === "EJECUTADO")) ||
           infPorSession ||
           (remoto && (remoto.dictamen || remoto.folio || remoto.modulosCount >= 4)) ||
           modulosCount >= 4
@@ -1716,6 +1743,7 @@
         nomina.forEach(reg => {
           const det = obtenerDetalleProgresoTrabajador(reg);
           reg.estado = det.estado;
+          reg.informeListo = det.informeListo;
           if (det.folio) reg.ultimoFolio = det.folio;
           if (det.dictamen) reg.ultimoDictamen = det.dictamen;
           detallesPorToken[reg.token] = det;
@@ -1732,6 +1760,7 @@
           nomina: nomina.map(r => ({
             token: r.token,
             estado: r.estado,
+            informeListo: r.informeListo,
             hdv: r.hdv,
             correoEnviado: r.correoEnviado,
             canalCorreo: r.canalCorreo,

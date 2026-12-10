@@ -943,7 +943,6 @@
 
       const rutCandidatos = Array.from(new Set([cleanRut, "SINRUT", "SRUT"].filter(Boolean)));
 
-      // Verificar si HDV es requerida y quedó pendiente sin archivo/respaldo
       const claveHdvSesion = SyncCore
         ? SyncCore.claveHdvTrabajador(cleanRut, sessionId)
         : `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_hdv`;
@@ -1551,7 +1550,7 @@
           diag: d3Score !== null && d3Score < 50 && mVig.antErrores > 1
             ? `Inconsistencia/riesgo por lapsos en Vigilancia (${mVig.antErrores}) y/o puntaje D3 bajo.`
             : "Contraste entre descanso/vigilia declarada, lapsos en PVT y continuidad de checkpoints biométricos.",
-          accion: "Asegurar descanso previo, sostener atención en ventanas de vigilancia y completar las 3 capturas biométricas."
+          accion: "Asegurar descanso previo, sostener atención en ventanas de vigilancia y completar los 3 capturas biométricas."
         },
         {
           dim: `D4 · Normas & RO (${d4Score !== null ? d4Score + "%" : "Pendiente"}${roScore !== null ? " · RO " + roScore + "%" : ""})`,
@@ -1869,9 +1868,16 @@
         localStorage.setItem("smk_psico_ultimo_informe", JSON.stringify(resumenInforme));
 
         if (SyncCore && !esModoInvite) {
-          const estadoConsolaSincronizado = (modulosCompletadosCount === 0 && !dimsObj)
-            ? "RECIBIDO"
-            : (bateriaCompleta ? "EJECUTADO" : "EN_EJECUCION");
+          const estadoPrevioCore = SyncCore.leerEstadoConsolidado(rut, sessionId);
+          const yaCerradoEnConsola = Boolean(
+            estadoPrevioCore && (estadoPrevioCore.estado === "EJECUTADO" || estadoPrevioCore.informeListo === true)
+          );
+
+          const estadoConsolaSincronizado = yaCerradoEnConsola
+            ? "EJECUTADO"
+            : ((modulosCompletadosCount === 0 && !dimsObj)
+              ? "RECIBIDO"
+              : (bateriaCompleta ? "EJECUTADO" : "EN_EJECUCION"));
 
           SyncCore.guardarEstadoConsolidado({
             rut,
@@ -1880,8 +1886,11 @@
             cargo,
             empresa,
             estado: estadoConsolaSincronizado,
-            informeListo: bateriaCompleta,
-            modulosCount: modulosCompletadosCount,
+            informeListo: yaCerradoEnConsola || bateriaCompleta,
+            modulosCount: Math.max(
+              modulosCompletadosCount,
+              estadoPrevioCore?.modulosCount || estadoPrevioCore?.modulosCompletados || 0
+            ),
             folio,
             dictamen: dictamenTexto,
             estadoResumen: estadoResumenCorto,

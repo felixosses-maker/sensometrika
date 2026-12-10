@@ -121,6 +121,21 @@
     const directo = parseJsonSafe(localStorage.getItem(claveEstadoTrabajador(cRut, sId)), null);
     if (directo) return directo;
 
+    if (cRut && sId) {
+      const prefijo = `smk_psico_estado_${cRut}_${sId}_`;
+      let mejor = null;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefijo)) {
+          const candidato = parseJsonSafe(localStorage.getItem(k), null);
+          if (candidato && (!mejor || (candidato.updatedAt || 0) >= (mejor.updatedAt || 0))) {
+            mejor = candidato;
+          }
+        }
+      }
+      if (mejor) return mejor;
+    }
+
     const ultimoInf = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.ULTIMO_INFORME), null);
     if (!ultimoInf || typeof ultimoInf !== "object") return null;
 
@@ -196,6 +211,8 @@
         return {
           ...reg,
           estado: estReg,
+          informeListo: Boolean(combinado.informeListo || reg.informeListo || estReg === "EJECUTADO"),
+          enlaceInforme: combinado.enlaceInforme || reg.enlaceInforme || null,
           hdv: hdvLigero,
           ultimoFolio: combinado.folio || reg.ultimoFolio || null,
           ultimoDictamen: combinado.dictamen || reg.ultimoDictamen || null
