@@ -962,8 +962,23 @@
           || parseInt(localStorage.getItem(`smk_psicosensometrico_${cleanRegRut}_${sesionReg}_latencia_ms`) || "0", 10)
           || 0;
 
-        const hdvActual = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRegRut}_${sesionReg}_hdv`));
-        const hdvPendienteFlag = Boolean(requiereHdv && hdvActual && hdvActual.hdvPendiente);
+        const hdvActual = (reg && reg.hdv)
+          || parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRegRut}_${sesionReg}_hdv`));
+        const tieneRespaldoFinal = Boolean(
+          (hdvActual && (
+            (Array.isArray(hdvActual.adjuntos) && hdvActual.adjuntos.length > 0) ||
+            hdvActual.archivoNombre ||
+            hdvActual.cargadoEnConsola ||
+            hdvActual.hdvPendiente === false
+          )) || yaCargadoEnConsola
+        );
+        const hdvPendienteFlag = Boolean(requiereHdv && !tieneRespaldoFinal);
+        const estadoHdvUrlFinal = hdvPendienteFlag
+          ? "PENDIENTE_CARGA"
+          : ((hdvActual && hdvActual.estado && hdvActual.estado !== "PENDIENTE_CARGA")
+              ? hdvActual.estado
+              : "SIN_ANOTACIONES");
+        const archivoHdvUrlFinal = (hdvActual && hdvActual.archivoNombre) || hdvArchivoUrl || "";
 
         const qs = new URLSearchParams({
           env: "psicosensometrico",
@@ -980,9 +995,9 @@
         if (estaSesionCerradaPorInforme(cleanRegRut)) {
           qs.set("postInforme", "1");
         }
-        if (requiereHdv && hdvActual) {
-          if (hdvActual.estado) qs.set("hdv_estado", hdvActual.estado);
-          if (hdvActual.archivoNombre) qs.set("hdv_archivo", hdvActual.archivoNombre);
+        if (requiereHdv) {
+          qs.set("hdv_estado", estadoHdvUrlFinal);
+          if (archivoHdvUrlFinal) qs.set("hdv_archivo", archivoHdvUrlFinal);
         }
         if (urlParams.get("mode")) qs.set("mode", urlParams.get("mode"));
         if (urlParams.get("plan")) qs.set("plan", urlParams.get("plan"));
@@ -1071,6 +1086,9 @@
         if (!requiereHdv) return;
         const tieneRespaldo = adjuntosHdv.length > 0 || yaCargadoEnConsola;
         if (tieneRespaldo) {
+          if (selHdvDeclaracion.value === "PENDIENTE_CARGA") {
+            selHdvDeclaracion.value = "SIN_ANOTACIONES";
+          }
           lblHdvEstadoBloqueo.style.background = "rgba(16, 185, 129, 0.12)";
           lblHdvEstadoBloqueo.style.borderColor = "rgba(16, 185, 129, 0.5)";
           lblHdvEstadoBloqueo.style.color = "#6ee7b7";
@@ -1128,6 +1146,9 @@
         secHdvTrabajador.style.display = "flex";
         if (["PENDIENTE_CARGA", "SIN_ANOTACIONES", "CON_ANOTACIONES"].includes(hdvEstadoUrl)) {
           selHdvDeclaracion.value = hdvEstadoUrl;
+        }
+        if ((adjuntosHdv.length > 0 || yaCargadoEnConsola) && selHdvDeclaracion.value === "PENDIENTE_CARGA") {
+          selHdvDeclaracion.value = "SIN_ANOTACIONES";
         }
         if (yaCargadoEnConsola) {
           lblHdvGuia.innerHTML = `La empresa ya registró un respaldo de <strong>HDV</strong> para esta evaluación (<strong>${hdvArchivoUrl || hdvEstadoUrl}</strong>). Puedes actualizar el estado o agregar hasta ${MAX_FOTOS_HDV} fotos/PDF si necesitas complementar.`;
@@ -1570,6 +1591,11 @@
         const tieneRespaldoHdv = adjuntosHdv.length > 0 || yaCargadoEnConsola;
         const hdvPendiente = Boolean(requiereHdv && !tieneRespaldoHdv);
         const informeHabilitado = !requiereHdv || tieneRespaldoHdv;
+        const estadoHdvFinal = hdvPendiente
+          ? "PENDIENTE_CARGA"
+          : (selHdvDeclaracion.value && selHdvDeclaracion.value !== "PENDIENTE_CARGA"
+              ? selHdvDeclaracion.value
+              : "SIN_ANOTACIONES");
 
         clearTimeout(timerEstimulo);
         muestreoActivo = false;
@@ -1593,7 +1619,7 @@
           const nombresAdj = adjuntosHdv.map(a => a.nombre).join(", ") || hdvArchivoUrl || "";
           payloadHdv = {
             requerido: true,
-            estado: hdvPendiente ? "PENDIENTE_CARGA" : (selHdvDeclaracion.value || "SIN_ANOTACIONES"),
+            estado: estadoHdvFinal,
             archivoNombre: nombresAdj,
             cantidadFotos: fotosCount,
             totalAdjuntos: adjuntosHdv.length,
