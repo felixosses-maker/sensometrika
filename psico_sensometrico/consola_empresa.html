@@ -837,15 +837,77 @@
             const cuerpo = limpio.slice(0, -1).slice(0, 8).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
             return `${cuerpo}-${limpio.slice(-1)}`;
           };
+function escaparHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+      // Rigor intrínseco de emisión de tokens para el trabajador:
+      // limpia siempre residuos de evaluaciones previas del RUT/sesión y emite un token único nuevo.
+      const ConsolaPsicoTokenEngine = (() => {
+        function purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia = "") {
+          const candidatosRut = Array.from(new Set([rutLimpio, "SINRUT", "SRUT"].filter(Boolean)));
+          const sesAnt = String(sesionPrevia || "").trim();
 
-      function escaparHtml(str) {
-        return String(str || "")
-          .replace(/&/g, "\x26amp;")
-          .replace(/</g, "\x26lt;")
-          .replace(/>/g, "\x26gt;")
-          .replace(/"/g, "\x26quot;")
-          .replace(/'/g, "\x26#39;");
-      }
+          const prefijos = candidatosRut.flatMap((rKey) => [
+            `smk_psicosensometrico_${rKey}_`,
+            `sensometrika_cp_${rKey}_`,
+            `sensometrika_firma_${rKey}_`,
+            `sensometrika_foto_${rKey}_`,
+            `sensometrika_folio_${rKey}_`,
+            `sensometrika_active_session_${rKey}`
+          ]);
+
+          if (sesAnt) {
+            prefijos.push("sensometrika_last_", "smk_psico_vigencia_meses_");
+          }
+
+          Object.keys(localStorage).forEach((clave) => {
+            const esPrefijoPrevio = prefijos.some((p) => clave.startsWith(p));
+            const esColaSesionPrevia =
+              clave === "smk_psico_cola_correos" &&
+              sesAnt &&
+              String(localStorage.getItem(clave) || "").includes(sesAnt);
+
+            if (esPrefijoPrevio || esColaSesionPrevia) {
+              localStorage.removeItem(clave);
+            }
+          });
+
+          localStorage.removeItem("sensometrika_modulos_rendidos");
+          localStorage.removeItem("sensometrika_psico_sesion");
+          localStorage.removeItem("smk_psico_ultimo_informe");
+        }
+
+        function prepararTokenNuevo(rutLimpio) {
+          if (!rutLimpio) {
+            throw new Error("Rigor de consola: se requiere RUT del trabajador para emitir el token.");
+          }
+
+          const sesionPrevia =
+            localStorage.getItem(`sensometrika_active_session_${rutLimpio}`) ||
+            localStorage.getItem("sensometrika_session_activa") ||
+            "";
+
+          purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia);
+
+          const rand = Math.random().toString(36).substring(2, 7).toUpperCase();
+          const stamp = Date.now();
+          const token = `SMK-PSICO-${rutLimpio.slice(0, 6)}-${rand}`;
+          const sessionId = `SESION_PSICO_${rutLimpio}_${stamp}_${rand}`;
+
+          localStorage.setItem(`smk_psico_ultimo_eval_${rutLimpio}`, token);
+          localStorage.setItem(`sensometrika_active_session_${rutLimpio}`, sessionId);
+          localStorage.setItem("sensometrika_session_activa", sessionId);
+
+          return { token, sessionId };
+        }
+
+        return { prepararTokenNuevo };
+      })();
 
       const modalConsola = document.getElementById("modalConsola");
       const modalTitulo = document.getElementById("modalTitulo");
@@ -1422,6 +1484,7 @@
           empresa: empresaData.razonSocial,
           rutEmpresa: empresaData.rutEmpresa,
           correo_apr: empresaData.correoApr,
+          nueva_evaluacion: "1",
           hdv_req: reg.requiereHdv ? "1" : "0"
         });
         if (reg.requiereHdv && reg.hdv) {
@@ -1534,7 +1597,7 @@
 
         const modulosLocalCount = modulosDetectadosSet.size;
         const infUltimo = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
-        const infPorSession = infUltimo && (infUltimo.sessionId === sId || limpiarRut(infUltimo.rut) === cRut) ? infUltimo : null;
+        const infPorSession = infUltimo && infUltimo.sessionId === sId ? infUltimo : null;
 
         const remoto = telemetriaRemotaPorClave[claveTrabajador(reg.rut, sId)] || null;
         const modulosCount = Math.max(
@@ -1959,8 +2022,7 @@
         }
 
         const cRut = limpiarRut(rut);
-        const token = `SMK-PSICO-${cRut.slice(0, 6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-        const sessionId = `SESION_PSICO_${cRut}_${Date.now()}`;
+        const { token, sessionId } = ConsolaPsicoTokenEngine.prepararTokenNuevo(cRut);
 
         const hdvEstadoVal = document.getElementById("selHdvEstado").value;
         const hdvAnotsRaw = document.getElementById("inpHdvAnotaciones").value;
