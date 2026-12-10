@@ -1191,32 +1191,36 @@
       const ahoraDate = new Date();
 
       function buscarImagenCheckpoint(num) {
-        const candidatos = [
-          sesionObj?.checkpoints?.[`cp${num}`],
-          sesionObj?.biometria?.[`cp${num}`]
-        ];
+        const esSessionActual = (obj) => {
+          if (!obj || typeof obj !== "object") return false;
+          const objSes = obj.session || obj.sessionId || obj.session_id || "";
+          if (!objSes) return false;
+          return sesionesCandidatas.includes(objSes);
+        };
+
+        const candidatosEstrictoSesion = [];
         for (const rKey of rutCandidatos) {
           for (const scKey of scopesCandidatos) {
-            candidatos.push(
+            candidatosEstrictoSesion.push(
               parseJsonSafe(localStorage.getItem(`sensometrika_cp_${rKey}_${scKey}_cp${num}`)),
               parseJsonSafe(localStorage.getItem(`sensometrika_cp_palancas_${rKey}_${scKey}`)),
               parseJsonSafe(localStorage.getItem(`sensometrika_foto_${rKey}_${scKey}`))
             );
           }
-          candidatos.push(
-            parseJsonSafe(localStorage.getItem(`sensometrika_cp${num}_${rKey}`)),
-            parseJsonSafe(localStorage.getItem(`sensometrika_cp_palancas_${rKey}`))
+        }
+
+        if (esSessionActual(sesionObj)) {
+          candidatosEstrictoSesion.push(
+            sesionObj?.checkpoints?.[`cp${num}`],
+            sesionObj?.biometria?.[`cp${num}`]
           );
         }
-        candidatos.push(
-          parseJsonSafe(localStorage.getItem(`sensometrika_checkpoint_${num}`)),
-          localStorage.getItem(`sensometrika_cp${num}_img`),
-          localStorage.getItem(`sensometrika_foto_cp${num}`)
-        );
-        if (num === 1) {
-          candidatos.push(identidadGuardada?.foto, usuarioSesion?.foto);
+
+        if (num === 1 && esSessionActual(identidadGuardada)) {
+          candidatosEstrictoSesion.push(identidadGuardada?.foto);
         }
-        for (const item of candidatos) {
+
+        for (const item of candidatosEstrictoSesion) {
           if (!item) continue;
           if (typeof item === "string" && item.startsWith("data:image")) {
             return { img: item, ts: sesionObj?.[`cp${num}_ts`] || "Registrado en sesión" };
@@ -1228,6 +1232,26 @@
             }
           }
         }
+
+        if (esModoInvite) {
+          const fallbackDemo = [
+            parseJsonSafe(localStorage.getItem(`sensometrika_checkpoint_${num}`)),
+            localStorage.getItem(`sensometrika_cp${num}_img`),
+            localStorage.getItem(`sensometrika_foto_cp${num}`)
+          ];
+          for (const item of fallbackDemo) {
+            if (typeof item === "string" && item.startsWith("data:image")) {
+              return { img: item, ts: "Demo / Sesión" };
+            }
+            if (item && typeof item === "object") {
+              const imgStr = item.imagen || item.foto || item.dataUrl || item.src || "";
+              if (typeof imgStr === "string" && imgStr.startsWith("data:image")) {
+                return { img: imgStr, ts: item.timestamp || item.fecha || "Demo / Sesión" };
+              }
+            }
+          }
+        }
+
         return null;
       }
 
@@ -1378,7 +1402,7 @@
           };
         }
 
-        const promMs = d.promedioMs ?? d.promedioTiempo ?? d.latenciaPromedioMs ?? null;
+        const promMs = d.promedioCompensadoMs ?? d.promedioMs ?? d.promedioTiempo ?? d.latenciaPromedioMs ?? null;
         const crudoMs = d.promedioCrudoMs ?? null;
         const compMs = d.promedioCompensadoMs ?? null;
         const sigma = d.desviacionMs ?? d.sigmaMs ?? d.dispersionMs ?? null;
