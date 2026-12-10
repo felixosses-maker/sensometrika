@@ -929,8 +929,12 @@
       const sesionesCandidatas = Array.from(new Set([
         rawSession,
         sessionId,
+        rawSession ? rawSession.replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
+        sessionId ? sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
         localStorage.getItem("sensometrika_session_activa"),
-        localStorage.getItem(`sensometrika_active_session_${cleanRut}`)
+        localStorage.getItem(`sensometrika_active_session_${cleanRut}`),
+        usuarioSesion.session,
+        sesionObj.session
       ].filter(Boolean)));
 
       const scopesCandidatos = Array.from(new Set(
@@ -942,6 +946,15 @@
       ));
 
       const rutCandidatos = Array.from(new Set([cleanRut, "SINRUT", "SRUT"].filter(Boolean)));
+
+      const estadoConsolidadoCore = (SyncCore && typeof SyncCore.leerEstadoConsolidado === "function")
+        ? SyncCore.leerEstadoConsolidado(cleanRut, sessionId)
+        : null;
+      const sesionCerradaEnMenu = Boolean(
+        urlParams.get("postInforme") === "1"
+        || localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_post_informe`) === "true"
+        || (estadoConsolidadoCore && (estadoConsolidadoCore.estado === "EJECUTADO" || estadoConsolidadoCore.informeListo === true))
+      );
 
       const claveHdvSesion = SyncCore
         ? SyncCore.claveHdvTrabajador(cleanRut, sessionId)
@@ -1001,13 +1014,13 @@
         return planTexto.includes("semestral") || planTexto.includes("6m") || planTexto.includes("6_meses") || planTexto.includes("basico") || planTexto.includes("básico");
       }
 
-      function calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos, alertaTest, pctRiesgoEvaluacion, esModoInvite }) {
+      function calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos, alertaTest, pctRiesgoEvaluacion, esModoInvite, sesionCerradaEnMenu }) {
         if (esModoInvite) {
           return { meses: 12, dias: 365, motivo: "Asignación automática (vista demo ejecutiva)" };
         }
-        if (!bateriaCompleta || tieneAlertasModulos || alertaTest || pctRiesgoEvaluacion > 35 || planPrefiereSemestral()) {
+        if ((!bateriaCompleta && !sesionCerradaEnMenu) || tieneAlertasModulos || alertaTest || pctRiesgoEvaluacion > 35 || planPrefiereSemestral()) {
           let motivo = "Asignación automática semestral";
-          if (!bateriaCompleta) motivo = "Asignación automática (6m): evaluación parcial o pendiente de cierre";
+          if (!bateriaCompleta && !sesionCerradaEnMenu) motivo = "Asignación automática (6m): evaluación parcial o pendiente de cierre";
           else if (tieneAlertasModulos) motivo = "Asignación automática (6m): observaciones en módulos telemétricos";
           else if (alertaTest) motivo = "Asignación automática (6m): alerta o inconsistencia en test conductual";
           else if (pctRiesgoEvaluacion > 35) motivo = `Asignación automática (6m): índice de riesgo ${pctRiesgoEvaluacion}% (> 35%)`;
@@ -1064,51 +1077,66 @@
       }
 
       function leerModuloSesion(modId) {
-        for (const rKey of rutCandidatos) {
-          for (const scKey of scopesCandidatos) {
-            const p1 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulo_${modId}`)));
-            if (p1) return p1;
+        const aliases = modId === "cargadual" ? ["cargadual", "carga_dual"] : [modId];
+        for (const alias of aliases) {
+          for (const rKey of rutCandidatos) {
+            for (const scKey of scopesCandidatos) {
+              const p1 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulo_${alias}`)));
+              if (p1) return p1;
 
-            const p2 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${modId}_${rKey}_${scKey}`)));
-            if (p2) return p2;
+              const p2 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${alias}_${rKey}_${scKey}`)));
+              if (p2) return p2;
+            }
+            const p3 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${alias}_${rKey}`)));
+            if (p3) return p3;
           }
-          const p3 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${modId}_${rKey}`)));
-          if (p3) return p3;
+
+          const pDirecto = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_${alias}`)));
+          if (pDirecto) return pDirecto;
+
+          const hist = parseJsonSafe(localStorage.getItem(`sensometrika_historial_${alias}`));
+          if (Array.isArray(hist) && hist.length > 0) {
+            const ultimo = extraerMetricasDeRegistro(hist[hist.length - 1]);
+            if (ultimo) return ultimo;
+          }
         }
 
-        const pDirecto = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_${modId}`)));
-        if (pDirecto) return pDirecto;
-
-        const hist = parseJsonSafe(localStorage.getItem(`sensometrika_historial_${modId}`));
-        if (Array.isArray(hist) && hist.length > 0) {
-          const ultimo = extraerMetricasDeRegistro(hist[hist.length - 1]);
-          if (ultimo) return ultimo;
+        if (estadoConsolidadoCore && Array.isArray(estadoConsolidadoCore.modulosEjecutados)) {
+          const encontrado = estadoConsolidadoCore.modulosEjecutados.find((m) =>
+            aliases.includes(String(m?.id || m?.modulo || m?.module_code || "").toLowerCase())
+          );
+          if (encontrado) {
+            return extraerMetricasDeRegistro(encontrado) || { estado: "completado", completado: true };
+          }
         }
         return null;
       }
 
       function estaMarcadoEnSesion(modId) {
-        for (const rKey of rutCandidatos) {
-          for (const scKey of scopesCandidatos) {
-            const rendidos = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulos_rendidos`));
-            if (rendidos && rendidos[modId] === true) return true;
+        const aliases = modId === "cargadual" ? ["cargadual", "carga_dual"] : [modId];
+        for (const alias of aliases) {
+          for (const rKey of rutCandidatos) {
+            for (const scKey of scopesCandidatos) {
+              const rendidos = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulos_rendidos`));
+              if (rendidos && rendidos[alias] === true) return true;
 
-            const mapSes = parseJsonSafe(localStorage.getItem(`sensometrika_modulos_ejecutados_${rKey}_${scKey}`));
-            if (mapSes && mapSes[modId] === true) return true;
+              const mapSes = parseJsonSafe(localStorage.getItem(`sensometrika_modulos_ejecutados_${rKey}_${scKey}`));
+              if (mapSes && mapSes[alias] === true) return true;
 
-            if (localStorage.getItem(`sensometrika_${modId}_${rKey}_${scKey}`) === "true") return true;
+              if (localStorage.getItem(`sensometrika_${alias}_${rKey}_${scKey}`) === "true") return true;
+            }
+            if (localStorage.getItem(`sensometrika_${alias}_${rKey}`) === "true") return true;
           }
-          if (localStorage.getItem(`sensometrika_${modId}_${rKey}`) === "true") return true;
         }
         const mapRendidos = parseJsonSafe(localStorage.getItem("sensometrika_modulos_rendidos"));
-        return Boolean(mapRendidos && mapRendidos[modId] === true);
+        return Boolean(mapRendidos && aliases.some((a) => mapRendidos[a] === true));
       }
 
       const reactData = leerModuloSesion("reactimetro");
       const palData = leerModuloSesion("palancas");
       const puntData = leerModuloSesion("punteo");
       const vigData = leerModuloSesion("vigilancia");
-      const dualData = leerModuloSesion("cargadual") || leerModuloSesion("carga_dual");
+      const dualData = leerModuloSesion("cargadual");
       const testData = leerModuloSesion("test_factores") || leerModuloSesion("factores_humanos");
 
       function normalizarPerfilCargo(raw) {
@@ -1351,7 +1379,7 @@
       }
 
       function normalizarModulo(nombreModulo, modId, data) {
-        const completado = Boolean(data) || estaMarcadoEnSesion(modId) || (modId === "cargadual" && estaMarcadoEnSesion("carga_dual"));
+        const completado = Boolean(data) || estaMarcadoEnSesion(modId);
         if (!completado && !data) {
           return {
             nombre: nombreModulo,
@@ -1515,11 +1543,12 @@
 
       const modulosCompletadosCount = listaModulos.filter(m => m.completado).length;
       const totalModulosCount = listaModulos.length;
-      const pasosCompletos = modulosCompletadosCount + (dimsObj ? 1 : 0);
+      const testMarcado = Boolean(dimsObj) || estaMarcadoEnSesion("test_factores") || estaMarcadoEnSesion("factores_humanos");
+      const pasosCompletos = modulosCompletadosCount + (testMarcado ? 1 : 0);
       const pasosTotales = totalModulosCount + 1;
       const pctCobertura = Math.round((pasosCompletos / pasosTotales) * 100);
-      const bateriaCompleta = modulosCompletadosCount === totalModulosCount && Boolean(dimsObj);
-      const hayAlgunaEjecucion = pasosCompletos > 0;
+      const bateriaCompleta = modulosCompletadosCount === totalModulosCount && testMarcado;
+      const hayAlgunaEjecucion = pasosCompletos > 0 || sesionCerradaEnMenu;
 
       const baseModulosPct = listaModulos.reduce((acc, m) => acc + m.aporteRiesgo, 0);
       const testRiesgoPct = dimsObj
@@ -1652,7 +1681,8 @@
         tieneAlertasModulos,
         alertaTest,
         pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0,
-        esModoInvite
+        esModoInvite,
+        sesionCerradaEnMenu
       });
       const vigenciaMeses = vigenciaAuto.meses;
       const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
@@ -1726,13 +1756,13 @@
           dictTituloEl.textContent = dictamenTexto;
           dictDetEl.textContent = "Aún no se han realizado módulos ni la evaluación completa. Los datos y valores del informe se registrarán al finalizar el total de la evaluación.";
           syncEl.textContent = "Sin evaluación ejecutada";
-        } else if (!bateriaCompleta) {
+        } else if (!bateriaCompleta && !sesionCerradaEnMenu) {
           btnImprimir.disabled = true;
           bannerEl.className = "dictamen-banner proceso";
           dictamenTexto = `EVALUACIÓN EN CURSO — COBERTURA ${pctCobertura}% (${pasosCompletos}/${pasosTotales})`;
           estadoResumenCorto = "EN EVALUACIÓN";
           dictTituloEl.textContent = dictamenTexto;
-          dictDetEl.textContent = `Batería parcial (${modulosCompletadosCount}/${totalModulosCount} módulos${dimsObj ? " + test" : ""}). El informe final se consolidará al completar todas las etapas.`;
+          dictDetEl.textContent = `Batería parcial (${modulosCompletadosCount}/${totalModulosCount} módulos${testMarcado ? " + test" : ""}). El informe final se consolidará al completar todas las etapas.`;
           syncEl.textContent = `En curso (${pasosCompletos}/${pasosTotales})`;
         } else if (tieneAlertasModulos || alertaTest || (pctRiesgoEvaluacion ?? 0) > 35) {
           btnImprimir.disabled = false;
@@ -1747,7 +1777,7 @@
           dictamenTexto = `DICTAMEN PERICIAL FAVORABLE — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}% · COBERTURA ${pctCobertura}%`;
           estadoResumenCorto = "APROBADO";
           dictTituloEl.textContent = dictamenTexto;
-          dictDetEl.textContent = "Batería completa (100% etapas) dentro de rangos operativos sin observaciones críticas.";
+          dictDetEl.textContent = "Batería cerrada dentro de rangos operativos sin observaciones críticas.";
         }
       }
 
@@ -1818,7 +1848,7 @@
         ? window.location.origin
         : "https://sensometrika.cl";
 
-      const informeFinalizadoYListo = !hdvPendienteBloqueo && (bateriaCompleta || esModoInvite);
+      const informeFinalizadoYListo = !hdvPendienteBloqueo && (bateriaCompleta || esModoInvite || sesionCerradaEnMenu);
 
       const payloadResumen = {
         folio,
@@ -1928,7 +1958,7 @@
         } else {
           (async function syncSupabaseYCorreo() {
             let estadoBase = "Respaldo local activo";
-            const aprobadoConsolidado = bateriaCompleta && !tieneAlertasModulos && !alertaTest && (pctRiesgoEvaluacion ?? 100) <= 35;
+            const aprobadoConsolidado = hayAlgunaEjecucion && !tieneAlertasModulos && !alertaTest && (pctRiesgoEvaluacion ?? 100) <= 35;
             const toquesPalancas = typeof palData?.toques === "number"
               ? palData.toques
               : (typeof palData?.contactos === "number"
