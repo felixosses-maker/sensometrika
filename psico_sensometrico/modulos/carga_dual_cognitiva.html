@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>SENSOMETRIKA | Carga Cognitiva Dual B2B Pro</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="../psico-sync-core.js"></script>
     <!-- LIBRERÍAS MEDIAPIPE PARA TELEMETRÍA BIOMÉTRICA -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
@@ -24,7 +25,7 @@
             --blue-btn: #0284c7;
         }
 
-        * {
+        *, *::before, *::after {
             box-sizing: border-box;
             margin: 0;
             padding: 0;
@@ -72,9 +73,11 @@
 
         .brand-logo-img {
             width: 175px;
+            max-width: 100%;
             height: auto;
             display: block;
-            mix-blend-mode: lighten;
+            border-radius: 10px;
+            border: 1px solid rgba(56, 189, 248, 0.25);
             filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.45));
         }
 
@@ -411,13 +414,13 @@
 
     <div class="main-container">
         <header class="brand-header">
-            <img src="sensometrica.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
+            <img id="logoCargaDualImg" src="sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
             <span class="brand-subtitle">CARGA COGNITIVA DUAL • PERICIAL B2B</span>
         </header>
 
         <div class="eval-card">
             <div class="top-nav">
-                <button type="button" id="btnVolverNav" onclick="ejecutarRetornoMenu()">← Menú Pruebas</button>
+                <button type="button" id="btnVolverNav" onclick="ejecutarRetornoMenu()">← Menú Psicosensométrico</button>
 
                 <div class="cam-preview-pip-header">
                     <video id="webcamVideo" autoplay playsinline muted></video>
@@ -495,6 +498,24 @@
     </div>
 
     <script>
+        const logoCargaDualImg = document.getElementById('logoCargaDualImg');
+        const candidatosLogoCargaDual = [
+            'sensometrika.jpg',
+            '../sensometrika.jpg',
+            './sensometrika.jpg'
+        ];
+        let idxLogoCargaDual = 0;
+        if (logoCargaDualImg) {
+            logoCargaDualImg.addEventListener('error', () => {
+                idxLogoCargaDual++;
+                if (idxLogoCargaDual < candidatosLogoCargaDual.length) {
+                    logoCargaDualImg.src = candidatosLogoCargaDual[idxLogoCargaDual];
+                } else {
+                    logoCargaDualImg.style.display = 'none';
+                }
+            });
+        }
+
         const canvas = document.getElementById('simCanvas');
         const ctx = canvas.getContext('2d');
         const videoElement = document.getElementById('webcamVideo');
@@ -519,14 +540,18 @@
         const modalBody = document.getElementById('modalBody');
         const modalBtnClose = document.getElementById('modalBtnClose');
 
+        const SyncCore = window.SmkPsicoSync || null;
         const urlParams = new URLSearchParams(window.location.search);
         const modeParam = urlParams.get('mode') || (localStorage.getItem('sensometrika_b2c_mode') === 'true' ? 'b2c' : 'b2b');
         const esB2B = (modeParam === 'b2b');
         const esFlujoDemo =
             urlParams.get('flujo') === 'demo' ||
-            modeParam === 'demo' ||
-            localStorage.getItem('sensometrika_flujo_demo_activo') === 'true';
+            modeParam === 'demo';
         const claveModulo = urlParams.get('modulo') || 'carga_dual';
+
+        if (!esFlujoDemo) {
+            localStorage.removeItem('sensometrika_flujo_demo_activo');
+        }
 
         function parseJsonSafe(raw) {
             if (!raw) return null;
@@ -539,8 +564,11 @@
 
         const datosUsuario = parseJsonSafe(localStorage.getItem('sensometrika_datos_usuario')) || {};
         const rutEvaluado = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || 'GENERICO';
-        const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || 'GENERICO';
-        const sessionId = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || `SESION_${cleanRut}_${Date.now()}`;
+        const cleanRut = SyncCore && typeof SyncCore.limpiarRut === 'function'
+            ? (SyncCore.limpiarRut(rutEvaluado) || 'GENERICO')
+            : (rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || 'GENERICO');
+        const rawSession = urlParams.get('session') || localStorage.getItem('sensometrika_session_activa') || '';
+        const sessionId = rawSession || `SESION_${cleanRut}_${Date.now()}`;
         const planParam = (urlParams.get('plan') || '').trim();
         const ordenParam = (urlParams.get('orden') || '').trim();
         const blocksParam = (urlParams.get('blocks') || '').trim();
@@ -720,33 +748,53 @@
             };
             localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_cargadual`, JSON.stringify(metricaConsolidada));
             localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_carga_dual`, JSON.stringify(metricaConsolidada));
+
+            if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === 'function' && !esFlujoDemo) {
+                SyncCore.guardarEstadoConsolidado({
+                    rut: rutEvaluado,
+                    sessionId,
+                    runScope,
+                    estado: 'EN_EJECUCION',
+                    modulosEjecutados: [{ id: 'carga_dual', completado: true, timestamp: registroData.timestamp }]
+                });
+            }
         }
 
         function resolverDestinoCargaDual() {
             const returnUrlParam = urlParams.get('returnUrl');
-            if (returnUrlParam) {
-                return decodeURIComponent(returnUrlParam);
-            }
-
             const paramsSalida = new URLSearchParams(urlParams.toString());
-            if (esFlujoDemo) {
-                paramsSalida.set('flujo', 'demo');
-                paramsSalida.set('mode', 'demo');
-                paramsSalida.set('modulo', claveModulo);
-                return `demo_empresa/demo_menu_b2b.html?${paramsSalida.toString()}`;
+
+            paramsSalida.set('env', 'psicosensometrico');
+            paramsSalida.set('modulo', claveModulo);
+            if (!paramsSalida.get('session') && sessionId) paramsSalida.set('session', sessionId);
+            if (!paramsSalida.get('rut') && rutEvaluado && rutEvaluado !== 'GENERICO') paramsSalida.set('rut', rutEvaluado);
+            if (!paramsSalida.get('perfilCargo') && perfilCargo) paramsSalida.set('perfilCargo', perfilCargo);
+            paramsSalida.delete('flujo');
+            if (paramsSalida.get('mode') === 'demo') paramsSalida.delete('mode');
+
+            if (returnUrlParam) {
+                try {
+                    const dec = decodeURIComponent(returnUrlParam);
+                    if (!dec.includes('demo_menu_b2b.html')) {
+                        const sep = dec.includes('?') ? '&' : '?';
+                        const extras = new URLSearchParams();
+                        if (!dec.includes('session=') && sessionId) extras.set('session', sessionId);
+                        if (!dec.includes('rut=') && rutEvaluado && rutEvaluado !== 'GENERICO') extras.set('rut', rutEvaluado);
+                        if (!dec.includes('env=')) extras.set('env', 'psicosensometrico');
+                        const extraStr = extras.toString();
+                        return extraStr ? `${dec}${sep}${extraStr}` : dec;
+                    }
+                } catch (_e) {}
             }
 
-            const menuDestino = esB2B ? 'menu_b2b.html' : 'menu_B2C.html';
+            const menuDestino = (modeParam === 'b2c' || localStorage.getItem('sensometrika_b2c_mode') === 'true')
+                ? '../menu_B2C.html'
+                : '../menu_b2b.html';
             return `${menuDestino}?${paramsSalida.toString()}`;
         }
 
         function ejecutarRetornoMenu() {
             window.location.href = resolverDestinoCargaDual();
-        }
-
-        const btnVolverNav = document.getElementById('btnVolverNav');
-        if (btnVolverNav && esFlujoDemo) {
-            btnVolverNav.textContent = '← Menú Demo';
         }
 
         let distanciaMedidaCm = 55;
@@ -1239,9 +1287,7 @@
             marcarCompletadoOficialEnMenu(registroData);
             sincronizarEstadoFaseUI();
 
-            if (esFlujoDemo) {
-                modalBtnClose.textContent = 'Volver al Menú Demo';
-            }
+            modalBtnClose.textContent = 'Volver al Menú Psicosensométrico';
 
             mostrarModal(
                 aprobado ? "✓ ACREDITACIÓN CARGA DUAL APROBADA" : "⚠️ EVALUACIÓN CON OBSERVACIONES",
