@@ -75,6 +75,20 @@
       text-transform: uppercase;
     }
 
+    .banner-reingreso {
+      background: rgba(56, 189, 248, 0.12);
+      border: 1.5px solid rgba(56, 189, 248, 0.55);
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-size: 0.76rem;
+      color: #bae6fd;
+      line-height: 1.45;
+    }
+
+    .banner-reingreso strong {
+      color: #ffffff;
+    }
+
     .banner-bloqueo {
       background: rgba(16, 185, 129, 0.12);
       border: 1.5px solid rgba(16, 185, 129, 0.55);
@@ -97,6 +111,11 @@
       display: flex;
       flex-direction: column;
       gap: 12px;
+    }
+
+    .card.destacada-bio {
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 22px rgba(0, 229, 255, 0.12);
     }
 
     .section-title {
@@ -227,6 +246,10 @@
       font-size: 0.72rem;
       font-weight: 700;
       color: var(--text-muted);
+    }
+
+    .estado-biometria.reingreso {
+      color: #7dd3fc;
     }
 
     .estado-biometria.ok {
@@ -584,6 +607,10 @@
       <span class="brand-sub" id="lblSubtituloPsico">Verificación de Identidad y Consentimiento · Entorno Psicosensométrico</span>
     </header>
 
+    <div id="bannerReingreso" class="banner-reingreso" style="display: none;">
+      <strong>🔄 REINGRESO A SESIÓN EN CURSO:</strong> Se detectó una sesión activa con tu avance de pruebas conservado. Toma una nueva foto biométrica para validar tu reingreso y continuar al menú sin repetir todo el proceso.
+    </div>
+
     <div id="bannerBloqueo" class="banner-bloqueo" style="display: none;">
       <strong>🔒 EVALUACIÓN FINALIZADA EN ESTA SESIÓN:</strong> Su evaluación ya fue cerrada. Redirigiendo al menú de módulos...
     </div>
@@ -610,7 +637,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="secBiometria">
       <div class="section-title" id="titSeccionBiometria">2. Registro Biométrico (Cámara Web)</div>
       <div class="cam-box">
         <video id="videoCam" autoplay playsinline muted></video>
@@ -737,7 +764,6 @@
       const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
 
       const urlParams = new URLSearchParams(window.location.search);
-      const forzarReevaluacion = urlParams.get("reeval") === "1";
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
@@ -867,12 +893,39 @@
         return false;
       }
 
+      function buscarIdentidadDeEstaSesion() {
+        const candidatosRut = [cleanRutUrl, limpiarRut(usrGlobalPrevio?.rut)].filter(Boolean);
+        for (const r of candidatosRut) {
+          if (sesionBaseEfectiva) {
+            const idSes = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${r}_${sesionBaseEfectiva}_identidad`));
+            if (idSes) return idSes;
+          }
+        }
+        if (
+          usrGlobalPrevio &&
+          sesionBaseEfectiva &&
+          usrGlobalPrevio.session === sesionBaseEfectiva &&
+          (!cleanRutUrl || limpiarRut(usrGlobalPrevio.rut) === cleanRutUrl)
+        ) {
+          return usrGlobalPrevio;
+        }
+        return null;
+      }
+
+      const identidadSesionActual = buscarIdentidadDeEstaSesion();
+      const esReingresoEnCurso = Boolean(identidadSesionActual && !estaSesionCerradaPorInforme(cleanRutUrl));
+      const sesionBloqueada = estaSesionCerradaPorInforme(cleanRutUrl);
+
       const claveHdvSesion = SyncCore && typeof SyncCore.claveHdvTrabajador === "function"
-        ? SyncCore.claveHdvTrabajador(cleanRutUrl, sesionBaseEfectiva)
-        : `smk_psicosensometrico_${cleanRutUrl || "SINRUT"}_${sesionBaseEfectiva}_hdv`;
+        ? SyncCore.claveHdvTrabajador(cleanRutUrl || limpiarRut(identidadSesionActual?.rut), sesionBaseEfectiva)
+        : `smk_psicosensometrico_${cleanRutUrl || limpiarRut(identidadSesionActual?.rut) || "SINRUT"}_${sesionBaseEfectiva}_hdv`;
 
       const hdvPrevioGuardado = parseJsonSafe(localStorage.getItem(claveHdvSesion))
-        || (SyncCore && typeof SyncCore.leerHdvConsolidado === "function" ? SyncCore.leerHdvConsolidado(cleanRutUrl, sesionBaseEfectiva) : null);
+        || (SyncCore && typeof SyncCore.leerHdvConsolidado === "function"
+          ? SyncCore.leerHdvConsolidado(cleanRutUrl || limpiarRut(identidadSesionActual?.rut), sesionBaseEfectiva)
+          : null)
+        || identidadSesionActual?.hdv
+        || null;
 
       const hdvReqParam = urlParams.get("hdv_req");
       const requiereHdv = hdvReqParam === "1"
@@ -886,19 +939,6 @@
       );
 
       let adjuntosHdv = Array.isArray(hdvPrevioGuardado?.adjuntos) ? [...hdvPrevioGuardado.adjuntos] : [];
-
-      function buscarIdentidadYaRegistrada() {
-        if (estaSesionCerradaPorInforme(cleanRutUrl)) {
-          return usrGlobalPrevio || { rut: rutUrlParam, session: sesionBaseEfectiva, postInforme: true };
-        }
-        if (forzarReevaluacion || urlParams.get("token")) {
-          return null;
-        }
-        return null;
-      }
-
-      const identidadGuardada = buscarIdentidadYaRegistrada();
-      const sesionBloqueada = Boolean(identidadGuardada);
 
       function construirUrlMenuDesdeRegistro(reg) {
         const nombreReg = (reg && reg.nombre) || (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "");
@@ -954,7 +994,7 @@
               el.disabled = true;
             }
           });
-          window.location.replace(construirUrlMenuDesdeRegistro(identidadGuardada));
+          window.location.replace(construirUrlMenuDesdeRegistro(identidadSesionActual || usrGlobalPrevio));
         });
         return;
       }
@@ -979,13 +1019,19 @@
       const inpEmpresa = document.getElementById("inpEmpresa");
       const chkConsentimiento = document.getElementById("chkConsentimiento");
 
-      const nombreInicial = urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "";
-      const rutInicial = rutUrlParam || "";
+      const nombreInicial = (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "")
+        || (esReingresoEnCurso ? identidadSesionActual?.nombre : "")
+        || "";
+      const rutInicial = rutUrlParam
+        || (esReingresoEnCurso ? identidadSesionActual?.rut : "")
+        || "";
       const cargoInicial = (urlParams.get("cargo") ? decodeURIComponent(urlParams.get("cargo")) : "")
+        || (esReingresoEnCurso ? identidadSesionActual?.cargo : "")
         || sesionGuardada.cargo
         || localStorage.getItem("sensometrika_cargo")
         || "";
       const empresaInicial = (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "")
+        || (esReingresoEnCurso ? identidadSesionActual?.empresa : "")
         || sesionGuardada.empresa
         || localStorage.getItem("sensometrika_b2b_empresa")
         || "";
@@ -1221,7 +1267,7 @@
           lblLatenciaSub.textContent = `Promedio de T2 (${muestras[1]} ms), T3 (${muestras[2]} ms) y T4 (${muestras[3]} ms). Al validar y continuar quedará fijada para la sesión.`;
           renderizarIndicadorToques(muestras, -1, true);
         } else {
-          lblLatenciaSub.textContent = "Medición registrada (promedio de toques 2, 3 y 4).";
+          lblLatenciaSub.textContent = "Medición conservada de esta sesión (promedio de toques 2, 3 y 4).";
           renderizarIndicadorToques([], -1, false);
         }
       }
@@ -1321,11 +1367,32 @@
 
       renderizarIndicadorToques([], -1, false);
 
+      if (esReingresoEnCurso) {
+        const rKeyPrev = limpiarRut(rutInicial) || "SINRUT";
+        const latPrevia = parseInt(
+          localStorage.getItem(`smk_psicosensometrico_${rKeyPrev}_${sesionBaseEfectiva}_latencia_ms`)
+          || String(identidadSesionActual?.latenciaEquipoMs || 0),
+          10
+        ) || 0;
+        if (latPrevia > 0) {
+          latenciaEquipoMs = latPrevia;
+          pintarLatenciaMedida(latPrevia);
+        }
+      }
+
+      const secBiometria = document.getElementById("secBiometria");
+      const titSeccionBiometria = document.getElementById("titSeccionBiometria");
       const videoEl = document.getElementById("videoCam");
       const canvasFoto = document.getElementById("canvasFoto");
       const lblEstadoBiometria = document.getElementById("lblEstadoBiometria");
       let streamCam = null;
       let fotoCapturadaEnPaso = null;
+
+      if (esReingresoEnCurso) {
+        document.getElementById("bannerReingreso").style.display = "block";
+        secBiometria.classList.add("destacada-bio");
+        titSeccionBiometria.textContent = "2. Verificación Biométrica de Reingreso (Obligatoria)";
+      }
 
       function detenerCamara() {
         if (streamCam && typeof streamCam.getTracks === "function") {
@@ -1338,13 +1405,20 @@
 
       function actualizarEstadoBiometria() {
         if (fotoCapturadaEnPaso) {
-          lblEstadoBiometria.textContent = "✓ Captura biométrica registrada.";
+          lblEstadoBiometria.textContent = esReingresoEnCurso
+            ? "✓ Biometría de reingreso capturada. Tu avance de sesión se conservará."
+            : "✓ Captura biométrica registrada.";
+          lblEstadoBiometria.classList.remove("reingreso");
           lblEstadoBiometria.classList.add("ok");
         } else {
-          lblEstadoBiometria.textContent = "Pendiente de captura biométrica (obligatoria para avanzar).";
+          lblEstadoBiometria.textContent = esReingresoEnCurso
+            ? "Reingreso detectado: captura tu fotografía biométrica para validar y continuar sin repetir las pruebas."
+            : "Pendiente de captura biométrica (obligatoria para avanzar).";
           lblEstadoBiometria.classList.remove("ok");
+          if (esReingresoEnCurso) lblEstadoBiometria.classList.add("reingreso");
         }
       }
+      actualizarEstadoBiometria();
 
       async function iniciarCamara() {
         try {
@@ -1461,7 +1535,9 @@
         }
         if (!fotoCapturadaEnPaso) {
           mostrarAvisoSimulador(
-            "Debes realizar la captura biométrica para avanzar a la siguiente pantalla.",
+            esReingresoEnCurso
+              ? "Debes tomar tu fotografía biométrica de reingreso para validar y continuar con tu sesión."
+              : "Debes realizar la captura biométrica para avanzar a la siguiente pantalla.",
             "Captura Biométrica Requerida"
           );
           return;
@@ -1495,14 +1571,18 @@
         clearTimeout(timerEstimulo);
         muestreoActivo = false;
 
-        const firmaUrl = tieneFirma ? canvasFirma.toDataURL("image/png") : "";
-        const ahoraDate = new Date();
-        const nowTs = ahoraDate.toLocaleString("es-CL", { hour12: false });
-        const nowIso = ahoraDate.toISOString();
-
         const cleanNuevoRut = limpiarRut(rut);
         const sesionId = sesionBaseEfectiva || `SESION_PSICO_${cleanNuevoRut || "EVAL"}_${Date.now()}`;
         const baseClaveSesion = `smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionId}`;
+
+        const firmaPreviaSesion = localStorage.getItem(`sensometrika_firma_${cleanNuevoRut}_${sesionId}`)
+          || (identidadSesionActual?.session === sesionId ? identidadSesionActual?.firma : "")
+          || "";
+        const firmaUrl = tieneFirma ? canvasFirma.toDataURL("image/png") : firmaPreviaSesion;
+
+        const ahoraDate = new Date();
+        const nowTs = ahoraDate.toLocaleString("es-CL", { hour12: false });
+        const nowIso = ahoraDate.toISOString();
 
         let payloadHdv = null;
         if (requiereHdv) {
@@ -1519,7 +1599,7 @@
             cargadoEnConsola: yaCargadoEnConsola,
             hdvPendiente,
             informeHabilitado,
-            fechaRegistro: nowTs
+            fechaRegistro: hdvPrevioGuardado?.fechaRegistro || nowTs
           };
           try {
             localStorage.setItem(`${baseClaveSesion}_hdv`, JSON.stringify(payloadHdv));
@@ -1528,6 +1608,14 @@
             SyncCore.guardarHdvConsolidado(rut, sesionId, payloadHdv);
           }
         }
+
+        const estadoPrevioCore = SyncCore && typeof SyncCore.leerEstadoConsolidado === "function"
+          ? SyncCore.leerEstadoConsolidado(rut, sesionId)
+          : null;
+        const modulosYaHechos = estadoPrevioCore?.modulosCount || estadoPrevioCore?.modulosCompletados || 0;
+        const estadoAGuardar = estadoPrevioCore?.estado === "EJECUTADO"
+          ? "EJECUTADO"
+          : (modulosYaHechos > 0 ? "EN_EJECUCION" : "EN_EJECUCION");
 
         const payloadIdentidad = {
           nombre,
@@ -1553,8 +1641,9 @@
           verificado: true,
           registroCompletado: true,
           bloqueado: false,
-          fechaRegistro: nowTs,
-          fechaRegistroISO: nowIso
+          fechaRegistro: identidadSesionActual?.fechaRegistro || nowTs,
+          fechaRegistroISO: identidadSesionActual?.fechaRegistroISO || nowIso,
+          ultimoReingresoISO: esReingresoEnCurso ? nowIso : undefined
         };
 
         try {
@@ -1566,7 +1655,7 @@
           localStorage.setItem(`${baseClaveSesion}_identidad`, JSON.stringify(payloadIdentidad));
           localStorage.setItem(`${baseClaveSesion}_latencia_ms`, String(latenciaEquipoMs));
           localStorage.setItem(`${baseClaveSesion}_verificado`, "true");
-          localStorage.setItem(`${baseClaveSesion}_fecha_registro`, nowTs);
+          localStorage.setItem(`${baseClaveSesion}_fecha_registro`, payloadIdentidad.fechaRegistro);
         } catch (_e) {}
 
         if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
@@ -1575,14 +1664,15 @@
             nombre,
             cargo,
             empresa,
-            sessionId: sesionId,
-            estado: "EN_EJECUCION",
+            sessionId,
+            estado: estadoAGuardar,
+            modulosCount: modulosYaHechos,
             hdv: payloadHdv
           });
         }
 
         if (fotoCapturadaEnPaso) {
-          const regCp1 = { imagen: fotoCapturadaEnPaso, timestamp: nowTs, fechaISO: nowIso, checkpoint: "cp1" };
+          const regCp1 = { imagen: fotoCapturadaEnPaso, timestamp: nowTs, fechaISO: nowIso, checkpoint: "cp1", session: sesionId };
           try {
             if (cleanNuevoRut) {
               localStorage.setItem(`sensometrika_cp1_${cleanNuevoRut}`, JSON.stringify(regCp1));
@@ -1592,6 +1682,7 @@
             localStorage.setItem("sensometrika_checkpoint_1", JSON.stringify(regCp1));
             localStorage.setItem(`${baseClaveSesion}_cp1`, JSON.stringify(regCp1));
             const sesionConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
+            sesionConsolidada.session = sesionId;
             sesionConsolidada.checkpoints = sesionConsolidada.checkpoints || {};
             sesionConsolidada.checkpoints.cp1 = regCp1;
             sesionConsolidada.cp1_ts = nowTs;
@@ -1611,15 +1702,17 @@
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
             company_id: empresa || "PSICOSENSOMETRICO_B2B",
-            evaluator_id: "VERIFICACION_IDENTIDAD_PSICO",
+            evaluator_id: esReingresoEnCurso ? "REINGRESO_BIOMETRICO_PSICO" : "VERIFICACION_IDENTIDAD_PSICO",
             evaluated_rut: rut,
             evaluated_name: nombre,
-            module_code: "VERIFICACION_IDENTIDAD_PSICO",
+            module_code: esReingresoEnCurso ? "REINGRESO_BIOMETRICO_PSICO" : "VERIFICACION_IDENTIDAD_PSICO",
             modality_code: `PERFIL_${String(perfilCargoParam || "CONDUCTOR").toUpperCase()}`,
             metrics: {
               cargo,
               perfil_cargo: perfilCargoParam,
               session_id: sesionId,
+              es_reingreso: esReingresoEnCurso,
+              modulos_ya_hechos: modulosYaHechos,
               fecha_registro: nowTs,
               fecha_registro_iso: nowIso,
               latencia_equipo_ms: latenciaEquipoMs,
