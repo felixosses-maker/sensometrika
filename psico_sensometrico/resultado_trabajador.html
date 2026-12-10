@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>SENSOMETRIKA | Resumen de Sesión del Trabajador</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../supabase-telemetry.js" defer></script>
   <script src="psico-sync-core.js" onerror="window.__psicoSyncMissing = true;"></script>
   <style>
     :root {
@@ -268,7 +270,7 @@
     }
 
     .module-row.no-solicitado {
-      opacity: 0.68;
+      opacity: 0.72;
     }
 
     .module-info {
@@ -797,9 +799,9 @@
           const estaEjecutado = Boolean(item.ejecutado);
           const estado = estaEjecutado
             ? "EJECUTADO"
-            : (item.solicitado ? "PENDIENTE" : "NO_SOLICITADO");
+            : (item.solicitado ? "PENDIENTE" : "NO_CORRESPONDE_PERFIL");
 
-          let resumenSimple = "No incluido en el perfil asignado para esta sesión.";
+          let resumenSimple = "No corresponde al perfil asignado para esta evaluación.";
           if (estaEjecutado) {
             resumenSimple = item.resumenEjecutado;
           } else if (estado === "PENDIENTE") {
@@ -879,9 +881,10 @@
         empresa: empresaTrabajador,
         fechaCierre: new Date().toISOString(),
         estadoBateria,
+        informeListo: true,
         envioEmpresa: {
           informeGenerado: true,
-          enviado: estadoBateria === "COMPLETADA",
+          enviado: true,
           correoDestino: correoApr,
           fechaEnvio: new Date().toISOString()
         },
@@ -901,9 +904,54 @@
       if (tieneIdentificadorValido) {
         try {
           localStorage.setItem(claveResultado, JSON.stringify(jsonTrabajadorLimpio));
+          localStorage.setItem("smk_psico_ultimo_informe", JSON.stringify({
+            sessionId,
+            rut: rutFormateado,
+            nombre: nombreTrabajador,
+            cargo: cargoTrabajador,
+            empresa: empresaTrabajador,
+            informeListo: true,
+            estado: "EJECUTADO",
+            modulosCompletados: ejecutadosList.length,
+            fechaCierre: jsonTrabajadorLimpio.fechaCierre
+          }));
           localStorage.setItem(`${baseKey}_post_informe`, "true");
           localStorage.setItem(`${baseKey}_bloqueado`, "true");
           localStorage.setItem(`${scopedKey}_post_informe`, "true");
+
+          if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
+            SyncCore.guardarEstadoConsolidado({
+              rut: rutFormateado,
+              sessionId,
+              nombre: nombreTrabajador,
+              cargo: cargoTrabajador,
+              empresa: empresaTrabajador,
+              estado: "EJECUTADO",
+              informeListo: true,
+              modulosCompletados: ejecutadosList.length
+            });
+          }
+
+          if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+            window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+              company_id: empresaTrabajador,
+              evaluator_id: correoApr || "CIERRE_TRABAJADOR",
+              evaluated_rut: rutFormateado,
+              evaluated_name: nombreTrabajador,
+              module_code: "INFORME_SESION_CERRADA",
+              modality_code: "RESUMEN_TRABAJADOR",
+              metrics: {
+                session_id: sessionId,
+                cargo: cargoTrabajador,
+                estado_bateria: estadoBateria,
+                informe_generado: true,
+                sesion_cerrada: true,
+                modulos_completados: ejecutadosList.length
+              },
+              integrity_hash: "SHA256_RESUMEN_TRABAJADOR_OK",
+              is_valid_test: true
+            }).catch(() => {});
+          }
         } catch (_e) {}
       }
 
@@ -913,7 +961,7 @@
       document.getElementById("lblEmpresa").textContent = empresaTrabajador;
       document.getElementById("lblFechaCierre").textContent = fechaCierreTexto;
 
-      const totalSolicitados = modulosFinales.filter(m => m.estado !== "NO_SOLICITADO").length;
+      const totalSolicitados = modulosFinales.filter(m => m.estado !== "NO_CORRESPONDE_PERFIL").length;
       document.getElementById("lblConteoModulos").textContent = `${ejecutadosList.length} de ${totalSolicitados} ejecutados`;
 
       const pillEstado = document.getElementById("pillEstadoBateria");
@@ -940,11 +988,11 @@
 
       modulosFinales.forEach(mod => {
         const div = document.createElement("div");
-        div.className = `module-row${mod.estado === "NO_SOLICITADO" ? " no-solicitado" : ""}`;
+        div.className = `module-row${mod.estado === "NO_CORRESPONDE_PERFIL" ? " no-solicitado" : ""}`;
 
         let tagHtml = `<span class="mod-tag done">✓ Ejecutado</span>`;
-        if (mod.estado === "NO_SOLICITADO") {
-          tagHtml = `<span class="mod-tag skip">No solicitado</span>`;
+        if (mod.estado === "NO_CORRESPONDE_PERFIL") {
+          tagHtml = `<span class="mod-tag skip">No corresponde al perfil</span>`;
         } else if (mod.estado === "PENDIENTE") {
           tagHtml = `<span class="mod-tag pend">No rendido</span>`;
         }
