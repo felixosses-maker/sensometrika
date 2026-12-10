@@ -770,6 +770,16 @@
         try { return JSON.parse(raw); } catch (e) { return null; }
       }
 
+      function guardarStorageSeguro(clave, valor) {
+        try {
+          localStorage.setItem(clave, valor);
+          return true;
+        } catch (err) {
+          console.warn("No se pudo guardar en localStorage:", clave, err);
+          return false;
+        }
+      }
+
       function limpiarRut(r) {
         if (SyncCore && typeof SyncCore.limpiarRut === "function") return SyncCore.limpiarRut(r);
         return String(r || "").replace(/[^0-9Kk]/g, "").toUpperCase();
@@ -1561,13 +1571,6 @@
         const hdvPendiente = Boolean(requiereHdv && !tieneRespaldoHdv);
         const informeHabilitado = !requiereHdv || tieneRespaldoHdv;
 
-        if (requiereHdv && hdvPendiente) {
-          mostrarAvisoSimulador(
-            "El archivo de HDV quedó pendiente: el proceso continuará, pero el informe NO se generará hasta subir el archivo (PDF o hasta 3 fotos) y finalizar el proceso.",
-            "HDV Pendiente · Informe Bloqueado"
-          );
-        }
-
         clearTimeout(timerEstimulo);
         muestreoActivo = false;
 
@@ -1601,11 +1604,13 @@
             informeHabilitado,
             fechaRegistro: hdvPrevioGuardado?.fechaRegistro || nowTs
           };
-          try {
-            localStorage.setItem(`${baseClaveSesion}_hdv`, JSON.stringify(payloadHdv));
-          } catch (_e) {}
+          const guardoHdv = guardarStorageSeguro(`${baseClaveSesion}_hdv`, JSON.stringify(payloadHdv));
+          if (!guardoHdv && adjuntosHdv.length > 0) {
+            const payloadHdvLigero = { ...payloadHdv, adjuntos: [] };
+            guardarStorageSeguro(`${baseClaveSesion}_hdv`, JSON.stringify(payloadHdvLigero));
+          }
           if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
-            SyncCore.guardarHdvConsolidado(rut, sesionId, payloadHdv);
+            try { SyncCore.guardarHdvConsolidado(rut, sesionId, payloadHdv); } catch (_e) {}
           }
         }
 
@@ -1613,9 +1618,7 @@
           ? SyncCore.leerEstadoConsolidado(rut, sesionId)
           : null;
         const modulosYaHechos = estadoPrevioCore?.modulosCount || estadoPrevioCore?.modulosCompletados || 0;
-        const estadoAGuardar = estadoPrevioCore?.estado === "EJECUTADO"
-          ? "EJECUTADO"
-          : (modulosYaHechos > 0 ? "EN_EJECUCION" : "EN_EJECUCION");
+        const estadoAGuardar = estadoPrevioCore?.estado === "EJECUTADO" ? "EJECUTADO" : "EN_EJECUCION";
 
         const payloadIdentidad = {
           nombre,
@@ -1636,7 +1639,7 @@
           requiereHdv,
           hdvPendiente,
           informeHabilitado,
-          hdv: payloadHdv,
+          hdv: payloadHdv ? { ...payloadHdv, adjuntos: [] } : null,
           consentimiento: true,
           verificado: true,
           registroCompletado: true,
@@ -1647,40 +1650,38 @@
         };
 
         try {
-          localStorage.setItem("smk_psicosensometrico_session_activa", sesionId);
-          localStorage.setItem("smk_psicosensometrico_usuario", JSON.stringify(payloadIdentidad));
-          localStorage.setItem("sensometrika_cargo", cargo);
-          localStorage.setItem("sensometrika_cargo_perfil", perfilCargoParam);
-          localStorage.setItem("sensometrika_b2b_empresa", empresa);
-          localStorage.setItem(`${baseClaveSesion}_identidad`, JSON.stringify(payloadIdentidad));
-          localStorage.setItem(`${baseClaveSesion}_latencia_ms`, String(latenciaEquipoMs));
-          localStorage.setItem(`${baseClaveSesion}_verificado`, "true");
-          localStorage.setItem(`${baseClaveSesion}_fecha_registro`, payloadIdentidad.fechaRegistro);
-        } catch (_e) {}
+          guardarStorageSeguro("smk_psicosensometrico_session_activa", sesionId);
+          guardarStorageSeguro("smk_psicosensometrico_usuario", JSON.stringify(payloadIdentidad));
+          guardarStorageSeguro("sensometrika_cargo", cargo);
+          guardarStorageSeguro("sensometrika_cargo_perfil", perfilCargoParam);
+          guardarStorageSeguro("sensometrika_b2b_empresa", empresa);
+          guardarStorageSeguro(`${baseClaveSesion}_identidad`, JSON.stringify(payloadIdentidad));
+          guardarStorageSeguro(`${baseClaveSesion}_latencia_ms`, String(latenciaEquipoMs));
+          guardarStorageSeguro(`${baseClaveSesion}_verificado`, "true");
+          guardarStorageSeguro(`${baseClaveSesion}_fecha_registro`, payloadIdentidad.fechaRegistro);
 
-        if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
-          SyncCore.guardarEstadoConsolidado({
-            rut,
-            nombre,
-            cargo,
-            empresa,
-            sessionId,
-            estado: estadoAGuardar,
-            modulosCount: modulosYaHechos,
-            hdv: payloadHdv
-          });
-        }
+          if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
+            SyncCore.guardarEstadoConsolidado({
+              rut,
+              nombre,
+              cargo,
+              empresa,
+              sessionId,
+              estado: estadoAGuardar,
+              modulosCount: modulosYaHechos,
+              hdv: payloadHdv ? { ...payloadHdv, adjuntos: [] } : null
+            });
+          }
 
-        if (fotoCapturadaEnPaso) {
-          const regCp1 = { imagen: fotoCapturadaEnPaso, timestamp: nowTs, fechaISO: nowIso, checkpoint: "cp1", session: sesionId };
-          try {
+          if (fotoCapturadaEnPaso) {
+            const regCp1 = { imagen: fotoCapturadaEnPaso, timestamp: nowTs, fechaISO: nowIso, checkpoint: "cp1", session: sesionId };
             if (cleanNuevoRut) {
-              localStorage.setItem(`sensometrika_cp1_${cleanNuevoRut}`, JSON.stringify(regCp1));
-              localStorage.setItem(`sensometrika_foto_${cleanNuevoRut}_${sesionId}`, fotoCapturadaEnPaso);
-              localStorage.setItem("sensometrika_cp1_img", fotoCapturadaEnPaso);
+              guardarStorageSeguro(`sensometrika_cp1_${cleanNuevoRut}`, JSON.stringify(regCp1));
+              guardarStorageSeguro(`sensometrika_foto_${cleanNuevoRut}_${sesionId}`, fotoCapturadaEnPaso);
+              guardarStorageSeguro("sensometrika_cp1_img", fotoCapturadaEnPaso);
             }
-            localStorage.setItem("sensometrika_checkpoint_1", JSON.stringify(regCp1));
-            localStorage.setItem(`${baseClaveSesion}_cp1`, JSON.stringify(regCp1));
+            guardarStorageSeguro("sensometrika_checkpoint_1", JSON.stringify(regCp1));
+            guardarStorageSeguro(`${baseClaveSesion}_cp1`, JSON.stringify(regCp1));
             const sesionConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
             sesionConsolidada.session = sesionId;
             sesionConsolidada.checkpoints = sesionConsolidada.checkpoints || {};
@@ -1689,51 +1690,52 @@
             if (!sesionConsolidada.fechaInicioOriginal) {
               sesionConsolidada.fechaInicioOriginal = nowIso;
             }
-            localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionConsolidada));
-          } catch (_e) {}
-        }
+            guardarStorageSeguro("sensometrika_psico_sesion", JSON.stringify(sesionConsolidada));
+          }
 
-        if (firmaUrl && cleanNuevoRut) {
-          try {
-            localStorage.setItem(`sensometrika_firma_${cleanNuevoRut}_${sesionId}`, firmaUrl);
-          } catch (_e) {}
-        }
+          if (firmaUrl && cleanNuevoRut) {
+            guardarStorageSeguro(`sensometrika_firma_${cleanNuevoRut}_${sesionId}`, firmaUrl);
+          }
 
-        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
-            company_id: empresa || "PSICOSENSOMETRICO_B2B",
-            evaluator_id: esReingresoEnCurso ? "REINGRESO_BIOMETRICO_PSICO" : "VERIFICACION_IDENTIDAD_PSICO",
-            evaluated_rut: rut,
-            evaluated_name: nombre,
-            module_code: esReingresoEnCurso ? "REINGRESO_BIOMETRICO_PSICO" : "VERIFICACION_IDENTIDAD_PSICO",
-            modality_code: `PERFIL_${String(perfilCargoParam || "CONDUCTOR").toUpperCase()}`,
-            metrics: {
-              cargo,
-              perfil_cargo: perfilCargoParam,
-              session_id: sesionId,
-              es_reingreso: esReingresoEnCurso,
-              modulos_ya_hechos: modulosYaHechos,
-              fecha_registro: nowTs,
-              fecha_registro_iso: nowIso,
-              latencia_equipo_ms: latenciaEquipoMs,
-              latencia_metodo: "5_TOQUES_VALIDOS_2_3_4",
-              requiere_hdv: requiereHdv,
-              hdv_pendiente: hdvPendiente,
-              informe_habilitado: informeHabilitado,
-              hdv_estado: payloadHdv ? payloadHdv.estado : "NO_APLICA",
-              hdv_adjuntos_count: payloadHdv ? payloadHdv.totalAdjuntos : 0,
-              hdv_fotos_count: payloadHdv ? payloadHdv.cantidadFotos : 0,
-              tiene_foto: Boolean(fotoCapturadaEnPaso),
-              tiene_firma: Boolean(firmaUrl || tieneFirma),
-              consentimiento: true
-            },
-            integrity_hash: "SHA256_VERIF_IDENTIDAD_PSICO_OK",
-            is_valid_test: true
-          });
+          if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+            await Promise.race([
+              window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+                company_id: empresa || "PSICOSENSOMETRICO_B2B",
+                evaluator_id: esReingresoEnCurso ? "REINGRESO_BIOMETRICO_PSICO" : "VERIFICACION_IDENTIDAD_PSICO",
+                evaluated_rut: rut,
+                evaluated_name: nombre,
+                module_code: esReingresoEnCurso ? "REINGRESO_BIOMETRICO_PSICO" : "VERIFICACION_IDENTIDAD_PSICO",
+                modality_code: `PERFIL_${String(perfilCargoParam || "CONDUCTOR").toUpperCase()}`,
+                metrics: {
+                  cargo,
+                  perfil_cargo: perfilCargoParam,
+                  session_id: sesionId,
+                  es_reingreso: esReingresoEnCurso,
+                  modulos_ya_hechos: modulosYaHechos,
+                  fecha_registro: nowTs,
+                  fecha_registro_iso: nowIso,
+                  latencia_equipo_ms: latenciaEquipoMs,
+                  latencia_metodo: "5_TOQUES_VALIDOS_2_3_4",
+                  requiere_hdv: requiereHdv,
+                  hdv_pendiente: hdvPendiente,
+                  informe_habilitado: informeHabilitado,
+                  hdv_estado: payloadHdv ? payloadHdv.estado : "NO_APLICA",
+                  hdv_adjuntos_count: payloadHdv ? payloadHdv.totalAdjuntos : 0,
+                  hdv_fotos_count: payloadHdv ? payloadHdv.cantidadFotos : 0,
+                  tiene_foto: Boolean(fotoCapturadaEnPaso),
+                  tiene_firma: Boolean(firmaUrl || tieneFirma),
+                  consentimiento: true
+                },
+                integrity_hash: "SHA256_VERIF_IDENTIDAD_PSICO_OK",
+                is_valid_test: true
+              }),
+              new Promise((resolve) => setTimeout(resolve, 1200))
+            ]);
+          }
+        } finally {
+          detenerCamara();
+          window.location.href = construirUrlMenuDesdeRegistro(payloadIdentidad);
         }
-
-        detenerCamara();
-        window.location.href = construirUrlMenuDesdeRegistro(payloadIdentidad);
       });
     })();
   </script>
