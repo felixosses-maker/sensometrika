@@ -698,8 +698,12 @@
       const usrPsicoCoincide = Boolean(
         usrPsico
         && (usrPsico.rut || usrPsico.nombre)
+        && cleanRutUsr
         && (!cleanRutUrl || cleanRutUsr === cleanRutUrl)
-        && (!sessionUrl || !usrPsico.session || usrPsico.session === sessionUrl)
+        && (
+          (sessionUrl && usrPsico.session === sessionUrl)
+          || (!sessionUrl && !cleanRutUrl)
+        )
         && (!planParam || !usrPsico.plan || String(usrPsico.plan).toUpperCase() === planParam.toUpperCase())
         && (!blocksParam || !usrPsico.blocks || String(usrPsico.blocks) === blocksParam)
       );
@@ -724,35 +728,6 @@
       );
       const runScope = `${cleanRut || "SINRUT"}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
-      const fallbackNombre = decodeURIComponent(
-        urlParams.get("nombre")
-        || (usrPsicoCoincide ? usrPsico.nombre : "")
-        || "Evaluado"
-      );
-      const fallbackRut = decodeURIComponent(
-        rutUrl
-        || (usrPsicoCoincide ? usrPsico.rut : "")
-        || "--"
-      );
-      const fallbackCargo = decodeURIComponent(
-        urlParams.get("cargo")
-        || (usrPsicoCoincide ? usrPsico.cargo : "")
-        || "--"
-      );
-      const fallbackEmpresa = decodeURIComponent(
-        urlParams.get("empresa")
-        || (usrPsicoCoincide ? usrPsico.empresa : "")
-        || "Empresa Mandante"
-      );
-      const perfilCargo = (
-        urlParams.get("perfilCargo")
-        || (usrPsicoCoincide ? usrPsico.perfilCargo : "")
-        || "conductor"
-      ).toLowerCase();
-      const cupos = urlParams.get("cupos")
-        || (usrPsicoCoincide ? usrPsico.cupos : "")
-        || "";
-
       const clavePostInformeDirecta = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_post_informe`;
       const claveBloqueadoDirecta = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_bloqueado`;
       const clavePostInformeScoped = `smk_psicosensometrico_${runScope}_post_informe`;
@@ -768,13 +743,83 @@
         localStorage.getItem(claveBloqueadoDirecta) === "true" ||
         localStorage.getItem(clavePostInformeScoped) === "true";
 
+      function estaVerificadoParaSesion() {
+        if (sesionCerradaPostInforme) return true;
+        if (!cleanRut || !sessionId) return false;
+
+        const verifFlag = localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_verificado`) === "true";
+        const idSesion = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_identidad`));
+        const idScoped = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_identidad`));
+        const reg = idScoped || idSesion;
+
+        const verifEnReg = Boolean(reg && (reg.verificado === true || reg.registroCompletado === true));
+        const usrValido = Boolean(
+          usrPsico
+          && (usrPsico.verificado === true || usrPsico.registroCompletado === true)
+          && normalizarRut(usrPsico.rut || "") === cleanRut
+          && (!usrPsico.session || usrPsico.session === sessionId)
+        );
+
+        return Boolean(verifFlag || verifEnReg || usrValido);
+      }
+
+      if (!estaVerificadoParaSesion()) {
+        const paramsVerif = new URLSearchParams(window.location.search);
+        if (!paramsVerif.get("env")) paramsVerif.set("env", "psicosensometrico");
+        if (!paramsVerif.get("session") && sessionId) paramsVerif.set("session", sessionId);
+        const qsVerif = paramsVerif.toString();
+        window.location.replace(`verificacion_trabajador.html${qsVerif ? `?${qsVerif}` : ""}`);
+        return;
+      }
+
+      const idSesionConfirmado =
+        parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_identidad`))
+        || parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_identidad`))
+        || (usrPsicoCoincide ? usrPsico : {})
+        || {};
+
+      const fallbackNombre = decodeURIComponent(
+        urlParams.get("nombre")
+        || idSesionConfirmado.nombre
+        || (usrPsicoCoincide ? usrPsico.nombre : "")
+        || "Evaluado"
+      );
+      const fallbackRut = decodeURIComponent(
+        rutUrl
+        || idSesionConfirmado.rut
+        || (usrPsicoCoincide ? usrPsico.rut : "")
+        || "--"
+      );
+      const fallbackCargo = decodeURIComponent(
+        urlParams.get("cargo")
+        || idSesionConfirmado.cargo
+        || (usrPsicoCoincide ? usrPsico.cargo : "")
+        || "--"
+      );
+      const fallbackEmpresa = decodeURIComponent(
+        urlParams.get("empresa")
+        || idSesionConfirmado.empresa
+        || (usrPsicoCoincide ? usrPsico.empresa : "")
+        || "Empresa Mandante"
+      );
+      const perfilCargo = (
+        urlParams.get("perfilCargo")
+        || idSesionConfirmado.perfilCargo
+        || (usrPsicoCoincide ? usrPsico.perfilCargo : "")
+        || "conductor"
+      ).toLowerCase();
+      const cupos = urlParams.get("cupos")
+        || idSesionConfirmado.cupos
+        || (usrPsicoCoincide ? usrPsico.cupos : "")
+        || "";
+
       const claveHdvSesion = SyncCore && typeof SyncCore.claveHdvTrabajador === "function"
         ? SyncCore.claveHdvTrabajador(cleanRut, sessionId)
         : `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_hdv`;
 
       let hdvEstadoObj = parseJsonSafe(localStorage.getItem(claveHdvSesion))
         || (SyncCore && typeof SyncCore.leerHdvConsolidado === "function" ? SyncCore.leerHdvConsolidado(cleanRut, sessionId) : null)
-        || (usrPsicoCoincide && usrPsico.hdv ? usrPsico.hdv : null);
+        || (idSesionConfirmado.hdv ? idSesionConfirmado.hdv : null);
 
       const hdvReqParam = urlParams.get("hdv_req");
       const requiereHdv = hdvReqParam === "1"
@@ -802,7 +847,7 @@
         if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
           SyncCore.guardarHdvConsolidado(fallbackRut, sessionId, hdvEstadoObj);
         }
-        if (usrPsico && (usrPsico.rut || usrPsico.nombre)) {
+        if (usrPsico && normalizarRut(usrPsico.rut || "") === cleanRut) {
           usrPsico.hdv = hdvEstadoObj;
           usrPsico.hdvPendiente = !tieneRespaldoHdvValido();
           usrPsico.informeHabilitado = tieneRespaldoHdvValido();
@@ -834,6 +879,7 @@
 
       function resolverCorreoEncargadoEmpresa() {
         if (correoAprUrl) return correoAprUrl;
+        if (idSesionConfirmado.correo_apr) return String(idSesionConfirmado.correo_apr).trim();
         if (usrPsicoCoincide && usrPsico.correo_apr) return String(usrPsico.correo_apr).trim();
         const empresaConsola = parseJsonSafe(localStorage.getItem("smk_psico_consola_empresa"));
         if (empresaConsola && empresaConsola.correoApr) return String(empresaConsola.correoApr).trim();
@@ -959,7 +1005,7 @@
           empresa: fallbackEmpresa,
           obtenerIdentidad() {
             return {
-              foto: idSesion.foto || (usrPsicoCoincide ? (usrPsico.foto || usrPsico.fotoBase64 || "") : "")
+              foto: idSesion.foto || idSesionConfirmado.foto || (usrPsicoCoincide ? (usrPsico.foto || usrPsico.fotoBase64 || "") : "")
             };
           },
           estaModuloCompletado(modId) {

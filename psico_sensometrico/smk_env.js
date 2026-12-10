@@ -36,15 +36,18 @@
         "verificacion_trabajador.html",
         "menu_b2b.html",
         "informe.html",
+        "resultado_trabajador.html",
         "reactimetro_avanzado.html",
         "palancas_bimanual.html",
         "punteo.html",
         "vigilancia_fatiga.html",
+        "carga_dual_cognitiva.html",
         "test.html",
         "modulos/reactimetro_avanzado.html",
         "modulos/palancas_bimanual.html",
         "modulos/punteo.html",
         "modulos/vigilancia_fatiga.html",
+        "modulos/carga_dual_cognitiva.html",
         "modulos/test.html"
       ]
     }
@@ -52,7 +55,7 @@
 
   function leerJson(raw) {
     if (!raw) return null;
-    try { return JSON.parse(raw); } catch (e) { return null; }
+    try { return JSON.parse(raw); } catch (_e) { return null; }
   }
 
   function limpiarRut(rut) {
@@ -68,13 +71,33 @@
     const kSessionActiva = `smk_${cfg.id}_session_activa`;
     const usuarioPrev = leerJson(global.localStorage.getItem(kUsuario)) || {};
 
-    const nombre = params.get("nombre") || usuarioPrev.nombre || "Evaluado";
-    const rut = params.get("rut") || usuarioPrev.rut || "--";
-    const cargo = params.get("cargo") || usuarioPrev.cargo || "Operador";
-    const empresa = params.get("empresa") || usuarioPrev.empresa || "Empresa Mandante";
+    const rutParamRaw = params.get("rut");
+    const rutParam = rutParamRaw ? decodeURIComponent(rutParamRaw) : "";
+    const cleanRutParam = limpiarRut(rutParam);
+    const cleanRutPrev = limpiarRut(usuarioPrev.rut);
+
+    const sessionParam = (params.get("session") || "").trim();
+    const mismaSesionPrevia = Boolean(sessionParam && usuarioPrev.session === sessionParam);
+    const mismoRutPrevio = Boolean(cleanRutParam && cleanRutPrev && cleanRutParam === cleanRutPrev);
+    const puedeReusarPrevio = mismoRutPrevio || (!cleanRutParam && mismaSesionPrevia);
+
+    const nombre = (params.get("nombre") ? decodeURIComponent(params.get("nombre")) : "")
+      || (puedeReusarPrevio ? usuarioPrev.nombre : "")
+      || "Evaluado";
+    const rut = rutParam
+      || (puedeReusarPrevio ? usuarioPrev.rut : "")
+      || "--";
+    const cargo = (params.get("cargo") ? decodeURIComponent(params.get("cargo")) : "")
+      || (puedeReusarPrevio ? usuarioPrev.cargo : "")
+      || "Operador";
+    const empresa = (params.get("empresa") ? decodeURIComponent(params.get("empresa")) : "")
+      || (puedeReusarPrevio ? usuarioPrev.empresa : "")
+      || "Empresa Mandante";
     const cleanRut = limpiarRut(rut);
 
-    let sessionId = params.get("session") || usuarioPrev.session || global.localStorage.getItem(kSessionActiva) || "";
+    let sessionId = sessionParam
+      || (puedeReusarPrevio ? usuarioPrev.session : "")
+      || "";
     if (!sessionId || !sessionId.startsWith(cfg.prefijoSession)) {
       sessionId = `${cfg.prefijoSession}${cleanRut || "EVAL"}_${Date.now()}`;
     }
@@ -86,16 +109,18 @@
       global.history.replaceState(null, "", urlCorregida);
     }
 
-    global.localStorage.setItem(kSessionActiva, sessionId);
-    global.localStorage.setItem(kUsuario, JSON.stringify({
-      ...usuarioPrev,
-      env: cfg.id,
-      nombre,
-      rut,
-      cargo,
-      empresa,
-      session: sessionId
-    }));
+    try {
+      global.localStorage.setItem(kSessionActiva, sessionId);
+      global.localStorage.setItem(kUsuario, JSON.stringify({
+        ...(puedeReusarPrevio ? usuarioPrev : {}),
+        env: cfg.id,
+        nombre,
+        rut,
+        cargo,
+        empresa,
+        session: sessionId
+      }));
+    } catch (_e) {}
 
     function claveSesion(nombreClave) {
       return `smk_${cfg.id}_${cleanRut || "SINRUT"}_${sessionId}_${nombreClave}`;
@@ -107,18 +132,20 @@
 
     function marcarModuloCompletado(moduloId, payloadResultado = {}) {
       if (!moduloId) return;
-      global.localStorage.setItem(claveSesion(`modulo_${moduloId}`), JSON.stringify({
-        ...payloadResultado,
-        env: cfg.id,
-        sessionId,
-        rut,
-        completado: true,
-        fecha: new Date().toISOString()
-      }));
+      try {
+        global.localStorage.setItem(claveSesion(`modulo_${moduloId}`), JSON.stringify({
+          ...payloadResultado,
+          env: cfg.id,
+          sessionId,
+          rut,
+          completado: true,
+          fecha: new Date().toISOString()
+        }));
 
-      const actual = obtenerRendidos();
-      actual[moduloId] = true;
-      global.localStorage.setItem(claveSesion("modulos_rendidos"), JSON.stringify(actual));
+        const actual = obtenerRendidos();
+        actual[moduloId] = true;
+        global.localStorage.setItem(claveSesion("modulos_rendidos"), JSON.stringify(actual));
+      } catch (_e) {}
     }
 
     function obtenerResultadoModulo(moduloId) {
@@ -143,13 +170,15 @@
         env: cfg.id,
         session: nextSession
       };
-      global.localStorage.setItem(kUsuario, JSON.stringify(payload));
-      if (nextRut && nextSession) {
-        global.localStorage.setItem(
-          `smk_${cfg.id}_${nextRut}_${nextSession}_identidad`,
-          JSON.stringify(payload)
-        );
-      }
+      try {
+        global.localStorage.setItem(kUsuario, JSON.stringify(payload));
+        if (nextRut && nextSession) {
+          global.localStorage.setItem(
+            `smk_${cfg.id}_${nextRut}_${nextSession}_identidad`,
+            JSON.stringify(payload)
+          );
+        }
+      } catch (_e) {}
     }
 
     function obtenerIdentidad() {
@@ -191,25 +220,29 @@
         const ts = new Date().toLocaleString("es-CL", { hour12: false });
         const registro = { imagen: dataUrl, timestamp: ts, checkpoint: `cp${numCheckpoint}` };
 
-        if (cleanRut) {
-          global.localStorage.setItem(`sensometrika_cp${numCheckpoint}_${cleanRut}`, JSON.stringify(registro));
-          global.localStorage.setItem(`sensometrika_cp${numCheckpoint}_img`, dataUrl);
-        }
-        global.localStorage.setItem(`sensometrika_checkpoint_${numCheckpoint}`, JSON.stringify(registro));
-        global.localStorage.setItem(claveSesion(`cp${numCheckpoint}`), JSON.stringify(registro));
+        try {
+          if (cleanRut) {
+            global.localStorage.setItem(`sensometrika_cp${numCheckpoint}_${cleanRut}`, JSON.stringify(registro));
+            global.localStorage.setItem(`sensometrika_cp${numCheckpoint}_img`, dataUrl);
+          }
+          global.localStorage.setItem(`sensometrika_checkpoint_${numCheckpoint}`, JSON.stringify(registro));
+          global.localStorage.setItem(claveSesion(`cp${numCheckpoint}`), JSON.stringify(registro));
 
-        const sesionActual = leerJson(global.localStorage.getItem("sensometrika_psico_sesion")) || {};
-        sesionActual.checkpoints = sesionActual.checkpoints || {};
-        sesionActual.checkpoints[`cp${numCheckpoint}`] = registro;
-        sesionActual[`cp${numCheckpoint}_ts`] = ts;
-        global.localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionActual));
+          const sesionActual = leerJson(global.localStorage.getItem("sensometrika_psico_sesion")) || {};
+          sesionActual.checkpoints = sesionActual.checkpoints || {};
+          sesionActual.checkpoints[`cp${numCheckpoint}`] = registro;
+          sesionActual[`cp${numCheckpoint}_ts`] = ts;
+          global.localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionActual));
+        } catch (_e) {}
 
         return registro;
-      } catch (e) {
+      } catch (_e) {
         return null;
       } finally {
         if (streamTemporal) {
-          streamTemporal.getTracks().forEach((t) => t.stop());
+          streamTemporal.getTracks().forEach((t) => {
+            try { t.stop(); } catch (_err) {}
+          });
         }
       }
     }
