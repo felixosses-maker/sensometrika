@@ -284,7 +284,7 @@
             box-shadow: 0 4px 10px rgba(0,0,0,0.4);
         }
 
-        .btn-touch-dir:active {
+        .btn-touch-dir:active:not(:disabled) {
             background: rgba(56, 189, 248, 0.25);
             transform: scale(0.96);
         }
@@ -306,9 +306,15 @@
             box-shadow: 0 4px 12px rgba(239, 68, 68, 0.4);
         }
 
-        .btn-touch-audio:active {
+        .btn-touch-audio:active:not(:disabled) {
             background: #b91c1c;
             transform: scale(0.96);
+        }
+
+        .btn-touch-dir:disabled,
+        .btn-touch-audio:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
         }
 
         .distance-block-overlay {
@@ -775,6 +781,7 @@
             if (!paramsSalida.get('session') && sessionId) paramsSalida.set('session', sessionId);
             if (!paramsSalida.get('rut') && rutEvaluado && rutEvaluado !== 'GENERICO') paramsSalida.set('rut', rutEvaluado);
             if (!paramsSalida.get('perfilCargo') && perfilCargo) paramsSalida.set('perfilCargo', perfilCargo);
+            if (sesionBloqueadaPorCierre) paramsSalida.set('postInforme', '1');
             paramsSalida.delete('flujo');
             if (paramsSalida.get('mode') === 'demo') paramsSalida.delete('mode');
 
@@ -800,6 +807,17 @@
         }
 
         function ejecutarRetornoMenu() {
+            simulacionActiva = false;
+            clearInterval(timerInterval);
+            clearTimeout(timerObjetivos);
+            clearTimeout(timerAudio);
+            clearTimeout(alertaBannerTimer);
+            try {
+                if (videoElement && videoElement.srcObject) {
+                    videoElement.srcObject.getTracks().forEach((t) => t.stop());
+                    videoElement.srcObject = null;
+                }
+            } catch (_e) {}
             window.location.href = resolverDestinoCargaDual();
         }
 
@@ -846,7 +864,13 @@
         }
 
         function sincronizarEstadoFaseUI() {
-            if (simulacionOficialBloqueada && !simulacionActiva) {
+            const controlesBloqueados = simulacionOficialBloqueada && !simulacionActiva;
+            btnTouchLeft.disabled = controlesBloqueados;
+            btnTouchRight.disabled = controlesBloqueados;
+            btnTouchAudio.disabled = controlesBloqueados;
+            canvas.style.pointerEvents = controlesBloqueados ? 'none' : 'auto';
+
+            if (controlesBloqueados) {
                 statusBadge.className = 'status-badge oficial-mode';
                 badgeText.textContent = sesionBloqueadaPorCierre ? 'Sesión Cerrada' : 'Simulación Oficial Completada';
                 btnStart.className = 'btn-start oficial-btn';
@@ -950,6 +974,7 @@
         }
 
         window.addEventListener('keydown', (e) => {
+            if (simulacionOficialBloqueada && !simulacionActiva) return;
             if (e.code === 'KeyA' || e.code === 'ArrowLeft') teclas.left = true;
             if (e.code === 'KeyD' || e.code === 'ArrowRight') teclas.right = true;
 
@@ -964,20 +989,21 @@
             if (e.code === 'KeyD' || e.code === 'ArrowRight') teclas.right = false;
         });
 
-        btnTouchLeft.addEventListener('pointerdown', (e) => { e.preventDefault(); teclas.left = true; });
+        btnTouchLeft.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!btnTouchLeft.disabled) teclas.left = true; });
         btnTouchLeft.addEventListener('pointerup', (e) => { e.preventDefault(); teclas.left = false; });
         btnTouchLeft.addEventListener('mouseleave', () => { teclas.left = false; });
 
-        btnTouchRight.addEventListener('pointerdown', (e) => { e.preventDefault(); teclas.right = true; });
+        btnTouchRight.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!btnTouchRight.disabled) teclas.right = true; });
         btnTouchRight.addEventListener('pointerup', (e) => { e.preventDefault(); teclas.right = false; });
         btnTouchRight.addEventListener('mouseleave', () => { teclas.right = false; });
 
         btnTouchAudio.addEventListener('pointerdown', (e) => {
             e.preventDefault();
-            if (simulacionActiva && !estaBloqueadoPorDistancia) responderAudio();
+            if (!btnTouchAudio.disabled && simulacionActiva && !estaBloqueadoPorDistancia) responderAudio();
         });
 
         function manejarImpactoCanvas(clientX, clientY) {
+            if (simulacionOficialBloqueada && !simulacionActiva) return;
             if (!simulacionActiva || estaBloqueadoPorDistancia) return;
 
             const rect = canvas.getBoundingClientRect();
@@ -1325,6 +1351,14 @@
                 "1. <b>Mover Cabina:</b> Pulsa ◄ / ► en smartphone o teclas A/D / Flechas en PC.<br>" +
                 "2. <b>Impactar Blancos:</b> Toca o haz clic sobre los círculos rojos.<br>" +
                 "3. <b>Audio:</b> Pulsa 🔔 ALERTA o Barra Espaciadora sólo al escuchar el tono <b>AGUDO</b>.");
+        });
+
+        window.addEventListener('beforeunload', () => {
+            simulacionActiva = false;
+            clearInterval(timerInterval);
+            clearTimeout(timerObjetivos);
+            clearTimeout(timerAudio);
+            clearTimeout(alertaBannerTimer);
         });
 
         document.addEventListener('DOMContentLoaded', () => {

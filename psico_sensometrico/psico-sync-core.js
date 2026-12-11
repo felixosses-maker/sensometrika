@@ -96,10 +96,18 @@
   function resumenLigeroHdv(hdvObj) {
     if (!hdvObj || typeof hdvObj !== "object") return hdvObj;
     const { adjuntos, ...resto } = hdvObj;
-    if (!Array.isArray(adjuntos)) return resto;
+    if (!Array.isArray(adjuntos)) {
+      return {
+        ...resto,
+        totalAdjuntos: typeof resto.totalAdjuntos === "number" ? resto.totalAdjuntos : 0,
+        cantidadFotos: typeof resto.cantidadFotos === "number" ? resto.cantidadFotos : 0
+      };
+    }
+    const fotosCount = adjuntos.filter((a) => Boolean(a && a.esFoto)).length;
     return {
       ...resto,
       totalAdjuntos: adjuntos.length,
+      cantidadFotos: fotosCount,
       resumenAdjuntos: adjuntos.map((a) => ({
         nombre: a && a.nombre ? a.nombre : "archivo",
         tipo: a && a.tipo ? a.tipo : "",
@@ -185,6 +193,7 @@
     const combinado = {
       ...previo,
       ...payload,
+      runScope: scope || previo.runScope || "",
       rut: formatearRutChileno(payload.rut || previo.rut) || payload.rut || previo.rut || "",
       rutLimpio: cRut,
       sessionId: sId,
@@ -202,9 +211,10 @@
       let huboCambio = false;
       const actualizada = nomina.map((reg) => {
         if (!reg || typeof reg !== "object") return reg;
-        const regSessionNorm = normalizarSessionId(reg.sessionId, cRut);
-        const coincide = reg.sessionId === sId || regSessionNorm === sId || (cRut && limpiarRut(reg.rut) === cRut && !reg.sessionId);
-        if (!coincide) return reg;
+        const regSessionNorm = normalizarSessionId(reg.sessionId || reg.session, cRut);
+        const coincidePorSesion = Boolean(reg.sessionId || reg.session) && (reg.sessionId === sId || regSessionNorm === sId);
+        const coincidePorRutSinSesion = Boolean(!reg.sessionId && !reg.session && cRut && limpiarRut(reg.rut) === cRut);
+        if (!coincidePorSesion && !coincidePorRutSinSesion) return reg;
         huboCambio = true;
         const estReg = prioridadEstado(combinado.estado) >= prioridadEstado(reg.estado) ? combinado.estado : reg.estado;
         const hdvLigero = combinado.hdv ? { ...(reg.hdv || {}), ...resumenLigeroHdv(combinado.hdv) } : reg.hdv;
@@ -254,7 +264,9 @@
       const conScope = parseJsonSafe(localStorage.getItem(claveHdvTrabajador(cRut, sId, runScope)), null);
       if (conScope) return conScope;
     }
-    return parseJsonSafe(localStorage.getItem(claveHdvTrabajador(cRut, sId)), fallbackObj);
+    const sinScope = parseJsonSafe(localStorage.getItem(claveHdvTrabajador(cRut, sId)), null);
+    if (sinScope) return sinScope;
+    return fallbackObj;
   }
 
   window.SmkPsicoSync = {

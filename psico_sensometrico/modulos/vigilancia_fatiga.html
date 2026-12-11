@@ -663,8 +663,18 @@
             } catch (_e) {}
           },
           irA(archivo) {
-            const qs = window.location.search ? `${window.location.search}&env=psicosensometrico` : "?env=psicosensometrico";
-            window.location.href = `../${archivo}${qs}`;
+            const params = new URLSearchParams(window.location.search);
+            params.set("env", "psicosensometrico");
+            if (!params.get("rut") && rutParam) params.set("rut", rutParam);
+            if (!params.get("nombre") && nombreParam) params.set("nombre", nombreParam);
+            if (!params.get("empresa") && empresaParam) params.set("empresa", empresaParam);
+            if (!params.get("session") && sessionId) params.set("session", sessionId);
+            if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
+            if (!params.get("plan") && planEfectivo) params.set("plan", planEfectivo);
+            if (!params.get("orden") && ordenEfectiva) params.set("orden", ordenEfectiva);
+            if (!params.get("blocks") && blocksEfectivos) params.set("blocks", blocksEfectivos);
+            if (!params.get("max_mod") && maxModEfectivo) params.set("max_mod", maxModEfectivo);
+            window.location.href = `../${archivo}?${params.toString()}`;
           }
         };
       }
@@ -718,6 +728,8 @@
       const boxBlockDistancia = document.getElementById("boxBlockDistancia");
       const lblMotivoBloqueo = document.getElementById("lblMotivoBloqueo");
 
+      const moduloBloqueadoInicial = yaEjecutadoEnSesion();
+
       let distanciaMedidaCm = 55;
       let estaBloqueado = true;
       let rostroDetectado = false;
@@ -726,8 +738,8 @@
       let streamActivo = null;
       let mediaPipeIniciado = false;
 
-      let fase = "DEMO";
-      let estadoCiclo = "IDLE";
+      let fase = moduloBloqueadoInicial ? "BLOQUEADO" : "DEMO";
+      let estadoCiclo = moduloBloqueadoInicial ? "BLOQUEADO" : "IDLE";
       let metaEstimulos = 3;
       let timerEspera = null;
       let deadlineEsperaMs = 0;
@@ -847,9 +859,10 @@
       }
 
       function actualizarDistanciaUI(motivoSinRostro) {
-        if (sesionCerradaPorInforme) {
+        if (fase === "BLOQUEADO" || fase === "COMPLETADO" || sesionCerradaPorInforme) {
           estaBloqueado = true;
           boxBlockDistancia.classList.remove("visible");
+          sincronizarControlesVisuales();
           return;
         }
 
@@ -861,7 +874,7 @@
           camPipTag.textContent = "Sin rostro";
           lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:var(--accent-red);">-- cm</b>`;
           boxBlockDistancia.classList.add("visible");
-          if (fase !== "BLOQUEADO" && fase !== "COMPLETADO") btnAccion.disabled = true;
+          btnAccion.disabled = true;
           pausarPorBloqueo();
           return;
         }
@@ -883,7 +896,7 @@
           camPipTag.textContent = "Fuera";
           lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
           boxBlockDistancia.classList.add("visible");
-          if (fase !== "BLOQUEADO" && fase !== "COMPLETADO") btnAccion.disabled = true;
+          btnAccion.disabled = true;
           if (estadoCiclo === "ESPERA" || estadoCiclo === "ACTIVO") {
             txtEstado.textContent = `Fuera de distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
           }
@@ -892,7 +905,7 @@
       }
 
       function iniciarMediaPipe() {
-        if (mediaPipeIniciado || sesionCerradaPorInforme) return;
+        if (mediaPipeIniciado || fase === "BLOQUEADO" || sesionCerradaPorInforme) return;
         mediaPipeIniciado = true;
         try {
           if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
@@ -1005,9 +1018,9 @@
         return compensacionAplicada ? tiemposCompensados : tiemposCrudos;
       }
 
-      if (yaEjecutadoEnSesion()) {
-        fase = "BLOQUEADO";
-        estadoCiclo = "BLOQUEADO";
+      if (moduloBloqueadoInicial) {
+        estaBloqueado = true;
+        boxBlockDistancia.classList.remove("visible");
         txtFase.textContent = sesionCerradaPorInforme
           ? "Sesión Cerrada 🔒"
           : "Módulo Ejecutado en Esta Sesión 🔒";
@@ -1296,10 +1309,12 @@
         detenerCamara();
       });
 
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
-      } else {
-        iniciarMediaPipe();
+      if (!moduloBloqueadoInicial) {
+        if (document.readyState === "loading") {
+          document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
+        } else {
+          iniciarMediaPipe();
+        }
       }
     })();
   </script>

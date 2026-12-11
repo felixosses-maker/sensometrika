@@ -584,6 +584,7 @@
     (function () {
       const ENDPOINT_CORREO = "/api/enviar-correo";
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
+      const MAX_FOTOS_HDV = 3;
       const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
       const SyncCore = window.SmkPsicoSync || null;
 
@@ -620,8 +621,8 @@
         },
         test_factores: {
           id: "test_factores",
-          titulo: "Factores Humanos y Conducta (28 Ítems)",
-          desc: "Autocontrol, reacción ante errores, fatiga y apego a normas.",
+          titulo: "Factores Humanos y Conducta",
+          desc: "Autocontrol, reacción ante errores, fatiga, apego a normas y riesgo del cargo.",
           archivo: "modulos/test.html"
         }
       };
@@ -694,6 +695,7 @@
       const blocksParam = (urlParams.get("blocks") || "").trim();
       const maxModParam = (urlParams.get("max_mod") || "").trim();
       const correoAprUrl = (urlParams.get("correo_apr") || urlParams.get("correoEncargado") || "").trim();
+      const hdvArchivoParam = (urlParams.get("hdv_archivo") || "").trim();
 
       const usrPsicoCoincide = Boolean(
         usrPsico
@@ -707,6 +709,7 @@
       const cleanRut = cleanRutUrl || (usrPsicoCoincide ? cleanRutUsr : "") || normalizarRut(
         parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${sessionUrl}_identidad`))?.rut || ""
       );
+      const rutKey = cleanRut || "SINRUT";
 
       const modeEfectivo = modeParam || (usrPsicoCoincide ? (usrPsico.mode || "") : "") || "b2b";
       const planEfectivo = planParam || (usrPsicoCoincide ? (usrPsico.plan || "") : "") || "";
@@ -717,14 +720,14 @@
       const sessionId = sessionUrl
         || inviteIdParam
         || (usrPsicoCoincide && usrPsico.session ? usrPsico.session : "")
-        || `SESION_PSICO_${cleanRut || "SINRUT"}_${sanitizarParteClave([modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos].filter(Boolean).join("_") || "UNICA")}`;
+        || `SESION_PSICO_${rutKey}_${sanitizarParteClave([modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos].filter(Boolean).join("_") || "UNICA")}`;
 
       const planScope = sanitizarParteClave(
         [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
           .filter(Boolean)
           .join("_") || "DEFAULT"
       );
-      const runScope = `${cleanRut || "SINRUT"}_${planScope}_${sanitizarParteClave(sessionId)}`;
+      const runScope = `${rutKey}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
       const scopesCheckpoint = Array.from(new Set([
         sessionId,
@@ -732,8 +735,8 @@
         `b2b_DEFAULT_${sanitizarParteClave(sessionId)}`
       ].filter(Boolean)));
 
-      const clavePostInformeDirecta = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_post_informe`;
-      const claveBloqueadoDirecta = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_bloqueado`;
+      const clavePostInformeDirecta = `smk_psicosensometrico_${rutKey}_${sessionId}_post_informe`;
+      const claveBloqueadoDirecta = `smk_psicosensometrico_${rutKey}_${sessionId}_bloqueado`;
       const clavePostInformeScoped = `smk_psicosensometrico_${runScope}_post_informe`;
 
       if (urlParams.get("postInforme") === "1") {
@@ -751,9 +754,8 @@
         if (sesionCerradaPostInforme) return true;
         if (!sessionId) return false;
 
-        const rCheck = cleanRut || "SINRUT";
-        const verifFlag = localStorage.getItem(`smk_psicosensometrico_${rCheck}_${sessionId}_verificado`) === "true";
-        const idSesion = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rCheck}_${sessionId}_identidad`));
+        const verifFlag = localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_verificado`) === "true";
+        const idSesion = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_identidad`));
         const idScoped = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_identidad`));
         const reg = idScoped || idSesion;
 
@@ -779,7 +781,7 @@
 
       const idSesionConfirmado =
         parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_identidad`))
-        || parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_identidad`))
+        || parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_identidad`))
         || (usrPsicoCoincide ? usrPsico : {})
         || {};
 
@@ -818,17 +820,13 @@
         || (usrPsicoCoincide ? usrPsico.cupos : "")
         || "";
 
-      /* =====================================================================
-         CAPTURA DE BIOMETRÍA CP2 (INTERMEDIO) Y CP3 (CIERRE) POR AVANCE
-         ===================================================================== */
       let capturaBioEnCurso = false;
 
       function existeCheckpointEnSesion(num) {
         const hito = `cp${num}`;
-        const rKey = cleanRut || "SINRUT";
         return scopesCheckpoint.some((sc) =>
-          Boolean(localStorage.getItem(`sensometrika_cp_${rKey}_${sc}_${hito}`)) ||
-          Boolean(localStorage.getItem(`smk_psicosensometrico_${rKey}_${sc}_${hito}`))
+          Boolean(localStorage.getItem(`sensometrika_cp_${rutKey}_${sc}_${hito}`)) ||
+          Boolean(localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sc}_${hito}`))
         );
       }
 
@@ -895,14 +893,15 @@
         if (!dataUrl) return false;
 
         const hito = `cp${num}`;
-        const rKey = cleanRut || "SINRUT";
         const ahora = new Date();
         const registro = {
           checkpoint: hito,
           imagen: dataUrl,
+          dataUrl,
           timestamp: ahora.toLocaleString("es-CL", { hour12: false }),
           fechaISO: ahora.toISOString(),
           session: sessionId,
+          sessionId,
           rut: fallbackRut,
           perfilCargo,
           motivo: motivoAvance || ""
@@ -910,16 +909,20 @@
 
         for (const sc of scopesCheckpoint) {
           try {
-            localStorage.setItem(`sensometrika_cp_${rKey}_${sc}_${hito}`, JSON.stringify(registro));
-            localStorage.setItem(`smk_psicosensometrico_${rKey}_${sc}_${hito}`, JSON.stringify(registro));
+            localStorage.setItem(`sensometrika_cp_${rutKey}_${sc}_${hito}`, JSON.stringify(registro));
+            localStorage.setItem(`smk_psicosensometrico_${rutKey}_${sc}_${hito}`, JSON.stringify(registro));
           } catch (_e) {}
         }
 
         const sesObj = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
-        if (!sesObj.session || sesObj.session === sessionId) {
+        if (!sesObj.session || sesObj.session === sessionId || sesObj.sessionId === sessionId) {
           sesObj.session = sessionId;
+          sesObj.sessionId = sessionId;
           sesObj.checkpoints = sesObj.checkpoints && typeof sesObj.checkpoints === "object" ? sesObj.checkpoints : {};
           sesObj.checkpoints[hito] = registro;
+          if (num === 3) {
+            sesObj.checkpoints.cp3_cierre = { ...registro, completado: true };
+          }
           try {
             localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesObj));
           } catch (_e) {}
@@ -945,11 +948,11 @@
       }
 
       const claveHdvSesion = SyncCore && typeof SyncCore.claveHdvTrabajador === "function"
-        ? SyncCore.claveHdvTrabajador(cleanRut, sessionId)
-        : `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_hdv`;
+        ? SyncCore.claveHdvTrabajador(cleanRut, sessionId, runScope)
+        : `smk_psicosensometrico_${rutKey}_${sessionId}_hdv`;
 
       let hdvEstadoObj = parseJsonSafe(localStorage.getItem(claveHdvSesion))
-        || (SyncCore && typeof SyncCore.leerHdvConsolidado === "function" ? SyncCore.leerHdvConsolidado(cleanRut, sessionId) : null)
+        || (SyncCore && typeof SyncCore.leerHdvConsolidado === "function" ? SyncCore.leerHdvConsolidado(cleanRut, sessionId, null, runScope) : null)
         || (idSesionConfirmado.hdv ? idSesionConfirmado.hdv : null);
 
       const hdvReqParam = urlParams.get("hdv_req");
@@ -959,6 +962,7 @@
 
       function tieneRespaldoHdvValido() {
         if (!requiereHdv) return true;
+        if (urlParams.get("hdv_pendiente") === "0" || Boolean(hdvArchivoParam)) return true;
         if (!hdvEstadoObj) return false;
         const tieneAdjuntos = Array.isArray(hdvEstadoObj.adjuntos) && hdvEstadoObj.adjuntos.length > 0;
         const tieneArchivo = Boolean(hdvEstadoObj.archivoNombre);
@@ -976,7 +980,7 @@
           localStorage.setItem(claveHdvSesion, JSON.stringify(liviano));
         }
         if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
-          SyncCore.guardarHdvConsolidado(fallbackRut, sessionId, hdvEstadoObj);
+          SyncCore.guardarHdvConsolidado(fallbackRut, sessionId, hdvEstadoObj, runScope);
         }
         if (usrPsico && normalizarRut(usrPsico.rut || "") === cleanRut) {
           usrPsico.hdv = hdvEstadoObj;
@@ -989,13 +993,13 @@
       }
 
       if (requiereHdv && !hdvEstadoObj) {
-        const pendienteUrl = urlParams.get("hdv_pendiente") === "1" || !urlParams.get("hdv_archivo");
+        const pendienteUrl = urlParams.get("hdv_pendiente") === "1" || (!urlParams.get("hdv_archivo") && urlParams.get("hdv_pendiente") !== "0");
         guardarEstadoHdvActualizado({
           requerido: true,
           estado: urlParams.get("hdv_estado") || (pendienteUrl ? "PENDIENTE_CARGA" : "SIN_ANOTACIONES"),
-          archivoNombre: urlParams.get("hdv_archivo") || "",
+          archivoNombre: hdvArchivoParam || "",
           cantidadFotos: 0,
-          totalAdjuntos: urlParams.get("hdv_archivo") ? 1 : 0,
+          totalAdjuntos: hdvArchivoParam ? 1 : 0,
           adjuntos: [],
           hdvPendiente: pendienteUrl,
           informeHabilitado: !pendienteUrl
@@ -1118,13 +1122,13 @@
 
       function crearEnvFallback() {
         const rendidosKeyScoped = `smk_psicosensometrico_${runScope}_modulos_rendidos`;
-        const rendidosKeyLegado = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_modulos_rendidos`;
+        const rendidosKeyLegado = `smk_psicosensometrico_${rutKey}_${sessionId}_modulos_rendidos`;
         const rendidos = parseJsonSafe(localStorage.getItem(rendidosKeyScoped))
           || (!planEfectivo && !blocksEfectivos && !ordenEfectiva ? parseJsonSafe(localStorage.getItem(rendidosKeyLegado)) : null)
           || {};
 
         const idKeyScoped = `smk_psicosensometrico_${runScope}_identidad`;
-        const idKeyLegado = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_identidad`;
+        const idKeyLegado = `smk_psicosensometrico_${rutKey}_${sessionId}_identidad`;
         const idSesion = parseJsonSafe(localStorage.getItem(idKeyScoped))
           || (!planEfectivo && !blocksEfectivos && !ordenEfectiva ? parseJsonSafe(localStorage.getItem(idKeyLegado)) : null)
           || {};
@@ -1142,10 +1146,16 @@
           estaModuloCompletado(modId) {
             if (sesionCerradaPostInforme) return true;
             if (rendidos[modId] === true) return true;
+            if (modId === "reactimetro" && (rendidos.reactimetro_pro === true || localStorage.getItem(`sensometrika_reactimetro_pro_${rutKey}_${sessionId}`) !== null)) {
+              return true;
+            }
+            if (localStorage.getItem(`sensometrika_${modId}_${rutKey}_${sessionId}`) !== null) {
+              return true;
+            }
             const modScoped = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_${modId}`));
             if (modScoped && (modScoped.estado === "completado" || modScoped.completado === true)) return true;
             if (!planEfectivo && !blocksEfectivos && !ordenEfectiva) {
-              const modLegado = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_modulo_${modId}`));
+              const modLegado = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_modulo_${modId}`));
               return Boolean(modLegado && (modLegado.estado === "completado" || modLegado.completado === true));
             }
             return false;
@@ -1236,7 +1246,6 @@
       const completadosCount = estadosModulos.filter(m => m.quemado).length;
       const todosCompletados = completadosCount >= totalRequeridos;
 
-      // Evalúa CP2 al llegar al >= 50% de avance y CP3 al llegar al 100% o al cerrar
       procesarBiometriaPorAvance(completadosCount, totalRequeridos, false);
 
       const listaEl = document.getElementById("listaModulos");
@@ -1285,21 +1294,25 @@
       const btnInforme = document.getElementById("btnVerInforme");
       const estadoEnvioEl = document.getElementById("estadoEnvioInforme");
       const keyAutoEnvio = `smk_psico_auto_envio_apr_${runScope}`;
+      const keyIntentoEnvio = `smk_psico_intento_envio_apr_${runScope}`;
       const boxHdvMenu = document.getElementById("boxHdvMenu");
       const lblHdvMenuTitulo = document.getElementById("lblHdvMenuTitulo");
       const lblHdvMenuTexto = document.getElementById("lblHdvMenuTexto");
       const inpHdvMenuArchivo = document.getElementById("inpHdvMenuArchivo");
 
       let enviandoInformeEnCurso = false;
+      let cerrandoSesionEnCurso = false;
 
       function construirUrlInformePericial() {
         const params = new URLSearchParams();
         params.set("env", "psicosensometrico");
+        params.set("postInforme", "1");
         if (modeEfectivo) params.set("mode", modeEfectivo);
         if (sessionId) params.set("session", sessionId);
         if (fallbackRut && fallbackRut !== "--") params.set("rut", fallbackRut);
         if (fallbackNombre) params.set("nombre", fallbackNombre);
         if (fallbackCargo && fallbackCargo !== "--") params.set("cargo", fallbackCargo);
+        if (perfilCargo) params.set("perfilCargo", perfilCargo);
         if (fallbackEmpresa) params.set("empresa", fallbackEmpresa);
         if (planEfectivo) params.set("plan", planEfectivo);
         if (ordenEfectiva) params.set("orden", ordenEfectiva);
@@ -1317,10 +1330,16 @@
         if (!params.get("rut") && fallbackRut && fallbackRut !== "--") params.set("rut", fallbackRut);
         if (!params.get("nombre") && fallbackNombre) params.set("nombre", fallbackNombre);
         if (!params.get("cargo") && fallbackCargo && fallbackCargo !== "--") params.set("cargo", fallbackCargo);
+        if (!params.get("perfilCargo") && perfilCargo) params.set("perfilCargo", perfilCargo);
         if (!params.get("empresa") && fallbackEmpresa) params.set("empresa", fallbackEmpresa);
+        if (!params.get("plan") && planEfectivo) params.set("plan", planEfectivo);
+        if (!params.get("orden") && ordenEfectiva) params.set("orden", ordenEfectiva);
+        if (!params.get("blocks") && blocksEfectivos) params.set("blocks", blocksEfectivos);
+        if (!params.get("max_mod") && maxModEfectivo) params.set("max_mod", maxModEfectivo);
         if (!params.get("correo_apr") && correoEncargadoEmpresa) params.set("correo_apr", correoEncargadoEmpresa);
         params.set("postInforme", "1");
-        if (requiereHdv && hdvEstadoObj?.archivoNombre) params.set("hdv_archivo", hdvEstadoObj.archivoNombre);
+        const nombreArch = hdvEstadoObj?.archivoNombre || hdvArchivoParam;
+        if (requiereHdv && nombreArch) params.set("hdv_archivo", nombreArch);
         const q = params.toString();
         return `resultado_trabajador.html${q ? `?${q}` : ""}`;
       }
@@ -1332,6 +1351,7 @@
           cleanRut,
           nombre: fallbackNombre,
           cargo: fallbackCargo,
+          perfilCargo,
           empresa: fallbackEmpresa,
           sessionId,
           runScope,
@@ -1350,6 +1370,15 @@
           if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
             SyncCore.guardarEstadoConsolidado(payloadEstado);
           }
+
+          const sesConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
+          sesConsolidada.session = sessionId;
+          sesConsolidada.sessionId = sessionId;
+          sesConsolidada.cerrada = true;
+          sesConsolidada.informeListo = true;
+          try {
+            localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesConsolidada));
+          } catch (_e) {}
 
           const nomina = parseJsonSafe(localStorage.getItem("smk_psico_consola_nomina"));
           if (Array.isArray(nomina)) {
@@ -1387,13 +1416,14 @@
         });
       }
 
-      async function enviarInformeAutomaticoEncargado() {
+      async function enviarInformeAutomaticoEncargado(forzarIntento = false) {
         if (!todosCompletados || !tieneRespaldoHdvValido()) return false;
         const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
         const enlaceTrabajadorAbs = new URL(construirUrlDestinoTrabajador(), window.location.href).toString();
 
+        sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
+
         if (localStorage.getItem(keyAutoEnvio) === "ENVIADO") {
-          sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
           estadoEnvioEl.textContent = correoEncargadoEmpresa
             ? `✓ Informe pericial enviado automáticamente a ${correoEncargadoEmpresa}`
             : "✓ Batería completa e informe pericial registrados para la empresa";
@@ -1401,7 +1431,16 @@
           return true;
         }
         if (enviandoInformeEnCurso) return false;
+        if (!forzarIntento && localStorage.getItem(keyIntentoEnvio) === "1") {
+          estadoEnvioEl.textContent = correoEncargadoEmpresa
+            ? `Aviso registrado para ${correoEncargadoEmpresa} (respaldo local activo)`
+            : "Batería completada (sin correo de encargado configurado en la sesión)";
+          estadoEnvioEl.className = "estado-envio-informe warn";
+          return false;
+        }
+
         enviandoInformeEnCurso = true;
+        localStorage.setItem(keyIntentoEnvio, "1");
 
         const destinoCorreo = correoEncargadoEmpresa || "contacto@sensometrika.com";
         const asunto = `Informe Pericial Psicosensométrico · ${fallbackNombre} (${fallbackRut}) — ${fallbackEmpresa}`;
@@ -1455,8 +1494,6 @@
           enviandoInformeEnCurso = false;
         }
 
-        sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
-
         dispararEventoMenu("INFORME_B2B_ENVIADO_ENCARGADO", {
           correo_encargado: destinoCorreo,
           correo_apr_configurado: correoEncargadoEmpresa || null,
@@ -1473,7 +1510,7 @@
           estadoEnvioEl.className = "estado-envio-informe ok";
         } else {
           estadoEnvioEl.textContent = correoEncargadoEmpresa
-            ? `Aviso registrado para ${correoEncargadoEmpresa} (reintento automático activo)`
+            ? `Aviso registrado para ${correoEncargadoEmpresa} (respaldo local activo)`
             : "Batería completada (sin correo de encargado configurado en la sesión)";
           estadoEnvioEl.className = "estado-envio-informe warn";
         }
@@ -1485,6 +1522,7 @@
 
         if (sesionCerradaPostInforme) {
           boxHdvMenu.classList.remove("visible");
+          if (inpHdvMenuArchivo) inpHdvMenuArchivo.disabled = true;
           btnInforme.disabled = false;
           btnInforme.setAttribute("aria-disabled", "false");
           btnInforme.textContent = "📋 Ver Resumen de Sesión Cerrada →";
@@ -1498,13 +1536,14 @@
           if (hdvOk) {
             boxHdvMenu.classList.add("resuelto");
             lblHdvMenuTitulo.textContent = "✓ HDV del Conductor Cargada";
-            lblHdvMenuTexto.textContent = `Respaldo registrado (${hdvEstadoObj?.archivoNombre || hdvEstadoObj?.estado || "HDV"}).`;
+            lblHdvMenuTexto.textContent = `Respaldo registrado (${hdvEstadoObj?.archivoNombre || hdvArchivoParam || hdvEstadoObj?.estado || "HDV"}).`;
             inpHdvMenuArchivo.style.display = "none";
           } else {
             boxHdvMenu.classList.remove("resuelto");
             lblHdvMenuTitulo.textContent = "⚠ HDV del Conductor Pendiente";
             lblHdvMenuTexto.textContent = "El archivo de HDV quedó pendiente: el cierre no se habilitará hasta subir el archivo PDF o hasta 3 fotos y finalizar el proceso.";
             inpHdvMenuArchivo.style.display = "block";
+            inpHdvMenuArchivo.disabled = false;
           }
         } else {
           boxHdvMenu.classList.remove("visible");
@@ -1533,15 +1572,16 @@
         btnInforme.disabled = false;
         btnInforme.setAttribute("aria-disabled", "false");
         btnInforme.textContent = "📋 Finalizar y Ver Resumen →";
-        enviarInformeAutomaticoEncargado();
+        enviarInformeAutomaticoEncargado(false);
       }
 
       inpHdvMenuArchivo.addEventListener("change", async (e) => {
+        if (sesionCerradaPostInforme) return;
         const rawFiles = Array.from(e.target.files || []);
         e.target.value = "";
         if (rawFiles.length === 0) return;
 
-        const archivosValidos = rawFiles.filter(f => f.size <= MAX_ARCHIVO_HDV_BYTES).slice(0, 3);
+        const archivosValidos = rawFiles.filter(f => f.size <= MAX_ARCHIVO_HDV_BYTES).slice(0, MAX_FOTOS_HDV);
         if (archivosValidos.length === 0) {
           estadoEnvioEl.textContent = "Cada archivo de HDV debe pesar máximo 5 MB.";
           estadoEnvioEl.className = "estado-envio-informe warn";
@@ -1586,27 +1626,41 @@
       refrescarEstadoInformeYBloqueoHdv();
 
       btnInforme.addEventListener("click", async () => {
+        if (cerrandoSesionEnCurso) return;
         if (sesionCerradaPostInforme) {
+          cerrandoSesionEnCurso = true;
+          btnInforme.disabled = true;
           await procesarBiometriaPorAvance(completadosCount, totalRequeridos, true);
           window.location.href = construirUrlDestinoTrabajador();
           return;
         }
         if (!todosCompletados || !tieneRespaldoHdvValido()) return;
 
-        await procesarBiometriaPorAvance(completadosCount, totalRequeridos, true);
-        await enviarInformeAutomaticoEncargado();
+        cerrandoSesionEnCurso = true;
+        btnInforme.disabled = true;
 
-        localStorage.setItem(clavePostInformeDirecta, "true");
-        localStorage.setItem(claveBloqueadoDirecta, "true");
-        localStorage.setItem(clavePostInformeScoped, "true");
+        try {
+          await procesarBiometriaPorAvance(completadosCount, totalRequeridos, true);
 
-        dispararEventoMenu("CIERRE_SESION_TRABAJADOR", {
-          destino: "resultado_trabajador.html",
-          modulos_completados: completadosCount,
-          total_modulos: totalRequeridos
-        });
+          localStorage.setItem(clavePostInformeDirecta, "true");
+          localStorage.setItem(claveBloqueadoDirecta, "true");
+          localStorage.setItem(clavePostInformeScoped, "true");
 
-        window.location.href = construirUrlDestinoTrabajador();
+          const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
+          sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
+          await enviarInformeAutomaticoEncargado(true);
+
+          dispararEventoMenu("CIERRE_SESION_TRABAJADOR", {
+            destino: "resultado_trabajador.html",
+            modulos_completados: completadosCount,
+            total_modulos: totalRequeridos
+          });
+
+          window.location.href = construirUrlDestinoTrabajador();
+        } catch (_err) {
+          cerrandoSesionEnCurso = false;
+          btnInforme.disabled = false;
+        }
       });
 
       window.abrirGuiaPsico(false);

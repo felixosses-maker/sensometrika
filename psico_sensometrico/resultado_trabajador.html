@@ -619,11 +619,13 @@
         localStorage.getItem("sensometrika_session_activa") ||
         "";
 
-      const modeEfectivo = (urlParams.get("mode") || "b2b").trim();
-      const planEfectivo = (urlParams.get("plan") || "").trim();
-      const ordenEfectiva = (urlParams.get("orden") || "").trim();
-      const blocksEfectivos = (urlParams.get("blocks") || "").trim();
-      const maxModEfectivo = (urlParams.get("max_mod") || "").trim();
+      const modeEfectivo = (urlParams.get("mode") || (usrPsico && usrPsico.mode) || "b2b").trim();
+      const planEfectivo = (urlParams.get("plan") || (usrPsico && usrPsico.plan) || "").trim();
+      const ordenEfectiva = (urlParams.get("orden") || (usrPsico && usrPsico.orden) || "").trim();
+      const blocksEfectivos = (urlParams.get("blocks") || (usrPsico && usrPsico.blocks) || "").trim();
+      const maxModEfectivo = (urlParams.get("max_mod") || (usrPsico && usrPsico.max_mod) || "").trim();
+      const perfilCargo = (urlParams.get("perfilCargo") || (usrPsico && usrPsico.perfilCargo) || "").trim();
+
       const planScope = sanitizarParteClave(
         [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
           .filter(Boolean)
@@ -642,7 +644,7 @@
       }
 
       const estadoConsolidado = SyncCore && tieneIdentificadorValido && typeof SyncCore.leerEstadoConsolidado === "function"
-        ? SyncCore.leerEstadoConsolidado(rutParam, sessionId)
+        ? SyncCore.leerEstadoConsolidado(rutParam, sessionId, runScope)
         : null;
 
       const nombreTrabajador =
@@ -692,7 +694,8 @@
           const r2 = parseJsonSafe(localStorage.getItem(`${baseKey}_modulo_${id}`), null);
           const r3 = parseJsonSafe(localStorage.getItem(`${scopedKey}_${id}`), null);
           const r4 = parseJsonSafe(localStorage.getItem(`${baseKey}_${id}`), null);
-          const obj = r1 || r2 || r3 || r4;
+          const r5 = parseJsonSafe(localStorage.getItem(`sensometrika_${id}_${cRut}_${sessionId}`), null);
+          const obj = r1 || r2 || r3 || r4 || r5;
           if (obj && (obj.completado === true || obj.estado === "completado" || obj.estado === "EJECUTADO")) {
             combinado[id] = true;
           }
@@ -710,7 +713,8 @@
           if (valScoped && typeof valScoped === "object") return valScoped;
 
           const valBase = parseJsonSafe(localStorage.getItem(`${baseKey}_${suf}`), null)
-            || parseJsonSafe(localStorage.getItem(`${baseKey}_modulo_${suf}`), null);
+            || parseJsonSafe(localStorage.getItem(`${baseKey}_modulo_${suf}`), null)
+            || parseJsonSafe(localStorage.getItem(`sensometrika_${suf}_${cRut}_${sessionId}`), null);
           if (valBase && typeof valBase === "object") return valBase;
         }
         return null;
@@ -721,6 +725,7 @@
       const mPunteo = leerMetricaModulo(["punteo"]);
       const mVigilancia = leerMetricaModulo(["vigilancia", "pvt", "fatiga"]);
       const mCargaDual = leerMetricaModulo(["carga_dual", "cargadual"]);
+      const mTest = leerMetricaModulo(["test_factores", "test"]);
 
       function construirModulosDesdeSesion() {
         const latReact = mReact && (mReact.promedioMs ?? mReact.promedio ?? mReact.promedioTiempo);
@@ -795,6 +800,17 @@
           });
         }
 
+        if (modulosRendidosMap.test_factores || modulosRendidosMap.test || mTest) {
+          catalogo.push({
+            codigo: "TEST_FACTORES",
+            nombre: "Factores Humanos y Conducta",
+            ejecutado: true,
+            solicitado: true,
+            resumenEjecutado: "Cuestionario de conducta preventiva y factores del cargo completado.",
+            focoSugerido: "Sostener el apego a protocolos operativos y la autoevaluación de fatiga."
+          });
+        }
+
         return catalogo.map(item => {
           const estaEjecutado = Boolean(item.ejecutado);
           const estado = estaEjecutado
@@ -818,9 +834,17 @@
         });
       }
 
+      const modulosPrevios = resumenSesion && resumenSesion.resumenDesempeno && Array.isArray(resumenSesion.resumenDesempeno.modulos)
+        ? resumenSesion.resumenDesempeno.modulos
+        : null;
       const modulosFinales = construirModulosDesdeSesion();
-      const ejecutadosList = modulosFinales.filter(m => m.estado === "EJECUTADO");
-      const pendientesList = modulosFinales.filter(m => m.estado === "PENDIENTE");
+      const tieneMetricasNuevas = Boolean(mReact || mPalancas || mPunteo || mVigilancia || mCargaDual || mTest);
+      const listaModulosAmostrar = (!tieneMetricasNuevas && modulosPrevios && modulosPrevios.length > 0)
+        ? modulosPrevios
+        : modulosFinales;
+
+      const ejecutadosList = listaModulosAmostrar.filter(m => m.estado === "EJECUTADO");
+      const pendientesList = listaModulosAmostrar.filter(m => m.estado === "PENDIENTE");
 
       const estadoBateria = ejecutadosList.length > 0 && pendientesList.length === 0
         ? "COMPLETADA"
@@ -835,7 +859,9 @@
       }
       const latenciaGlobal = latencias.length > 0
         ? Math.round(latencias.reduce((a, b) => a + b, 0) / latencias.length)
-        : null;
+        : (resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.latenciaPromedioMs != null
+            ? resumenSesion.resumenDesempeno.latenciaPromedioMs
+            : null);
 
       const precisiones = [];
       if (mPalancas && (mPalancas.precisionPct ?? mPalancas.precision ?? mPalancas.efectividad) != null) {
@@ -849,9 +875,14 @@
       }
       const efectividadGlobal = precisiones.length > 0
         ? Math.round((precisiones.reduce((a, b) => a + b, 0) / precisiones.length) * 10) / 10
-        : null;
+        : (resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.efectividadPct != null
+            ? resumenSesion.resumenDesempeno.efectividadPct
+            : null);
 
       const etiquetaAtencion = (() => {
+        if (!tieneMetricasNuevas && resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.estabilidadAtencion) {
+          return resumenSesion.resumenDesempeno.estabilidadAtencion;
+        }
         if (ejecutadosList.length === 0) return "Pendiente";
         if (mVigilancia) {
           const laps = Number(mVigilancia.lapsos ?? 0);
@@ -871,7 +902,8 @@
       const focosActivos = ejecutadosList.map(m => m.focoSugerido).filter(Boolean);
       const lecturaFormativa = focosActivos.length > 0
         ? `Completaste ${ejecutadosList.length} módulo(s) de evaluación. Como punto de mejora continua en operación: ${focosActivos[0]}`
-        : "Has completado tu sesión de evaluación. Mantén hábitos de descanso adecuados y respeta los tiempos de reacción preventiva en ruta o faena.";
+        : (resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.lecturaFormativa)
+            || "Has completado tu sesión de evaluación. Mantén hábitos de descanso adecuados y respeta los tiempos de reacción preventiva en ruta o faena.";
 
       const jsonTrabajadorLimpio = {
         sessionId,
@@ -879,20 +911,20 @@
         nombre: nombreTrabajador,
         cargo: cargoTrabajador,
         empresa: empresaTrabajador,
-        fechaCierre: new Date().toISOString(),
+        fechaCierre: (resumenSesion && resumenSesion.fechaCierre) || new Date().toISOString(),
         estadoBateria,
         informeListo: true,
         envioEmpresa: {
           informeGenerado: true,
           enviado: true,
           correoDestino: correoApr,
-          fechaEnvio: new Date().toISOString()
+          fechaEnvio: (resumenSesion && resumenSesion.envioEmpresa && resumenSesion.envioEmpresa.fechaEnvio) || new Date().toISOString()
         },
         resumenDesempeno: {
           latenciaPromedioMs: latenciaGlobal,
           efectividadPct: efectividadGlobal,
           estabilidadAtencion: etiquetaAtencion,
-          modulos: modulosFinales,
+          modulos: listaModulosAmostrar,
           lecturaFormativa
         },
         cierreControlado: {
@@ -923,6 +955,7 @@
             SyncCore.guardarEstadoConsolidado({
               rut: rutFormateado,
               sessionId,
+              runScope,
               nombre: nombreTrabajador,
               cargo: cargoTrabajador,
               empresa: empresaTrabajador,
@@ -942,6 +975,7 @@
               modality_code: "RESUMEN_TRABAJADOR",
               metrics: {
                 session_id: sessionId,
+                run_scope: runScope,
                 cargo: cargoTrabajador,
                 estado_bateria: estadoBateria,
                 informe_generado: true,
@@ -961,7 +995,7 @@
       document.getElementById("lblEmpresa").textContent = empresaTrabajador;
       document.getElementById("lblFechaCierre").textContent = fechaCierreTexto;
 
-      const totalSolicitados = modulosFinales.filter(m => m.estado !== "NO_CORRESPONDE_PERFIL").length;
+      const totalSolicitados = listaModulosAmostrar.filter(m => m.estado !== "NO_CORRESPONDE_PERFIL").length;
       document.getElementById("lblConteoModulos").textContent = `${ejecutadosList.length} de ${totalSolicitados} ejecutados`;
 
       const pillEstado = document.getElementById("pillEstadoBateria");
@@ -986,7 +1020,7 @@
       const contenedorModulos = document.getElementById("listaModulosResumen");
       contenedorModulos.innerHTML = "";
 
-      modulosFinales.forEach(mod => {
+      listaModulosAmostrar.forEach(mod => {
         const div = document.createElement("div");
         div.className = `module-row${mod.estado === "NO_CORRESPONDE_PERFIL" ? " no-solicitado" : ""}`;
 
@@ -1016,6 +1050,13 @@
         if (!paramsMenu.get("empresa") && empresaTrabajador) paramsMenu.set("empresa", empresaTrabajador);
         if (!paramsMenu.get("session") && sessionId) paramsMenu.set("session", sessionId);
         if (!paramsMenu.get("correo_apr") && correoApr) paramsMenu.set("correo_apr", correoApr);
+        if (!paramsMenu.get("mode") && modeEfectivo) paramsMenu.set("mode", modeEfectivo);
+        if (!paramsMenu.get("plan") && planEfectivo) paramsMenu.set("plan", planEfectivo);
+        if (!paramsMenu.get("orden") && ordenEfectiva) paramsMenu.set("orden", ordenEfectiva);
+        if (!paramsMenu.get("blocks") && blocksEfectivos) paramsMenu.set("blocks", blocksEfectivos);
+        if (!paramsMenu.get("max_mod") && maxModEfectivo) paramsMenu.set("max_mod", maxModEfectivo);
+        if (!paramsMenu.get("perfilCargo") && perfilCargo) paramsMenu.set("perfilCargo", perfilCargo);
+        paramsMenu.set("env", "psicosensometrico");
         paramsMenu.set("postInforme", "1");
 
         if (tieneIdentificadorValido) {
@@ -1035,6 +1076,17 @@
           localStorage.removeItem("smk_psicosensometrico_session_activa");
           if (cRut) {
             localStorage.removeItem(`sensometrika_active_session_${cRut}`);
+          }
+          if (usrPsico && (!sessionId || usrPsico.session === sessionId)) {
+            localStorage.removeItem("smk_psicosensometrico_usuario");
+          }
+          const sesAct = parseJsonSafe(localStorage.getItem("sensometrika_sesion"), null);
+          if (sesAct && (!sessionId || sesAct.session === sessionId)) {
+            localStorage.removeItem("sensometrika_sesion");
+          }
+          const sesPsico = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"), null);
+          if (sesPsico && (!sessionId || sesPsico.session === sessionId || sesPsico.sessionId === sessionId)) {
+            localStorage.removeItem("sensometrika_psico_sesion");
           }
         } catch (_e) {}
         modalSalida.classList.add("open");

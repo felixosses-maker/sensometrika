@@ -335,9 +335,14 @@
       touch-action: manipulation;
     }
 
-    .btn-dir:active {
+    .btn-dir:active:not(:disabled) {
       background: var(--azul-btn);
       border-color: var(--cian);
+    }
+
+    .btn-dir:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
     }
 
     .modal-backdrop {
@@ -570,6 +575,9 @@
         if (!params.get("session")) {
           params.set("session", sessionId);
         }
+        if (sesionCerradaPorInforme) {
+          params.set("postInforme", "1");
+        }
         const qs = params.toString();
         return qs ? `${base}?${qs}` : base;
       }
@@ -607,12 +615,23 @@
       const btnIniciar = document.getElementById("btnIniciar");
       const textoEstado = document.getElementById("textoEstado");
 
+      const btnArriba = document.getElementById("btnArriba");
+      const btnAbajo = document.getElementById("btnAbajo");
+      const btnIzq = document.getElementById("btnIzq");
+      const btnDer = document.getElementById("btnDer");
+
       let distanciaMedidaCm = 55;
       let estaBloqueado = true;
       let rostroDetectado = false;
       let camaraLista = false;
       let mpCamera = null;
       let mediaPipeIniciado = false;
+
+      function actualizarMandosUI(bloqueado) {
+        [btnArriba, btnAbajo, btnIzq, btnDer].forEach((b) => {
+          if (b) b.disabled = Boolean(bloqueado);
+        });
+      }
 
       function detenerCamara() {
         if (mpCamera && typeof mpCamera.stop === "function") {
@@ -647,8 +666,12 @@
       }
 
       function actualizarDistanciaUI(motivoSinRostro) {
-        if (sesionCerradaPorInforme) {
+        const rondaTerminada = sesionCerradaPorInforme || (typeof simConsumidas === "number" && typeof maxSimulaciones === "number" && simConsumidas >= maxSimulaciones);
+        if (rondaTerminada) {
+          estaBloqueado = true;
+          boxBlockDistancia.classList.remove("visible");
           btnIniciar.disabled = true;
+          actualizarMandosUI(true);
           return;
         }
 
@@ -661,6 +684,7 @@
           lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:var(--rojo-error);">-- cm</b>`;
           boxBlockDistancia.classList.add("visible");
           btnIniciar.disabled = true;
+          actualizarMandosUI(true);
           if (typeof pausarPorBloqueo === "function") pausarPorBloqueo();
           return;
         }
@@ -673,11 +697,8 @@
           camPipBox.classList.remove("fuera-rango");
           camPipTag.textContent = "Biometría";
           boxBlockDistancia.classList.remove("visible");
-          if (typeof simConsumidas === "number" && typeof maxSimulaciones === "number") {
-            btnIniciar.disabled = simConsumidas >= maxSimulaciones;
-          } else {
-            btnIniciar.disabled = false;
-          }
+          btnIniciar.disabled = false;
+          actualizarMandosUI(false);
           if (estabaBloqueado && typeof reanudarPorBloqueo === "function") {
             reanudarPorBloqueo();
           }
@@ -689,13 +710,14 @@
           lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--rojo-error);">${distanciaMedidaCm} cm</b>`;
           boxBlockDistancia.classList.add("visible");
           btnIniciar.disabled = true;
+          actualizarMandosUI(true);
           textoEstado.textContent = `Fuera de distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
           if (typeof pausarPorBloqueo === "function") pausarPorBloqueo();
         }
       }
 
       function iniciarMediaPipe() {
-        if (mediaPipeIniciado) return;
+        if (mediaPipeIniciado || sesionCerradaPorInforme) return;
         mediaPipeIniciado = true;
         try {
           if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
@@ -883,11 +905,6 @@
       const mError = document.getElementById("mError");
       const mRitmo = document.getElementById("mRitmo");
 
-      const btnArriba = document.getElementById("btnArriba");
-      const btnAbajo = document.getElementById("btnAbajo");
-      const btnIzq = document.getElementById("btnIzq");
-      const btnDer = document.getElementById("btnDer");
-
       const modalGuia = document.getElementById("modalGuia");
       document.getElementById("btnAbrirGuia").addEventListener("click", () => modalGuia.style.display = "flex");
       document.getElementById("btnCerrarGuia").addEventListener("click", () => modalGuia.style.display = "none");
@@ -1062,8 +1079,11 @@
       }
 
       function configurarRonda() {
-        if (simConsumidas >= maxSimulaciones) {
+        if (simConsumidas >= maxSimulaciones || sesionCerradaPorInforme) {
+          estaBloqueado = true;
+          boxBlockDistancia.classList.remove("visible");
           btnIniciar.disabled = true;
+          actualizarMandosUI(true);
           btnIniciar.textContent = sesionCerradaPorInforme
             ? "🔒 Sesión Cerrada (No re-ejecutable)"
             : "Simulación Oficial Completada (1/1)";
@@ -1123,6 +1143,7 @@
 
         btnIniciar.style.display = "block";
         btnIniciar.disabled = estaBloqueado;
+        actualizarMandosUI(estaBloqueado);
         dibujar();
       }
 
@@ -1356,7 +1377,7 @@
       function enlazarBoton(el, dir) {
         const down = (e) => {
           e.preventDefault();
-          if (estaBloqueado) return;
+          if (estaBloqueado || el.disabled) return;
           teclas[dir] = true;
         };
         const up = (e) => { e.preventDefault(); teclas[dir] = false; };
@@ -1393,10 +1414,12 @@
       });
 
       configurarRonda();
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
-      } else {
-        iniciarMediaPipe();
+      if (!sesionCerradaPorInforme && simConsumidas < maxSimulaciones) {
+        if (document.readyState === "loading") {
+          document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
+        } else {
+          iniciarMediaPipe();
+        }
       }
     })();
   </script>

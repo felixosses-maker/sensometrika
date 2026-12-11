@@ -767,7 +767,7 @@
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
-        try { return JSON.parse(raw); } catch (e) { return null; }
+        try { return JSON.parse(raw); } catch (_e) { return null; }
       }
 
       function guardarStorageSeguro(clave, valor) {
@@ -783,6 +783,10 @@
       function limpiarRut(r) {
         if (SyncCore && typeof SyncCore.limpiarRut === "function") return SyncCore.limpiarRut(r);
         return String(r || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
+      function sanitizarParteClave(val) {
+        return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
       }
 
       const modalAviso = document.getElementById("modalAvisoSimulador");
@@ -926,13 +930,21 @@
       const esReingresoEnCurso = Boolean(identidadSesionActual && !estaSesionCerradaPorInforme(cleanRutUrl));
       const sesionBloqueada = estaSesionCerradaPorInforme(cleanRutUrl);
 
+      const rutReferenciaSesion = cleanRutUrl || limpiarRut(identidadSesionActual?.rut) || "SINRUT";
+      const planScopeActual = sanitizarParteClave(
+        [urlParams.get("mode"), urlParams.get("plan"), urlParams.get("orden"), urlParams.get("blocks"), urlParams.get("max_mod")]
+          .filter(Boolean)
+          .join("_") || "DEFAULT"
+      );
+      const runScopeActual = `${rutReferenciaSesion}_${planScopeActual}_${sanitizarParteClave(sesionBaseEfectiva)}`;
+
       const claveHdvSesion = SyncCore && typeof SyncCore.claveHdvTrabajador === "function"
-        ? SyncCore.claveHdvTrabajador(cleanRutUrl || limpiarRut(identidadSesionActual?.rut), sesionBaseEfectiva)
-        : `smk_psicosensometrico_${cleanRutUrl || limpiarRut(identidadSesionActual?.rut) || "SINRUT"}_${sesionBaseEfectiva}_hdv`;
+        ? SyncCore.claveHdvTrabajador(rutReferenciaSesion, sesionBaseEfectiva, runScopeActual)
+        : `smk_psicosensometrico_${rutReferenciaSesion}_${sesionBaseEfectiva}_hdv`;
 
       const hdvPrevioGuardado = parseJsonSafe(localStorage.getItem(claveHdvSesion))
         || (SyncCore && typeof SyncCore.leerHdvConsolidado === "function"
-          ? SyncCore.leerHdvConsolidado(cleanRutUrl || limpiarRut(identidadSesionActual?.rut), sesionBaseEfectiva)
+          ? SyncCore.leerHdvConsolidado(rutReferenciaSesion, sesionBaseEfectiva, null, runScopeActual)
           : null)
         || identidadSesionActual?.hdv
         || null;
@@ -1012,15 +1024,8 @@
       }
 
       if (sesionBloqueada) {
-        document.addEventListener("DOMContentLoaded", () => {
-          document.getElementById("bannerBloqueo").style.display = "block";
-          document.querySelectorAll("input, button, select").forEach((el) => {
-            if (el.id !== "btnAbrirTerminos" && el.id !== "btnCerrarTerminos" && el.id !== "btnAceptarCerrarTerminos") {
-              el.disabled = true;
-            }
-          });
-          window.location.replace(construirUrlMenuDesdeRegistro(identidadSesionActual || usrGlobalPrevio));
-        });
+        const destinoBloqueo = construirUrlMenuDesdeRegistro(identidadSesionActual || usrGlobalPrevio);
+        window.location.replace(destinoBloqueo);
         return;
       }
 
@@ -1399,9 +1404,8 @@
       renderizarIndicadorToques([], -1, false);
 
       if (esReingresoEnCurso) {
-        const rKeyPrev = limpiarRut(rutInicial) || "SINRUT";
         const latPrevia = parseInt(
-          localStorage.getItem(`smk_psicosensometrico_${rKeyPrev}_${sesionBaseEfectiva}_latencia_ms`)
+          localStorage.getItem(`smk_psicosensometrico_${rutReferenciaSesion}_${sesionBaseEfectiva}_latencia_ms`)
           || String(identidadSesionActual?.latenciaEquipoMs || 0),
           10
         ) || 0;
@@ -1506,6 +1510,7 @@
         ctxFirma.lineWidth = 2.6;
         ctxFirma.lineCap = "round";
         ctxFirma.lineJoin = "round";
+        tieneFirma = false;
       }
       ajustarCanvasFirma();
       window.addEventListener("resize", ajustarCanvasFirma);
@@ -1603,6 +1608,7 @@
         const cleanNuevoRut = limpiarRut(rut);
         const sesionId = sesionBaseEfectiva || `SESION_PSICO_${cleanNuevoRut || "EVAL"}_${Date.now()}`;
         const baseClaveSesion = `smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionId}`;
+        const runScopeFinal = `${cleanNuevoRut || "SINRUT"}_${planScopeActual}_${sanitizarParteClave(sesionId)}`;
 
         const firmaPreviaSesion = localStorage.getItem(`sensometrika_firma_${cleanNuevoRut}_${sesionId}`)
           || (identidadSesionActual?.session === sesionId ? identidadSesionActual?.firma : "")
@@ -1636,12 +1642,12 @@
             guardarStorageSeguro(`${baseClaveSesion}_hdv`, JSON.stringify(payloadHdvLigero));
           }
           if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
-            try { SyncCore.guardarHdvConsolidado(rut, sesionId, payloadHdv); } catch (_e) {}
+            try { SyncCore.guardarHdvConsolidado(rut, sesionId, payloadHdv, runScopeFinal); } catch (_e) {}
           }
         }
 
         const estadoPrevioCore = SyncCore && typeof SyncCore.leerEstadoConsolidado === "function"
-          ? SyncCore.leerEstadoConsolidado(rut, sesionId)
+          ? SyncCore.leerEstadoConsolidado(rut, sesionId, runScopeFinal)
           : null;
         const modulosYaHechos = estadoPrevioCore?.modulosCount || estadoPrevioCore?.modulosCompletados || 0;
         const estadoAGuardar = estadoPrevioCore?.estado === "EJECUTADO" ? "EJECUTADO" : "EN_EJECUCION";
@@ -1693,6 +1699,7 @@
               cargo,
               empresa,
               sessionId,
+              runScope: runScopeFinal,
               estado: estadoAGuardar,
               modulosCount: modulosYaHechos,
               hdv: payloadHdv ? { ...payloadHdv, adjuntos: [] } : null
