@@ -17,26 +17,6 @@ function normalizarListaModulos(modulosRaw, fallbackTexto) {
   return fallbackTexto ? [String(fallbackTexto).trim()] : ['Solución a medida'];
 }
 
-function describirPlanB2B(planRaw) {
-  const p = String(planRaw || 'BASICO').toUpperCase();
-  if (p.includes('RIESGO')) {
-    return { codigo: 'RIESGO_OPERACIONAL', etiqueta: 'Evaluación de Riesgo Operacional (B2B)' };
-  }
-  if (p.includes('ALTO') || p.includes('COMPLEJIDAD')) {
-    return { codigo: 'ALTO_DESEMPENO', etiqueta: 'Plan Alto Desempeño (Evaluación Sensométrica B2B)' };
-  }
-  if (p.includes('FULL')) {
-    return { codigo: 'FULL', etiqueta: 'Plan Full Integral (Evaluación Sensométrica B2B)' };
-  }
-  if (p.includes('PLUS')) {
-    return { codigo: 'PLUS', etiqueta: 'Plan Plus Laboral (Evaluación Sensométrica B2B)' };
-  }
-  if (p.includes('PSICO') || p.includes('SENSOMETRICO')) {
-    return { codigo: 'SENSOMETRICO', etiqueta: 'Evaluación Sensométrica por Perfil (B2B)' };
-  }
-  return { codigo: 'BASICO', etiqueta: 'Plan Básico Laboral (Evaluación Sensométrica B2B)' };
-}
-
 function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
   if (tipo === 'riesgo_operacional' || tipo === 'dashboard_riesgo_operacional' || tipo === 'dashboard_empresa_ro') {
     return true;
@@ -63,7 +43,7 @@ function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceE
   );
 }
 
-function esContextoSensometrico({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
+function esContextoPsicosensometrico({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
   if (tipo === 'consola_empresa') return true;
   const combinado = [
     plan,
@@ -71,12 +51,50 @@ function esContextoSensometrico({ tipo, plan, planNombre, detalles, enlaceEntran
     detalles && detalles.plan,
     detalles && detalles.planId,
     detalles && detalles.nombrePlan,
+    detalles && detalles.env,
+    detalles && detalles.rama,
+    detalles && detalles.tipo_evaluacion,
     enlaceEntrante
   ]
     .filter(Boolean)
     .join(' ')
     .toUpperCase();
-  return combinado.includes('PSICO') || combinado.includes('SENSOMETRICO');
+  return (
+    combinado.includes('PSICOSENSOMETRICO') ||
+    combinado.includes('PSICOSENSOMÉTRICO') ||
+    combinado.includes('PSICO_SENSOMETRICO') ||
+    combinado.includes('/PSICO_SENSOMETRICO/') ||
+    combinado.includes('PSICO')
+  );
+}
+
+function describirPlanB2B(planRaw, { esPsico = false } = {}) {
+  const p = String(planRaw || '').toUpperCase().trim();
+  if (p.includes('RIESGO')) {
+    return { codigo: 'RIESGO_OPERACIONAL', etiqueta: 'Evaluación de Riesgo Operacional (B2B)' };
+  }
+  if (esPsico || p.includes('PSICO') || p.includes('SENSOMETRICO')) {
+    if (p.includes('FULL') || p.includes('COMPLETO')) {
+      return { codigo: 'PSICO_FULL', etiqueta: 'Plan Psicosensométrico Full (B2B)' };
+    }
+    if (p.includes('PLUS') || p.includes('AVANZADO')) {
+      return { codigo: 'PSICO_PLUS', etiqueta: 'Plan Psicosensométrico Plus (B2B)' };
+    }
+    if (p && p !== 'BASICO' && p !== 'BÁSICO') {
+      return { codigo: p, etiqueta: `Evaluación Psicosensométrica · ${String(planRaw).trim()}` };
+    }
+    return { codigo: 'PSICOSENSOMETRICO', etiqueta: 'Evaluación Psicosensométrica B2B' };
+  }
+  if (p.includes('ALTO') || p.includes('COMPLEJIDAD')) {
+    return { codigo: 'ALTO_DESEMPENO', etiqueta: 'Plan Alto Desempeño (Evaluación Sensométrica B2B)' };
+  }
+  if (p.includes('FULL')) {
+    return { codigo: 'FULL', etiqueta: 'Plan Full Integral (Evaluación Sensométrica B2B)' };
+  }
+  if (p.includes('PLUS')) {
+    return { codigo: 'PLUS', etiqueta: 'Plan Plus Laboral (Evaluación Sensométrica B2B)' };
+  }
+  return { codigo: 'BASICO', etiqueta: 'Plan Básico Laboral (Evaluación Sensométrica B2B)' };
 }
 
 function renderizarHtmlTicketB2B({
@@ -277,7 +295,7 @@ module.exports = async (req, res) => {
 
     const esFlujoSensometrico =
       !esFlujoRiesgo &&
-      esContextoSensometrico({
+      esContextoPsicosensometrico({
         tipo,
         plan,
         planNombre,
@@ -287,6 +305,7 @@ module.exports = async (req, res) => {
 
     const esFlujoB2B =
       esFlujoRiesgo ||
+      esFlujoSensometrico ||
       tipo === 'b2b' ||
       tipo === 'b2b_apr_acceso' ||
       tipo === 'b2b_acceso' ||
@@ -422,13 +441,20 @@ module.exports = async (req, res) => {
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa Mandante';
       const trabajadorNombre = nombreTrabajador || nombre || 'Trabajador Evaluado';
       const cargoTexto = cargo || (detalles && detalles.cargo) || 'Operador / Conductor';
-      const planTexto = planNombre || describirPlanB2B(plan).etiqueta;
+      const planInfo = describirPlanB2B(plan, { esPsico: esFlujoSensometrico });
+      const planTexto = planNombre || planInfo.etiqueta;
       const folioTexto = folio || codigo || `SMK-B2B-${Date.now()}`;
-      const dictamenTexto = dictamen || 'EVALUACIÓN SENSOMÉTRICA REGISTRADA';
+      const dictamenTexto =
+        dictamen ||
+        (esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA REGISTRADA' : 'EVALUACIÓN SENSOMÉTRICA REGISTRADA');
       const esApto = String(dictamenTexto).toUpperCase().includes('APTO') && !String(dictamenTexto).toUpperCase().includes('NO APTO');
       const colorBadge = esApto ? '#34d399' : '#f87171';
 
-      asunto = customSubject || `Dictamen Sensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`;
+      asunto =
+        customSubject ||
+        (esFlujoSensometrico
+          ? `Dictamen Psicosensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`
+          : `Dictamen Sensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`);
       htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -437,16 +463,16 @@ module.exports = async (req, res) => {
           <div style="max-width: 580px; margin: 0 auto; background: #091120; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.65);">
             <div style="padding: 24px; text-align: center; border-bottom: 1px solid #15263e; background: #060d19;">
               <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #38bdf8; font-size: 14px;">B2B</span></h1>
-              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">Notificación Pericial Sensométrica • Prevención de Riesgos</p>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">Notificación Pericial ${esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica'} • Prevención de Riesgos</p>
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 20px; color: #38bdf8; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-bottom: 14px;">
-                Informe Sensométrico Consolidado
+                Informe ${esFlujoSensometrico ? 'Psicosensométrico' : 'Sensométrico'} Consolidado
               </span>
 
               <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Informe pericial emitido para ${trabajadorNombre}</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px 0;">
-                Se ha consolidado el resultado de la <strong style="color: #38bdf8;">Evaluación Sensométrica</strong> correspondiente a <strong style="color: #ffffff;">${razonSocial}</strong>. Este despacho está dirigido exclusivamente a la jefatura / Prevención de Riesgos responsable.
+                Se ha consolidado el resultado de la <strong style="color: #38bdf8;">Evaluación ${esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica'}</strong> correspondiente a <strong style="color: #ffffff;">${razonSocial}</strong>. Este despacho está dirigido exclusivamente a la jefatura / Prevención de Riesgos responsable.
               </p>
 
               <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: left; font-size: 12.5px; line-height: 1.65;">
@@ -455,12 +481,12 @@ module.exports = async (req, res) => {
                 <div><span style="color: #94a3b8;">Cargo Operativo:</span> <strong style="color: #e2e8f0;">${cargoTexto}</strong></div>
                 <div><span style="color: #94a3b8;">Empresa Mandante:</span> <strong style="color: #ffffff;">${razonSocial}</strong></div>
                 <div><span style="color: #94a3b8;">Plan / Alcance:</span> <strong style="color: #e2e8f0;">${planTexto}</strong></div>
-                <div><span style="color: #94a3b8;">Dictamen Sensométrico:</span> <strong style="color: ${colorBadge};">${dictamenTexto}</strong></div>
+                <div><span style="color: #94a3b8;">Dictamen:</span> <strong style="color: ${colorBadge};">${dictamenTexto}</strong></div>
               </div>
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
                 <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #0284c7; color: #ffffff; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px;">
-                  Abrir Informe Sensométrico →
+                  Abrir Informe ${esFlujoSensometrico ? 'Psicosensométrico' : 'Sensométrico'} →
                 </a>
                 <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
                   Enlace directo al informe:<br>
@@ -469,7 +495,7 @@ module.exports = async (req, res) => {
               </div>
             </div>
             <div style="padding: 16px; text-align: center; border-top: 1px solid #15263e; background: #060d19; font-size: 10px; color: #64748b;">
-              Sensometrika SpA • Evaluación Sensométrica Laboral • Chile • contacto@sensometrika.com
+              Sensometrika SpA • Evaluación ${esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica'} Laboral • Chile • contacto@sensometrika.com
             </div>
           </div>
         </body>
@@ -478,10 +504,22 @@ module.exports = async (req, res) => {
     } else if (tipo === 'b2b_trabajador_link') {
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa Mandante';
       const cargoTexto = cargo || (detalles && detalles.cargo) || 'Operador / Conductor';
-      const planInfo = describirPlanB2B(plan || planNombre || (detalles && detalles.plan));
+      const planRawValor = plan || (detalles && detalles.plan) || planNombre || '';
+      const planInfo = describirPlanB2B(planRawValor, { esPsico: esFlujoSensometrico });
+      const planEtiquetaVisible =
+        planNombre && !String(planNombre).toUpperCase().includes('BASICO') && !String(planNombre).toUpperCase().includes('BÁSICO')
+          ? String(planNombre).trim()
+          : planInfo.etiqueta;
+      const planCodigoVisible =
+        esFlujoSensometrico && (!planRawValor || String(planRawValor).toUpperCase() === 'BASICO')
+          ? (planNombre ? String(planNombre).trim().toUpperCase() : 'PSICOSENSOMETRICO')
+          : planInfo.codigo;
       const vigenciaTexto = vigencia || '72 horas o según vigencia de sesión B2B';
 
-      asunto = customSubject || `Evaluación Sensométrica · ${razonSocial} (${destinatarioNombre})`;
+      const etiquetaEvaluacion = esFlujoSensometrico ? 'Evaluación Psicosensométrica' : 'Evaluación Sensométrica';
+      const etiquetaEvaluacionMayus = esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA' : 'EVALUACIÓN SENSOMÉTRICA';
+
+      asunto = customSubject || `${etiquetaEvaluacion} · ${razonSocial} (${destinatarioNombre})`;
       htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -490,28 +528,28 @@ module.exports = async (req, res) => {
           <div style="max-width: 580px; margin: 0 auto; background: #091120; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.65);">
             <div style="padding: 24px; text-align: center; border-bottom: 1px solid #15263e; background: #060d19;">
               <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #38bdf8; font-size: 14px;">B2B</span></h1>
-              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">Evaluación Sensométrica Corporativa</p>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">${etiquetaEvaluacionMayus} CORPORATIVA</p>
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 20px; color: #38bdf8; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-bottom: 14px;">
-                Enlace de Evaluación Sensométrica
+                Enlace de ${etiquetaEvaluacion}
               </span>
 
               <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">¡Hola, ${destinatarioNombre}!</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px 0;">
-                La empresa <strong style="color: #ffffff;">${razonSocial}</strong> ha habilitado tu enlace único para rendir tu <strong style="color: #38bdf8;">Evaluación Sensométrica</strong> bajo el <strong style="color: #ffffff;">${planInfo.etiqueta}</strong> (${vigenciaTexto}).
+                La empresa <strong style="color: #ffffff;">${razonSocial}</strong> ha habilitado tu enlace único para rendir tu <strong style="color: #38bdf8;">${etiquetaEvaluacion}</strong> bajo el <strong style="color: #ffffff;">${planEtiquetaVisible}</strong> (${vigenciaTexto}).
               </p>
 
               <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: left; font-size: 12.5px; line-height: 1.6;">
                 <div><span style="color: #94a3b8;">Empresa Mandante:</span> <strong style="color: #ffffff;">${razonSocial}</strong></div>
                 <div><span style="color: #94a3b8;">RUT Evaluado:</span> <strong style="color: #ffffff;">${rutFinal}</strong></div>
                 <div><span style="color: #94a3b8;">Cargo / Perfil:</span> <strong style="color: #e2e8f0;">${cargoTexto}</strong></div>
-                <div><span style="color: #94a3b8;">Plan Asignado:</span> <strong style="color: #34d399;">${planInfo.codigo}</strong></div>
+                <div><span style="color: #94a3b8;">Plan / Alcance Asignado:</span> <strong style="color: #34d399;">${planCodigoVisible}</strong></div>
               </div>
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
                 <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #0284c7; color: #ffffff; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px; box-shadow: 0 4px 15px rgba(2, 132, 199, 0.35);">
-                  Iniciar Evaluación Sensométrica →
+                  Iniciar ${etiquetaEvaluacion} →
                 </a>
                 <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
                   Si el botón no abre, haz clic directo en este enlace seguro:<br>
@@ -520,7 +558,7 @@ module.exports = async (req, res) => {
               </div>
             </div>
             <div style="padding: 16px; text-align: center; border-top: 1px solid #15263e; background: #060d19; font-size: 10px; color: #64748b;">
-              Sensometrika SpA • Evaluación Sensométrica Laboral • Chile • contacto@sensometrika.com
+              Sensometrika SpA • ${etiquetaEvaluacion} Laboral • Chile • contacto@sensometrika.com
             </div>
           </div>
         </body>
@@ -537,13 +575,13 @@ module.exports = async (req, res) => {
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
       const planTexto = esFlujoRiesgo
         ? (planNombre || 'Evaluación de Riesgo Operacional por Cargo (B2B)')
-        : (planNombre || describirPlanB2B(plan).etiqueta);
+        : (planNombre || describirPlanB2B(plan, { esPsico: esFlujoSensometrico }).etiqueta);
       const codigoFinal = codigoEmpresa || codigo || 'SENSE-B2B-ACTIVO';
       const docSiiTexto = tipoDocumento === 'BOLETA' ? 'Boleta Electrónica (DTE 39)' : 'Factura Electrónica (DTE 33)';
       const totalTexto = montoTotal || monto || 'Confirmado';
       const nombreConsola = esFlujoRiesgo
         ? 'Dashboard de Empresa (Riesgo Operacional)'
-        : (esFlujoSensometrico ? 'Consola de Evaluación Sensométrica de Empresa' : 'Consola Empresa B2B');
+        : (esFlujoSensometrico ? 'Consola de Evaluación Psicosensométrica de Empresa' : 'Consola Empresa B2B');
 
       asunto = customSubject || `${nombreConsola} Activada: ${razonSocial} (${codigoFinal}) — Sensometrika`;
       htmlContent = `
