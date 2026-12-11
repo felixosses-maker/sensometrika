@@ -10,6 +10,7 @@
 
   function parseJsonSafe(raw, fallback = null) {
     if (!raw) return fallback;
+    if (typeof raw === "object") return raw;
     try {
       const parsed = JSON.parse(raw);
       return parsed !== null && parsed !== undefined ? parsed : fallback;
@@ -114,6 +115,15 @@
         esFoto: Boolean(a && a.esFoto),
         tamanoKb: a && a.tamanoKb ? a.tamanoKb : 0
       }))
+    };
+  }
+
+  function metadatoCheckpointLigero(cpObj) {
+    if (!cpObj || typeof cpObj !== "object") return cpObj;
+    const { imagen, foto, fotoRostroDataUrl, dataUrl, ...resto } = cpObj;
+    return {
+      ...resto,
+      tieneImagen: Boolean(imagen || foto || fotoRostroDataUrl || dataUrl)
     };
   }
 
@@ -269,6 +279,74 @@
     return fallbackObj;
   }
 
+  function guardarModuloSesion(rut, sessionId, modId, data, runScope = "") {
+    const cRut = limpiarRut(rut) || "SINRUT";
+    const sId = normalizarSessionId(sessionId, cRut);
+    const scope = sanitizarParteClave(runScope);
+
+    const payloadModulo = {
+      ...(data && typeof data === "object" ? data : { valor: data }),
+      modulo: modId,
+      sessionId: sId,
+      rutLimpio: cRut,
+      completado: true,
+      estado: "completado",
+      updatedAt: Date.now()
+    };
+
+    if (scope) {
+      storageSetSafe(`smk_psicosensometrico_${cRut}_${scope}_modulo_${modId}`, JSON.stringify(payloadModulo));
+    }
+    storageSetSafe(`smk_psicosensometrico_${cRut}_${sId}_modulo_${modId}`, JSON.stringify(payloadModulo));
+    storageSetSafe(`sensometrika_last_${modId}_${cRut}_${sId}`, JSON.stringify(payloadModulo));
+    storageSetSafe(`sensometrika_${modId}_${cRut}_${sId}`, "true");
+
+    const sesionObj = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"), {}) || {};
+    sesionObj.session = sesionObj.session || sId;
+    sesionObj.sessionId = sId;
+    sesionObj.modulos = {
+      ...(sesionObj.modulos || {}),
+      [modId]: { completado: true, estado: "completado", updatedAt: payloadModulo.updatedAt }
+    };
+    storageSetSafe("sensometrika_psico_sesion", JSON.stringify(sesionObj));
+
+    return payloadModulo;
+  }
+
+  function guardarCheckpointSesion(rut, sessionId, hitoNum, data, runScope = "") {
+    const cRut = limpiarRut(rut) || "SINRUT";
+    const sId = normalizarSessionId(sessionId, cRut);
+    const scope = sanitizarParteClave(runScope);
+    const num = Number(hitoNum);
+    const hito = `cp${num}`;
+    const payloadCp = {
+      ...(data && typeof data === "object" ? data : { imagen: data }),
+      checkpoint: hito,
+      sessionId: sId,
+      timestamp: (data && data.timestamp) || new Date().toLocaleString("es-CL", { hour12: false })
+    };
+
+    storageSetSafe(`sensometrika_cp_${cRut}_${sId}_${hito}`, JSON.stringify(payloadCp));
+    storageSetSafe(`smk_psicosensometrico_${cRut}_${sId}_${hito}`, JSON.stringify(payloadCp));
+    if (scope) {
+      storageSetSafe(`sensometrika_cp_${cRut}_${scope}_${hito}`, JSON.stringify(payloadCp));
+      storageSetSafe(`smk_psicosensometrico_${cRut}_${scope}_${hito}`, JSON.stringify(payloadCp));
+    }
+
+    const sesionObj = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"), {}) || {};
+    const metaCp = metadatoCheckpointLigero(payloadCp);
+    sesionObj.session = sesionObj.session || sId;
+    sesionObj.sessionId = sId;
+    sesionObj.checkpoints = {
+      ...(sesionObj.checkpoints || {}),
+      [hito]: metaCp,
+      ...(num === 3 ? { cp3_cierre: { ...metaCp, completado: true } } : {})
+    };
+    storageSetSafe("sensometrika_psico_sesion", JSON.stringify(sesionObj));
+
+    return payloadCp;
+  }
+
   window.SmkPsicoSync = {
     STORAGE_KEYS,
     parseJsonSafe,
@@ -281,6 +359,8 @@
     leerEstadoConsolidado,
     guardarEstadoConsolidado,
     guardarHdvConsolidado,
-    leerHdvConsolidado
+    leerHdvConsolidado,
+    guardarModuloSesion,
+    guardarCheckpointSesion
   };
 })();
