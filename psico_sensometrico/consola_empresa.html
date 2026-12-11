@@ -235,6 +235,64 @@
       flex-wrap: wrap;
     }
 
+    .compras-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #070d17;
+      border: 1px solid #1e3a5f;
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+
+    .compras-selector-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .compras-selector-wrap label {
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: var(--accent-cyan);
+      letter-spacing: 0.5px;
+    }
+
+    .compras-selector-wrap select {
+      background: var(--bg-surface);
+      border: 1px solid #253854;
+      border-radius: 8px;
+      padding: 7px 10px;
+      color: var(--text-main);
+      font-size: 0.78rem;
+      font-weight: 700;
+      outline: none;
+    }
+
+    .compras-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .compra-pill {
+      background: var(--bg-surface);
+      border: 1px solid #253854;
+      color: var(--text-secondary);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 0.66rem;
+      font-weight: 700;
+    }
+
+    .compra-pill strong {
+      color: var(--accent-cyan);
+    }
+
     .cargos-chips {
       display: flex;
       flex-wrap: wrap;
@@ -668,7 +726,7 @@
     <div id="contenidoConsolaActivo" style="display: flex; flex-direction: column; gap: 14px;">
       <section class="kpi-strip">
         <div class="kpi-box">
-          <span class="kpi-label">Empresa</span>
+          <span class="kpi-label">Empresa / RUT</span>
           <span class="kpi-val cyan" id="kpiEmpresa">EMPRESA MANDANTE</span>
         </div>
         <div class="kpi-box">
@@ -689,6 +747,16 @@
         <div class="card-title">
           <span>➕ Emitir Enlace Único a Trabajador</span>
           <span style="font-size: 0.68rem; color: var(--text-muted);" id="lblCupoAviso">1 enlace = 1 cupo de la bolsa</span>
+        </div>
+
+        <div class="compras-bar">
+          <div class="compras-selector-wrap">
+            <label for="selCodigoCompra">Código de Compra:</label>
+            <select id="selCodigoCompra">
+              <option value="TODAS">Todas las compras (Bolsa RUT Empresa)</option>
+            </select>
+          </div>
+          <div class="compras-pills" id="pillsCodigosCompra"></div>
         </div>
 
         <div class="cargos-chips" id="chipsCargosContratados"></div>
@@ -786,7 +854,7 @@
             <thead>
               <tr>
                 <th>Trabajador / RUT</th>
-                <th>Cargo / HDV</th>
+                <th>Cargo / Compra / HDV</th>
                 <th>Avance / Informe</th>
                 <th>Envío</th>
                 <th>Estado Enlace</th>
@@ -826,51 +894,83 @@
 
       const limpiarRut = SyncCore
         ? SyncCore.limpiarRut
-        : (rut) => String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+        : function (rut) {
+            return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+          };
 
       const formatearRutChileno = SyncCore
         ? SyncCore.formatearRutChileno
-        : (valor) => {
+        : function (valor) {
             const limpio = limpiarRut(valor);
             if (!limpio) return "";
             if (limpio.length === 1) return limpio;
             const cuerpo = limpio.slice(0, -1).slice(0, 8).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
             return `${cuerpo}-${limpio.slice(-1)}`;
           };
-function escaparHtml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-      // Rigor intrínseco de emisión de tokens para el trabajador:
-      // limpia siempre residuos de evaluaciones previas del RUT/sesión y emite un token único nuevo.
-      const ConsolaPsicoTokenEngine = (() => {
-        function purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia = "") {
-          const candidatosRut = Array.from(new Set([rutLimpio, "SINRUT", "SRUT"].filter(Boolean)));
-          const sesAnt = String(sesionPrevia || "").trim();
 
-          const prefijos = candidatosRut.flatMap((rKey) => [
-            `smk_psicosensometrico_${rKey}_`,
-            `sensometrika_cp_${rKey}_`,
-            `sensometrika_firma_${rKey}_`,
-            `sensometrika_foto_${rKey}_`,
-            `sensometrika_folio_${rKey}_`,
-            `sensometrika_active_session_${rKey}`
-          ]);
+      function escaparHtml(str) {
+        const ampCode = String.fromCharCode(38);
+        const comillaDoble = String.fromCharCode(34);
+        const comillaSimple = String.fromCharCode(39);
+        const entAmp = ampCode + "amp;";
+        const entLt = ampCode + "lt;";
+        const entGt = ampCode + "gt;";
+        const entQuot = ampCode + "quot;";
+        const entApos = ampCode + "#39;";
+        return String(str || "")
+          .split(ampCode).join(entAmp)
+          .split("<").join(entLt)
+          .split(">").join(entGt)
+          .split(comillaDoble).join(entQuot)
+          .split(comillaSimple).join(entApos);
+      }
+
+      function extraerCodigoCompra(obj, fallback) {
+        const def = fallback || "COMPRA_INICIAL";
+        const candidatos = [
+          obj && obj.codigoCompra,
+          obj && obj.codigo_compra,
+          obj && obj.ordenCompra,
+          obj && obj.orden_compra,
+          obj && obj.compraId,
+          obj && obj.ordenId,
+          obj && obj.loteId
+        ];
+        for (let i = 0; i < candidatos.length; i++) {
+          const val = String(candidatos[i] || "").trim();
+          if (val) return val;
+        }
+        return def;
+      }
+
+      const ConsolaPsicoTokenEngine = (function () {
+        function purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia) {
+          const sesAnt = String(sesionPrevia || "").trim();
+          const candidatosRut = Array.from(new Set([rutLimpio, "SINRUT", "SRUT"].filter(Boolean)));
+
+          const prefijos = candidatosRut.flatMap(function (rKey) {
+            return [
+              `smk_psicosensometrico_${rKey}_`,
+              `sensometrika_cp_${rKey}_`,
+              `sensometrika_firma_${rKey}_`,
+              `sensometrika_foto_${rKey}_`,
+              `sensometrika_folio_${rKey}_`,
+              `sensometrika_active_session_${rKey}`
+            ];
+          });
 
           if (sesAnt) {
             prefijos.push("sensometrika_last_", "smk_psico_vigencia_meses_");
           }
 
-          Object.keys(localStorage).forEach((clave) => {
-            const esPrefijoPrevio = prefijos.some((p) => clave.startsWith(p));
+          Object.keys(localStorage).forEach(function (clave) {
+            const esPrefijoPrevio = prefijos.some(function (p) {
+              return clave.indexOf(p) === 0;
+            });
             const esColaSesionPrevia =
               clave === "smk_psico_cola_correos" &&
               sesAnt &&
-              String(localStorage.getItem(clave) || "").includes(sesAnt);
+              String(localStorage.getItem(clave) || "").indexOf(sesAnt) !== -1;
 
             if (esPrefijoPrevio || esColaSesionPrevia) {
               localStorage.removeItem(clave);
@@ -903,16 +1003,18 @@ function escaparHtml(str) {
           localStorage.setItem(`sensometrika_active_session_${rutLimpio}`, sessionId);
           localStorage.setItem("sensometrika_session_activa", sessionId);
 
-          return { token, sessionId };
+          return { token: token, sessionId: sessionId };
         }
 
-        return { prepararTokenNuevo };
+        return { prepararTokenNuevo: prepararTokenNuevo };
       })();
 
       const modalConsola = document.getElementById("modalConsola");
       const modalTitulo = document.getElementById("modalTitulo");
       const modalCuerpo = document.getElementById("modalCuerpo");
-      document.getElementById("btnCerrarModal").addEventListener("click", () => modalConsola.classList.remove("open"));
+      document.getElementById("btnCerrarModal").addEventListener("click", function () {
+        modalConsola.classList.remove("open");
+      });
 
       function mostrarModal(titulo, mensajeHtml) {
         modalTitulo.textContent = titulo;
@@ -928,7 +1030,7 @@ function escaparHtml(str) {
         "../../sensometrika.jpg"
       ];
       let idxLogo = 0;
-      logoImg.addEventListener("error", () => {
+      logoImg.addEventListener("error", function () {
         idxLogo++;
         if (idxLogo < rutasLogo.length) {
           logoImg.src = rutasLogo[idxLogo];
@@ -949,10 +1051,10 @@ function escaparHtml(str) {
         hdvCamposConsola.classList.toggle("open", requiereHdvConsola);
       }
 
-      btnHdvSi.addEventListener("click", () => establecerRequiereHdv(true));
-      btnHdvNo.addEventListener("click", () => establecerRequiereHdv(false));
+      btnHdvSi.addEventListener("click", function () { establecerRequiereHdv(true); });
+      btnHdvNo.addEventListener("click", function () { establecerRequiereHdv(false); });
 
-      inpHdvArchivo.addEventListener("change", (e) => {
+      inpHdvArchivo.addEventListener("change", function (e) {
         const file = e.target.files && e.target.files[0];
         if (!file) {
           archivoHdvCargado = null;
@@ -981,29 +1083,80 @@ function escaparHtml(str) {
       ];
 
       function parseSafe(raw, fallback) {
-        return SyncCore ? SyncCore.parseJsonSafe(raw, fallback) : (() => {
+        return SyncCore ? SyncCore.parseJsonSafe(raw, fallback) : (function () {
           try { return JSON.parse(raw) || fallback; } catch (_e) { return fallback; }
         })();
       }
 
-      function reconciliarCuposCargosConBolsa(base, cargoPreferido = "") {
+      function asegurarEstructuraCompras(base) {
+        if (!Array.isArray(base.comprasLotes)) {
+          base.comprasLotes = [];
+        }
+        if (base.comprasLotes.length === 0 && (base.cuposTotal || 0) > 0) {
+          base.comprasLotes.push({
+            codigoCompra: extraerCodigoCompra(base, "COMPRA_INICIAL"),
+            rutEmpresa: limpiarRut(base.rutEmpresa || ""),
+            razonSocial: base.razonSocial || "EMPRESA MANDANTE",
+            cupos: Math.max(1, parseInt(base.cuposTotal, 10) || 10),
+            cargos: (base.cargos || []).map(function (c) { return Object.assign({}, c); }),
+            fecha: new Date().toISOString()
+          });
+        }
+      }
+
+      function registrarCompraEnLotes(base, codigoCompra, cupos, cargosCompra, cargoDestino) {
+        const cant = Math.max(0, parseInt(cupos, 10) || 0);
+        if (cant <= 0) return;
+        const cod = String(codigoCompra || "").trim() || `COMPRA_${base.comprasLotes.length + 1}`;
+        const existenteLote = base.comprasLotes.find(function (l) { return l.codigoCompra === cod; });
+
+        const cargosNormalizados = Array.isArray(cargosCompra) && cargosCompra.length > 0
+          ? cargosCompra.map(function (c) {
+              return {
+                id: c.id || String(c.cargo || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+                cargo: c.cargo,
+                asignados: Math.max(0, parseInt(c.asignados ?? c.cupos ?? c.cantidad ?? 0, 10) || 0)
+              };
+            })
+          : [{
+              id: (cargoDestino || (base.cargos[0] && base.cargos[0].cargo) || "conductor_brigada_forestal").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+              cargo: cargoDestino || (base.cargos[0] && base.cargos[0].cargo) || "Conductor Brigada Forestal",
+              asignados: cant
+            }];
+
+        if (!existenteLote) {
+          base.comprasLotes.push({
+            codigoCompra: cod,
+            rutEmpresa: limpiarRut(base.rutEmpresa || ""),
+            razonSocial: base.razonSocial || "EMPRESA MANDANTE",
+            cupos: cant,
+            cargos: cargosNormalizados,
+            fecha: new Date().toISOString()
+          });
+        }
+      }
+
+      function reconciliarCuposCargosConBolsa(base, cargoPreferido) {
+        asegurarEstructuraCompras(base);
         const totalBolsa = Math.max(1, parseInt(base.cuposTotal, 10) || 10);
         base.cuposTotal = totalBolsa;
 
         if (!Array.isArray(base.cargos) || base.cargos.length === 0) {
-          base.cargos = CARGOS_DEFAULT.map(c => ({ ...c, asignados: 0 }));
+          base.cargos = CARGOS_DEFAULT.map(function (c) { return Object.assign({}, c, { asignados: 0 }); });
         }
 
-        base.cargos = base.cargos.map(c => ({
-          id: c.id || String(c.cargo || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
-          cargo: c.cargo,
-          asignados: Math.max(0, parseInt(c.asignados ?? c.cupos ?? c.cantidad ?? 0, 10) || 0)
-        }));
+        base.cargos = base.cargos.map(function (c) {
+          return {
+            id: c.id || String(c.cargo || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+            cargo: c.cargo,
+            asignados: Math.max(0, parseInt(c.asignados ?? c.cupos ?? c.cantidad ?? 0, 10) || 0)
+          };
+        });
 
-        const sumaAsignados = base.cargos.reduce((acc, c) => acc + c.asignados, 0);
+        const sumaAsignados = base.cargos.reduce(function (acc, c) { return acc + c.asignados; }, 0);
         if (sumaAsignados < totalBolsa && cargoPreferido) {
           const remanente = totalBolsa - sumaAsignados;
-          const objetivo = base.cargos.find(c => c.cargo === cargoPreferido) || base.cargos[0];
+          const objetivo = base.cargos.find(function (c) { return c.cargo === cargoPreferido; }) || base.cargos[0];
           if (objetivo) objetivo.asignados += remanente;
         }
       }
@@ -1015,23 +1168,25 @@ function escaparHtml(str) {
         const planPrevio = parseSafe(localStorage.getItem("sensometrika_plan_empresa"), {});
 
         const base = empresaGuardada || {
-          razonSocial: urlParams.get("empresa") || ordenPendiente?.razonSocial || sesionAprobada?.razonSocial || planPrevio?.razonSocial || "EMPRESA MANDANTE",
-          rutEmpresa: urlParams.get("rutEmpresa") || ordenPendiente?.rutEmpresa || sesionAprobada?.rutEmpresa || planPrevio?.rutEmpresa || "",
-          correoApr: urlParams.get("correo_apr") || urlParams.get("correo") || ordenPendiente?.correoApr || sesionAprobada?.correoApr || planPrevio?.correoInformes || "contacto@sensometrika.com",
+          razonSocial: urlParams.get("empresa") || (ordenPendiente && ordenPendiente.razonSocial) || (sesionAprobada && sesionAprobada.razonSocial) || planPrevio.razonSocial || "EMPRESA MANDANTE",
+          rutEmpresa: urlParams.get("rutEmpresa") || (ordenPendiente && ordenPendiente.rutEmpresa) || (sesionAprobada && sesionAprobada.rutEmpresa) || planPrevio.rutEmpresa || "",
+          correoApr: urlParams.get("correo_apr") || urlParams.get("correo") || (ordenPendiente && ordenPendiente.correoApr) || (sesionAprobada && sesionAprobada.correoApr) || planPrevio.correoInformes || "contacto@sensometrika.com",
           cuposTotal: 10,
-          cargos: CARGOS_DEFAULT.map(c => ({ ...c, asignados: c.id === "conductor_brigada_forestal" ? 10 : 0 })),
-          sessionId: urlParams.get("session") || ordenPendiente?.sessionId || sesionAprobada?.sessionId || planPrevio?.session || `SESION_PSICO_${Date.now()}`,
-          codigoEmpresa: urlParams.get("token") || ordenPendiente?.codigoEmpresa || sesionAprobada?.codigoEmpresa || "",
+          cargos: CARGOS_DEFAULT.map(function (c) { return Object.assign({}, c, { asignados: c.id === "conductor_brigada_forestal" ? 10 : 0 }); }),
+          comprasLotes: [],
+          sessionId: urlParams.get("session") || (ordenPendiente && ordenPendiente.sessionId) || (sesionAprobada && sesionAprobada.sessionId) || planPrevio.session || `SESION_PSICO_${Date.now()}`,
+          codigoEmpresa: urlParams.get("token") || (ordenPendiente && ordenPendiente.codigoEmpresa) || (sesionAprobada && sesionAprobada.codigoEmpresa) || "",
           comprasAplicadasIds: [],
           validado: true
         };
 
         if (!Array.isArray(base.cargos) || base.cargos.length === 0) {
-          base.cargos = CARGOS_DEFAULT.map(c => ({ ...c, asignados: c.id === "conductor_brigada_forestal" ? 10 : 0 }));
+          base.cargos = CARGOS_DEFAULT.map(function (c) { return Object.assign({}, c, { asignados: c.id === "conductor_brigada_forestal" ? 10 : 0 }); });
         }
         if (!Array.isArray(base.comprasAplicadasIds)) {
           base.comprasAplicadasIds = [];
         }
+        asegurarEstructuraCompras(base);
 
         if (urlParams.get("empresa")) base.razonSocial = urlParams.get("empresa");
         if (urlParams.get("rutEmpresa")) base.rutEmpresa = urlParams.get("rutEmpresa");
@@ -1042,10 +1197,12 @@ function escaparHtml(str) {
         const cargoPreferido = urlParams.get("cargo") || "";
 
         const comprasCandidatas = [ordenPendiente, sesionAprobada, planPrevio].filter(Boolean);
-        comprasCandidatas.forEach(compra => {
+        comprasCandidatas.forEach(function (compra, idxCompra) {
           const compraId =
             compra.compraId ||
             compra.ordenId ||
+            compra.codigoCompra ||
+            compra.codigo_compra ||
             compra.sessionId ||
             compra.session ||
             compra.timestamp ||
@@ -1056,20 +1213,21 @@ function escaparHtml(str) {
             10
           ) || 0;
 
-          if (!compraId || base.comprasAplicadasIds.includes(compraId)) {
+          if (!compraId || base.comprasAplicadasIds.indexOf(compraId) !== -1) {
             return;
           }
 
+          const codCompra = extraerCodigoCompra(compra, `COMPRA_${String(compraId).slice(-6) || (idxCompra + 1)}`);
           const cargoCompra = compra.cargo || compra.cargoPrincipal || cargoPreferido || "";
 
           if (empresaGuardada && cuposNuevos > 0) {
             base.cuposTotal = (parseInt(base.cuposTotal, 10) || 0) + cuposNuevos;
 
             if (Array.isArray(compra.cargos) && compra.cargos.length > 0) {
-              compra.cargos.forEach(cNuevo => {
+              compra.cargos.forEach(function (cNuevo) {
                 const cant = parseInt(cNuevo.asignados ?? cNuevo.cupos ?? cNuevo.cantidad ?? 0, 10) || 0;
                 if (cant <= 0) return;
-                const existente = base.cargos.find(c => c.cargo === cNuevo.cargo || (cNuevo.id && c.id === cNuevo.id));
+                const existente = base.cargos.find(function (c) { return c.cargo === cNuevo.cargo || (cNuevo.id && c.id === cNuevo.id); });
                 if (existente) {
                   existente.asignados = (parseInt(existente.asignados, 10) || 0) + cant;
                 } else {
@@ -1081,8 +1239,8 @@ function escaparHtml(str) {
                 }
               });
             } else {
-              const cargoDestino = cargoCompra || base.cargos[0]?.cargo || "Conductor Brigada Forestal";
-              const existente = base.cargos.find(c => c.cargo === cargoDestino);
+              const cargoDestino = cargoCompra || (base.cargos[0] && base.cargos[0].cargo) || "Conductor Brigada Forestal";
+              const existente = base.cargos.find(function (c) { return c.cargo === cargoDestino; });
               if (existente) {
                 existente.asignados = (parseInt(existente.asignados, 10) || 0) + cuposNuevos;
               } else {
@@ -1096,27 +1254,31 @@ function escaparHtml(str) {
           } else if (!empresaGuardada && cuposNuevos > 0) {
             base.cuposTotal = cuposNuevos;
             if (Array.isArray(compra.cargos) && compra.cargos.length > 0) {
-              base.cargos = compra.cargos.map(c => ({
-                id: c.id || String(c.cargo || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
-                cargo: c.cargo,
-                asignados: parseInt(c.asignados ?? c.cupos ?? c.cantidad ?? 0, 10) || 0
-              }));
+              base.cargos = compra.cargos.map(function (c) {
+                return {
+                  id: c.id || String(c.cargo || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+                  cargo: c.cargo,
+                  asignados: parseInt(c.asignados ?? c.cupos ?? c.cantidad ?? 0, 10) || 0
+                };
+              });
             } else if (base.cargos.length > 0) {
               const cargoDestino = cargoCompra || base.cargos[0].cargo;
-              base.cargos = base.cargos.map(c => c.cargo === cargoDestino ? { ...c, asignados: cuposNuevos } : c);
+              base.cargos = base.cargos.map(function (c) { return c.cargo === cargoDestino ? Object.assign({}, c, { asignados: cuposNuevos }) : c; });
             }
           }
 
+          registrarCompraEnLotes(base, codCompra, cuposNuevos, compra.cargos || [], cargoCompra);
           base.comprasAplicadasIds.push(compraId);
         });
 
         const cuposUrl = parseInt(urlParams.get("cupos") || "", 10);
-        const compraUrlId = urlParams.get("compraId") || urlParams.get("ordenId");
+        const compraUrlId = urlParams.get("compraId") || urlParams.get("ordenId") || urlParams.get("codigoCompra");
         if (Number.isFinite(cuposUrl) && cuposUrl > 0) {
-          if (compraUrlId && !base.comprasAplicadasIds.includes(compraUrlId)) {
+          const codUrl = extraerCodigoCompra({ codigoCompra: compraUrlId }, `COMPRA_URL_${cuposUrl}`);
+          if (compraUrlId && base.comprasAplicadasIds.indexOf(compraUrlId) === -1) {
             base.cuposTotal = (parseInt(base.cuposTotal, 10) || 0) + cuposUrl;
-            const cargoUrl = urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Brigada Forestal";
-            const existente = base.cargos.find(c => c.cargo === cargoUrl);
+            const cargoUrl = urlParams.get("cargo") || (base.cargos[0] && base.cargos[0].cargo) || "Conductor Brigada Forestal";
+            const existente = base.cargos.find(function (c) { return c.cargo === cargoUrl; });
             if (existente) {
               existente.asignados = (parseInt(existente.asignados, 10) || 0) + cuposUrl;
             } else {
@@ -1126,11 +1288,14 @@ function escaparHtml(str) {
                 asignados: cuposUrl
               });
             }
+            registrarCompraEnLotes(base, codUrl, cuposUrl, [], cargoUrl);
             base.comprasAplicadasIds.push(compraUrlId);
           } else if (!empresaGuardada) {
             base.cuposTotal = cuposUrl;
-            const cargoUrl = urlParams.get("cargo") || base.cargos[0]?.cargo || "Conductor Brigada Forestal";
-            base.cargos = base.cargos.map(c => c.cargo === cargoUrl ? { ...c, asignados: cuposUrl } : c);
+            const cargoUrl = urlParams.get("cargo") || (base.cargos[0] && base.cargos[0].cargo) || "Conductor Brigada Forestal";
+            base.cargos = base.cargos.map(function (c) { return c.cargo === cargoUrl ? Object.assign({}, c, { asignados: cuposUrl }) : c; });
+            base.comprasLotes = [];
+            registrarCompraEnLotes(base, codUrl, cuposUrl, [], cargoUrl);
           }
         }
 
@@ -1141,6 +1306,9 @@ function escaparHtml(str) {
       }
 
       const empresaData = construirEstadoConsolidadoConsola();
+      const rutEmpresaLimpio = limpiarRut(empresaData.rutEmpresa || "");
+
+      let codigoCompraSeleccionado = urlParams.get("codigoCompra") || "TODAS";
 
       const linkComprarMas = document.getElementById("btnComprarMasEvaluaciones");
       if (linkComprarMas) {
@@ -1153,8 +1321,9 @@ function escaparHtml(str) {
         linkComprarMas.href = `index.html?${paramsCompra.toString()}`;
       }
 
-      async function esperarClienteSupabase(maxIntentos = 10) {
-        for (let i = 0; i < maxIntentos; i++) {
+      async function esperarClienteSupabase(maxIntentos) {
+        const intentos = maxIntentos || 10;
+        for (let i = 0; i < intentos; i++) {
           if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
             return window.SmkSupabaseTelemetry.client;
           }
@@ -1162,7 +1331,7 @@ function escaparHtml(str) {
           if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
             return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
           }
-          await new Promise(r => setTimeout(r, 120));
+          await new Promise(function (r) { setTimeout(r, 120); });
         }
         return null;
       }
@@ -1175,23 +1344,35 @@ function escaparHtml(str) {
         return sessionId ? `${cRut}|${sessionId}` : cRut;
       }
 
+      function perteneceAEmpresaActual(reg) {
+        if (!rutEmpresaLimpio) return true;
+        const rutRegEmp = limpiarRut((reg && (reg.rutEmpresa || reg.rut_empresa || reg.empresaRut)) || "");
+        if (rutRegEmp) return rutRegEmp === rutEmpresaLimpio;
+        const empFilaNorm = String((reg && (reg.empresa || reg.company_id)) || "").trim().toLowerCase();
+        const empresaActualNorm = String(empresaData.razonSocial || "").trim().toLowerCase();
+        return Boolean(empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm);
+      }
+
       function fusionarEmisionesRemotasEnNomina(filas) {
         if (!Array.isArray(filas) || filas.length === 0) return;
 
         const empresaActualNorm = String(empresaData.razonSocial || "").trim().toLowerCase();
         const sesionEmpresaActual = String(empresaData.sessionId || "").trim();
+        const compraDefault = (empresaData.comprasLotes && empresaData.comprasLotes[0] && empresaData.comprasLotes[0].codigoCompra) || "COMPRA_INICIAL";
 
-        filas.forEach(f => {
+        filas.forEach(function (f) {
           const modCode = String(f.module_code || "").toUpperCase();
           if (modCode !== "EMISION_ENLACE_TRABAJADOR") return;
 
           const m = f.metrics || {};
+          const rutEmpFila = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
           const empFilaNorm = String(f.company_id || "").trim().toLowerCase();
           const sesEmpFila = String(m.empresa_session_id || "").trim();
 
           const coincideEmpresa =
-            (sesionEmpresaActual && sesEmpFila && sesEmpFila === sesionEmpresaActual) ||
-            (empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm && empresaActualNorm !== "empresa mandante");
+            (rutEmpresaLimpio && rutEmpFila && rutEmpFila === rutEmpresaLimpio) ||
+            (!rutEmpresaLimpio && sesionEmpresaActual && sesEmpFila && sesEmpFila === sesionEmpresaActual) ||
+            (!rutEmpresaLimpio && empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm && empresaActualNorm !== "empresa mandante");
 
           if (!coincideEmpresa) return;
 
@@ -1200,18 +1381,23 @@ function escaparHtml(str) {
           if (!cRut) return;
 
           const sessionId = String(m.session_id || m.session || `SESION_PSICO_${cRut}_REMOTO`);
-          const yaExiste = nomina.some(r =>
-            r.sessionId === sessionId ||
-            (m.token && r.token === m.token) ||
-            (limpiarRut(r.rut) === cRut && Math.abs(new Date(f.created_at || 0).getTime() - (r.tsEmision || 0)) < 5000)
-          );
+          const codCompraFila = extraerCodigoCompra(m, compraDefault);
+          const yaExiste = nomina.some(function (r) {
+            return (
+              r.sessionId === sessionId ||
+              (m.token && r.token === m.token) ||
+              (limpiarRut(r.rut) === cRut && Math.abs(new Date(f.created_at || 0).getTime() - (r.tsEmision || 0)) < 5000)
+            );
+          });
 
           if (!yaExiste) {
             const reqHdv = Boolean(m.requiere_hdv);
             nomina.push({
               token: m.token || `SMK-PSICO-${cRut.slice(0, 6)}-REM`,
-              sessionId,
+              sessionId: sessionId,
               empresaSessionId: sesEmpFila || sesionEmpresaActual,
+              rutEmpresa: formatearRutChileno(rutEmpFila || empresaData.rutEmpresa) || empresaData.rutEmpresa || "",
+              codigoCompra: codCompraFila,
               nombre: f.evaluated_name || m.nombre || "Trabajador Evaluado",
               rut: formatearRutChileno(rutRaw) || rutRaw,
               cargo: m.cargo || "Perfil Operacional",
@@ -1247,13 +1433,14 @@ function escaparHtml(str) {
         }
 
         try {
-          const { data: filas, error } = await sb
+          const resp = await sb
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
             .limit(300);
 
-          if (error || !Array.isArray(filas)) {
+          const filas = resp && resp.data;
+          if ((resp && resp.error) || !Array.isArray(filas)) {
             if (pillEl) {
               pillEl.className = "live-pill local";
               pillEl.textContent = "● Sincronización Local Activa";
@@ -1269,11 +1456,11 @@ function escaparHtml(str) {
           fusionarEmisionesRemotasEnNomina(filas);
 
           const mapa = {};
-          nomina.forEach(reg => {
+          nomina.forEach(function (reg) {
             const cRut = limpiarRut(reg.rut);
             if (!cRut) return;
 
-            const coinciden = filas.filter(f => {
+            const coinciden = filas.filter(function (f) {
               const fRut = limpiarRut(f.evaluated_rut);
               if (fRut !== cRut) return false;
               const m = f.metrics || {};
@@ -1288,19 +1475,19 @@ function escaparHtml(str) {
               let riesgoPct = null;
               let verificadoRemoto = false;
 
-              coinciden.forEach(f => {
+              coinciden.forEach(function (f) {
                 const modCode = String(f.module_code || "").toUpperCase();
                 const m = f.metrics || {};
-                if (modCode.includes("VERIFIC") || modCode.includes("BIOMETR") || modCode.includes("INICIO_SESION")) {
+                if (modCode.indexOf("VERIFIC") !== -1 || modCode.indexOf("BIOMETR") !== -1 || modCode.indexOf("INICIO_SESION") !== -1) {
                   verificadoRemoto = true;
                 }
-                if (modCode.includes("REACT")) modulosDetectados.add("reactimetro");
-                if (modCode.includes("PALANCA") || modCode.includes("BIMANUAL")) modulosDetectados.add("palancas");
-                if (modCode.includes("PUNTEO") || modCode.includes("LAHY")) modulosDetectados.add("punteo");
-                if (modCode.includes("PVT") || modCode.includes("VIGILANCIA") || modCode.includes("FATIGA")) modulosDetectados.add("pvt");
-                if (modCode.includes("CARGA_DUAL") || modCode.includes("CARGADUAL")) modulosDetectados.add("cargadual");
-                if (modCode.includes("CUESTIONARIO") || modCode.includes("FACTORES") || modCode.includes("INFORME_PSICO") || modCode.includes("INFORME_PERICIAL")) {
-                  if (modCode.includes("INFORME")) modulosDetectados.add("informe");
+                if (modCode.indexOf("REACT") !== -1) modulosDetectados.add("reactimetro");
+                if (modCode.indexOf("PALANCA") !== -1 || modCode.indexOf("BIMANUAL") !== -1) modulosDetectados.add("palancas");
+                if (modCode.indexOf("PUNTEO") !== -1 || modCode.indexOf("LAHY") !== -1) modulosDetectados.add("punteo");
+                if (modCode.indexOf("PVT") !== -1 || modCode.indexOf("VIGILANCIA") !== -1 || modCode.indexOf("FATIGA") !== -1) modulosDetectados.add("pvt");
+                if (modCode.indexOf("CARGA_DUAL") !== -1 || modCode.indexOf("CARGADUAL") !== -1) modulosDetectados.add("cargadual");
+                if (modCode.indexOf("CUESTIONARIO") !== -1 || modCode.indexOf("FACTORES") !== -1 || modCode.indexOf("INFORME_PSICO") !== -1 || modCode.indexOf("INFORME_PERICIAL") !== -1) {
+                  if (modCode.indexOf("INFORME") !== -1) modulosDetectados.add("informe");
                   else modulosDetectados.add("cuestionario");
                   if (m.dictamen) dictamen = m.dictamen;
                   if (m.folio) folio = m.folio;
@@ -1311,10 +1498,10 @@ function escaparHtml(str) {
               const key = claveTrabajador(reg.rut, reg.sessionId);
               mapa[key] = {
                 modulosCount: modulosDetectados.size,
-                dictamen,
-                folio,
-                riesgoPct,
-                verificadoRemoto,
+                dictamen: dictamen,
+                folio: folio,
+                riesgoPct: riesgoPct,
+                verificadoRemoto: verificadoRemoto,
                 eventosCount: coinciden.length
               };
             }
@@ -1340,7 +1527,7 @@ function escaparHtml(str) {
             .on(
               "postgres_changes",
               { event: "*", schema: "public", table: "evaluaciones_pro_b2b" },
-              () => {
+              function () {
                 sincronizarTiempoReal(true);
               }
             )
@@ -1348,7 +1535,8 @@ function escaparHtml(str) {
         } catch (_e) {}
       }
 
-      async function registrarTelemetriaConsola(moduleCode, evaluatedRut, evaluatedName, modalityCode, metrics = {}) {
+      async function registrarTelemetriaConsola(moduleCode, evaluatedRut, evaluatedName, modalityCode, metrics) {
+        const met = metrics || {};
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
             company_id: empresaData.razonSocial || "CONSOLA_EMPRESA",
@@ -1357,12 +1545,13 @@ function escaparHtml(str) {
             evaluated_name: evaluatedName || empresaData.razonSocial || "",
             module_code: moduleCode,
             modality_code: modalityCode || "CONSOLA_B2B",
-            metrics: {
+            metrics: Object.assign({
               empresa_session_id: empresaData.sessionId,
+              rut_empresa: rutEmpresaLimpio || empresaData.rutEmpresa || "",
+              codigo_compra: codigoCompraSeleccionado !== "TODAS" ? codigoCompraSeleccionado : ((empresaData.comprasLotes && empresaData.comprasLotes[0] && empresaData.comprasLotes[0].codigoCompra) || "COMPRA_INICIAL"),
               cupos_total: empresaData.cuposTotal,
-              compras_aplicadas: empresaData.comprasAplicadasIds.length,
-              ...metrics
-            },
+              compras_aplicadas: empresaData.comprasAplicadasIds.length
+            }, met),
             integrity_hash: "SHA256_CONSOLA_EMPRESA_OK",
             is_valid_test: true
           });
@@ -1376,6 +1565,20 @@ function escaparHtml(str) {
 
       function guardarNomina() {
         localStorage.setItem(STORAGE_NOMINA_KEY, JSON.stringify(nomina));
+      }
+
+      function obtenerNominaEmpresa() {
+        const compraDefault = (empresaData.comprasLotes && empresaData.comprasLotes[0] && empresaData.comprasLotes[0].codigoCompra) || "COMPRA_INICIAL";
+        return nomina
+          .filter(function (reg) { return perteneceAEmpresaActual(reg); })
+          .map(function (reg) {
+            const cod = extraerCodigoCompra(reg, compraDefault);
+            if (!reg.codigoCompra || !reg.rutEmpresa) {
+              reg.codigoCompra = cod;
+              if (!reg.rutEmpresa && empresaData.rutEmpresa) reg.rutEmpresa = empresaData.rutEmpresa;
+            }
+            return reg;
+          });
       }
 
       function persistirHdvEnSesion(reg) {
@@ -1398,6 +1601,8 @@ function escaparHtml(str) {
             nombre: reg.nombre,
             cargo: reg.cargo,
             empresa: empresaData.razonSocial,
+            rutEmpresa: empresaData.rutEmpresa,
+            codigoCompra: reg.codigoCompra,
             estado: reg.estado || "RECIBIDO",
             hdv: hdvPayload
           });
@@ -1417,39 +1622,100 @@ function escaparHtml(str) {
         return window.location.href.substring(0, window.location.href.lastIndexOf("/") + 1);
       }
 
-      function obtenerCuposCargoDisponibles(cargoNombre) {
-        const libresGlobales = Math.max(0, empresaData.cuposTotal - nomina.length);
+      function obtenerLotePorCodigo(codCompra) {
+        if (!codCompra || codCompra === "TODAS") return null;
+        return (empresaData.comprasLotes || []).find(function (l) { return l.codigoCompra === codCompra; }) || null;
+      }
+
+      function obtenerCuposCargoDisponibles(cargoNombre, codCompra) {
+        const compraEval = codCompra || codigoCompraSeleccionado;
+        const nominaEmp = obtenerNominaEmpresa();
+        const lote = obtenerLotePorCodigo(compraEval);
+
+        if (lote) {
+          const emitidosLote = nominaEmp.filter(function (r) { return extraerCodigoCompra(r, "") === lote.codigoCompra; });
+          const libresLote = Math.max(0, (parseInt(lote.cupos, 10) || 0) - emitidosLote.length);
+          if (libresLote <= 0) return 0;
+
+          const cLote = (lote.cargos || []).find(function (c) { return c.cargo === cargoNombre; });
+          if (cLote && (parseInt(cLote.asignados, 10) || 0) > 0) {
+            const usadosCargoLote = emitidosLote.filter(function (r) { return r.cargo === cargoNombre; }).length;
+            return Math.max(0, Math.min(libresLote, (parseInt(cLote.asignados, 10) || 0) - usadosCargoLote));
+          }
+          return libresLote;
+        }
+
+        const libresGlobales = Math.max(0, empresaData.cuposTotal - nominaEmp.length);
         if (libresGlobales <= 0) return 0;
 
-        const cObj = (empresaData.cargos || []).find(c => c.cargo === cargoNombre);
+        const cObj = (empresaData.cargos || []).find(function (c) { return c.cargo === cargoNombre; });
         if (cObj && (cObj.asignados || 0) > 0) {
-          const usadosCargo = nomina.filter(r => r.cargo === cargoNombre).length;
+          const usadosCargo = nominaEmp.filter(function (r) { return r.cargo === cargoNombre; }).length;
           return Math.max(0, Math.min(libresGlobales, (cObj.asignados || 0) - usadosCargo));
         }
         return libresGlobales;
       }
 
+      function renderizarSelectorCodigosCompra() {
+        const selCompra = document.getElementById("selCodigoCompra");
+        const pillsCompra = document.getElementById("pillsCodigosCompra");
+        const nominaEmp = obtenerNominaEmpresa();
+        const lotes = empresaData.comprasLotes || [];
+
+        const opcionesValidas = new Set(["TODAS"].concat(lotes.map(function (l) { return l.codigoCompra; })));
+        if (!opcionesValidas.has(codigoCompraSeleccionado)) {
+          codigoCompraSeleccionado = "TODAS";
+        }
+
+        selCompra.innerHTML = `<option value="TODAS">Todas las compras (${nominaEmp.length}/${empresaData.cuposTotal} usados · RUT ${rutEmpresaLimpio || "EMPRESA"})</option>`;
+        pillsCompra.innerHTML = "";
+
+        lotes.forEach(function (lote) {
+          const emitidosLote = nominaEmp.filter(function (r) { return extraerCodigoCompra(r, "") === lote.codigoCompra; }).length;
+          const totalLote = parseInt(lote.cupos, 10) || 0;
+          const dispLote = Math.max(0, totalLote - emitidosLote);
+
+          const opt = document.createElement("option");
+          opt.value = lote.codigoCompra;
+          opt.textContent = `${lote.codigoCompra} (${dispLote}/${totalLote} disp.)`;
+          selCompra.appendChild(opt);
+
+          const pill = document.createElement("span");
+          pill.className = "compra-pill";
+          pill.innerHTML = `${escaparHtml(lote.codigoCompra)}: <strong>${dispLote}/${totalLote}</strong> disp.`;
+          pillsCompra.appendChild(pill);
+        });
+
+        selCompra.value = codigoCompraSeleccionado;
+      }
+
       function renderizarSelectorCargos() {
         reconciliarCuposCargosConBolsa(empresaData);
+        renderizarSelectorCodigosCompra();
 
         const sel = document.getElementById("inpCargoTrabajador");
         const chipsCont = document.getElementById("chipsCargosContratados");
         const valorPrevio = sel.value;
+        const loteActivo = obtenerLotePorCodigo(codigoCompraSeleccionado);
 
-        const cargosConCupo = (empresaData.cargos || []).filter(c => (c.asignados || 0) > 0);
+        const baseCargos = loteActivo && Array.isArray(loteActivo.cargos) && loteActivo.cargos.length > 0
+          ? loteActivo.cargos
+          : (empresaData.cargos || []);
+
+        const cargosConCupo = baseCargos.filter(function (c) { return (c.asignados || 0) > 0; });
         const listaCargos = cargosConCupo.length > 0 ? cargosConCupo : CARGOS_DEFAULT;
 
         sel.innerHTML = "";
         chipsCont.innerHTML = "";
 
-        listaCargos.forEach(c => {
-          const restantesCargo = obtenerCuposCargoDisponibles(c.cargo);
+        listaCargos.forEach(function (c) {
+          const restantesCargo = obtenerCuposCargoDisponibles(c.cargo, codigoCompraSeleccionado);
 
           const opt = document.createElement("option");
           opt.value = c.cargo;
           opt.textContent = c.asignados > 0
-            ? `${c.cargo} (${restantesCargo} de ${c.asignados} disp.)`
-            : `${c.cargo} (${restantesCargo} bolsa disp.)`;
+            ? `${c.cargo} (${restantesCargo} de ${c.asignados} disp.${loteActivo ? " · " + loteActivo.codigoCompra : ""})`
+            : `${c.cargo} (${restantesCargo} disp.)`;
           if (restantesCargo <= 0) {
             opt.disabled = true;
           }
@@ -1463,10 +1729,11 @@ function escaparHtml(str) {
           }
         });
 
-        if (valorPrevio && Array.from(sel.options).some(o => o.value === valorPrevio && !o.disabled)) {
+        const opcionesArr = Array.from(sel.options);
+        if (valorPrevio && opcionesArr.some(function (o) { return o.value === valorPrevio && !o.disabled; })) {
           sel.value = valorPrevio;
         } else {
-          const primeraHabilitada = Array.from(sel.options).find(o => !o.disabled);
+          const primeraHabilitada = opcionesArr.find(function (o) { return !o.disabled; });
           if (primeraHabilitada) sel.value = primeraHabilitada.value;
         }
       }
@@ -1482,7 +1749,8 @@ function escaparHtml(str) {
           nombre: reg.nombre,
           cargo: reg.cargo,
           empresa: empresaData.razonSocial,
-          rutEmpresa: empresaData.rutEmpresa,
+          rutEmpresa: reg.rutEmpresa || empresaData.rutEmpresa,
+          codigoCompra: reg.codigoCompra || "",
           correo_apr: empresaData.correoApr,
           nueva_evaluacion: "1",
           hdv_req: reg.requiereHdv ? "1" : "0"
@@ -1510,6 +1778,8 @@ function escaparHtml(str) {
           nombre: reg.nombre,
           cargo: reg.cargo,
           empresa: empresaData.razonSocial,
+          rutEmpresa: reg.rutEmpresa || empresaData.rutEmpresa,
+          codigoCompra: reg.codigoCompra || "",
           correo_apr: empresaData.correoApr,
           hdv_req: reg.requiereHdv ? "1" : "0"
         });
@@ -1530,12 +1800,14 @@ function escaparHtml(str) {
         const infLocal = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
         const folio = (det && det.folio) || (infLocal && infLocal.sessionId === reg.sessionId && infLocal.folio) || reg.ultimoFolio || reg.token;
         const params = new URLSearchParams({
-          folio,
+          folio: folio,
           session: reg.sessionId,
           rut: reg.rut,
           nombre: reg.nombre,
           cargo: reg.cargo,
           empresa: empresaData.razonSocial,
+          rutEmpresa: reg.rutEmpresa || empresaData.rutEmpresa,
+          codigoCompra: reg.codigoCompra || "",
           correo_apr: empresaData.correoApr,
           estado: (det && det.estadoResumen) || (infLocal && infLocal.sessionId === reg.sessionId && infLocal.estado) || "APROBADO",
           vigenciaMeses: String((det && det.vigenciaMeses) || (infLocal && infLocal.sessionId === reg.sessionId && infLocal.vigenciaMeses) || 12),
@@ -1549,8 +1821,8 @@ function escaparHtml(str) {
         const asunto = encodeURIComponent(`Evaluación Psicosensométrica · ${empresaData.razonSocial}`);
         const cuerpo = encodeURIComponent(
           `Hola ${reg.nombre},\n\n` +
-          `Sensometrika te ha asignado tu evaluación psicosensométrica para el cargo "${reg.cargo}" en ${empresaData.razonSocial}.\n` +
-          `HDV requerida: ${reg.requiereHdv ? "Sí (" + (reg.hdv?.estado || "Pendiente") + ")" : "No"}.\n\n` +
+          `Sensometrika te ha asignado tu evaluación psicosensométrica para el cargo "${reg.cargo}" en ${empresaData.razonSocial}${reg.codigoCompra ? " (Código compra: " + reg.codigoCompra + ")" : ""}.\n` +
+          `HDV requerida: ${reg.requiereHdv ? "Sí (" + ((reg.hdv && reg.hdv.estado) || "Pendiente") + ")" : "No"}.\n\n` +
           `Enlace único: ${enlace}\n` +
           `Token: ${reg.token}\n\n` +
           `Soporte: contacto@sensometrika.com`
@@ -1566,12 +1838,12 @@ function escaparHtml(str) {
         const estadoCore = SyncCore ? SyncCore.leerEstadoConsolidado(reg.rut, sId) : null;
         const hdvCore = SyncCore ? SyncCore.leerHdvConsolidado(reg.rut, sId, reg.hdv) : reg.hdv;
         if (hdvCore && reg.requiereHdv) {
-          reg.hdv = { ...(reg.hdv || {}), ...hdvCore };
+          reg.hdv = Object.assign({}, reg.hdv || {}, hdvCore);
         }
 
         const modulosDetectadosSet = new Set();
         const rendidosBase = parseSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`), {});
-        Object.keys(rendidosBase).forEach(k => {
+        Object.keys(rendidosBase).forEach(function (k) {
           if (rendidosBase[k] === true) modulosDetectadosSet.add(k);
         });
 
@@ -1579,13 +1851,13 @@ function escaparHtml(str) {
           const prefijoSesion = `smk_psicosensometrico_${cRut}_`;
           for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
-            if (!k || !k.startsWith(prefijoSesion) || !k.includes(sId)) continue;
-            if (k.endsWith("_modulos_rendidos")) {
+            if (!k || k.indexOf(prefijoSesion) !== 0 || k.indexOf(sId) === -1) continue;
+            if (k.slice(-17) === "_modulos_rendidos") {
               const mapaScope = parseSafe(localStorage.getItem(k), {});
-              Object.keys(mapaScope).forEach(mId => {
+              Object.keys(mapaScope).forEach(function (mId) {
                 if (mapaScope[mId] === true) modulosDetectadosSet.add(mId);
               });
-            } else if (k.includes("_modulo_")) {
+            } else if (k.indexOf("_modulo_") !== -1) {
               const objMod = parseSafe(localStorage.getItem(k), null);
               if (objMod && (objMod.completado === true || objMod.estado === "completado" || objMod.estado === "EJECUTADO")) {
                 const parteMod = k.split("_modulo_")[1];
@@ -1635,13 +1907,22 @@ function escaparHtml(str) {
         const folio = (estadoCore && estadoCore.folio) || (infPorSession && infPorSession.folio) || (remoto && remoto.folio) || reg.ultimoFolio || null;
         const estadoResumen = (estadoCore && estadoCore.estadoResumen) || (infPorSession && infPorSession.estado) || null;
         const vigenciaMeses = (estadoCore && estadoCore.vigenciaMeses) || (infPorSession && infPorSession.vigenciaMeses) || null;
-        const riesgoPct = (typeof estadoCore?.pctRiesgoEvaluacion === "number"
+        const riesgoPct = (typeof (estadoCore && estadoCore.pctRiesgoEvaluacion) === "number"
           ? estadoCore.pctRiesgoEvaluacion
-          : (typeof infPorSession?.pctRiesgoEvaluacion === "number"
+          : (typeof (infPorSession && infPorSession.pctRiesgoEvaluacion) === "number"
             ? infPorSession.pctRiesgoEvaluacion
             : (remoto && typeof remoto.riesgoPct === "number" ? remoto.riesgoPct : null)));
 
-        return { estado, modulosCount, dictamen, folio, estadoResumen, vigenciaMeses, riesgoPct, informeListo };
+        return {
+          estado: estado,
+          modulosCount: modulosCount,
+          dictamen: dictamen,
+          folio: folio,
+          estadoResumen: estadoResumen,
+          vigenciaMeses: vigenciaMeses,
+          riesgoPct: riesgoPct,
+          informeListo: informeListo
+        };
       }
 
       async function despacharCorreoTrabajador(reg) {
@@ -1669,9 +1950,11 @@ function escaparHtml(str) {
               rutTrabajador: reg.rut,
               cargo: reg.cargo,
               empresa: empresaData.razonSocial,
+              rutEmpresa: reg.rutEmpresa || empresaData.rutEmpresa,
+              codigoCompra: reg.codigoCompra || "",
               sessionId: reg.sessionId,
               token: reg.token,
-              enlace,
+              enlace: enlace,
               subject: asunto,
               text: texto
             })
@@ -1717,6 +2000,7 @@ function escaparHtml(str) {
             token: reg.token,
             session_id: reg.sessionId,
             cargo: reg.cargo,
+            codigo_compra: reg.codigoCompra || "",
             requiere_hdv: Boolean(reg.requiereHdv),
             correo_apr: empresaData.correoApr
           }
@@ -1748,9 +2032,9 @@ function escaparHtml(str) {
 
       function copiarTexto(texto, tituloModal, cuerpoModal) {
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(texto).then(() => {
+          navigator.clipboard.writeText(texto).then(function () {
             mostrarModal(tituloModal, cuerpoModal);
-          }).catch(() => {
+          }).catch(function () {
             mostrarModal(tituloModal, `${cuerpoModal}<br><br><code style="font-size:0.72rem;word-break:break-all;color:#38bdf8;">${escaparHtml(texto)}</code>`);
           });
         } else {
@@ -1785,25 +2069,36 @@ function escaparHtml(str) {
         document.getElementById("boxEnlaceGenerado").style.display = "flex";
       }
 
-      function actualizarBannerBolsa(libres, emitidos, ejecutadosCount) {
+      function actualizarBannerBolsa(libres, emitidos, ejecutadosCount, loteActivo) {
         const tituloEl = document.getElementById("lblTituloEstadoBolsa");
         const detalleEl = document.getElementById("lblDetalleEstadoBolsa");
         const nombreEmp = String(empresaData.razonSocial || "EMPRESA MANDANTE").toUpperCase();
+        const etiquetaRut = rutEmpresaLimpio ? ` · RUT ${formatearRutChileno(rutEmpresaLimpio)}` : "";
+
+        if (loteActivo) {
+          const usadosLote = obtenerNominaEmpresa().filter(function (r) { return extraerCodigoCompra(r, "") === loteActivo.codigoCompra; }).length;
+          const totalLote = parseInt(loteActivo.cupos, 10) || 0;
+          const dispLote = Math.max(0, totalLote - usadosLote);
+          tituloEl.textContent = `Consola Psicosensométrica · ${nombreEmp}${etiquetaRut} · Compra ${loteActivo.codigoCompra}`;
+          detalleEl.textContent = `Bolsa unificada RUT: ${libres}/${empresaData.cuposTotal} cupos libres (${ejecutadosCount} informes/ejecutados). En código ${loteActivo.codigoCompra}: ${dispLote} de ${totalLote} disponibles.`;
+          return;
+        }
 
         if (libres === 0) {
-          tituloEl.textContent = `Consola Psicosensométrica · Bolsa Agotada (${nombreEmp})`;
+          tituloEl.textContent = `Consola Psicosensométrica · Bolsa Agotada (${nombreEmp}${etiquetaRut})`;
           detalleEl.textContent = `Has utilizado los ${empresaData.cuposTotal} cupos psicosensométricos contratados (${ejecutadosCount} con informe/ejecutados). Compra más evaluaciones para emitir nuevos enlaces.`;
         } else {
-          tituloEl.textContent = `Consola Psicosensométrica de Empresa · ${nombreEmp}`;
+          tituloEl.textContent = `Consola Psicosensométrica de Empresa · ${nombreEmp}${etiquetaRut}`;
           detalleEl.textContent = `Estado actual: ${libres} cupos disponibles de ${empresaData.cuposTotal} contratados (${emitidos} emitidos · ${ejecutadosCount} ejecutados/informes). Si compras más evaluaciones, se sumarán automáticamente a esta misma bolsa.`;
         }
       }
 
-      function renderizarTodo(forzar = false) {
+      function renderizarTodo(forzar) {
+        const nominaEmp = obtenerNominaEmpresa();
         let ejecutadosCount = 0;
         const detallesPorToken = {};
 
-        nomina.forEach(reg => {
+        nominaEmp.forEach(function (reg) {
           const det = obtenerDetalleProgresoTrabajador(reg);
           reg.estado = det.estado;
           reg.informeListo = det.informeListo;
@@ -1818,17 +2113,21 @@ function escaparHtml(str) {
         });
 
         const snapshotActual = JSON.stringify({
-          filtroActual,
+          filtroActual: filtroActual,
+          codigoCompraSeleccionado: codigoCompraSeleccionado,
           cuposTotal: empresaData.cuposTotal,
-          nomina: nomina.map(r => ({
-            token: r.token,
-            estado: r.estado,
-            informeListo: r.informeListo,
-            hdv: r.hdv,
-            correoEnviado: r.correoEnviado,
-            canalCorreo: r.canalCorreo,
-            det: detallesPorToken[r.token]
-          }))
+          nomina: nominaEmp.map(function (r) {
+            return {
+              token: r.token,
+              codigoCompra: r.codigoCompra,
+              estado: r.estado,
+              informeListo: r.informeListo,
+              hdv: r.hdv,
+              correoEnviado: r.correoEnviado,
+              canalCorreo: r.canalCorreo,
+              det: detallesPorToken[r.token]
+            };
+          })
         });
 
         if (!forzar && snapshotActual === ultimoSnapshotRender) {
@@ -1839,36 +2138,52 @@ function escaparHtml(str) {
 
         renderizarSelectorCargos();
 
-        const emitidos = nomina.length;
+        const loteActivo = obtenerLotePorCodigo(codigoCompraSeleccionado);
+        const emitidos = nominaEmp.length;
         const libres = Math.max(0, empresaData.cuposTotal - emitidos);
 
-        actualizarBannerBolsa(libres, emitidos, ejecutadosCount);
+        const emitidosVista = loteActivo
+          ? nominaEmp.filter(function (r) { return extraerCodigoCompra(r, "") === loteActivo.codigoCompra; }).length
+          : emitidos;
+        const totalVista = loteActivo ? (parseInt(loteActivo.cupos, 10) || 0) : empresaData.cuposTotal;
+        const libresVista = Math.max(0, totalVista - emitidosVista);
 
-        document.getElementById("kpiEmpresa").textContent = String(empresaData.razonSocial || "EMPRESA MANDANTE").toUpperCase();
+        actualizarBannerBolsa(libres, emitidos, ejecutadosCount, loteActivo);
+
+        const etiquetaEmp = String(empresaData.razonSocial || "EMPRESA MANDANTE").toUpperCase();
+        document.getElementById("kpiEmpresa").textContent = rutEmpresaLimpio
+          ? `${etiquetaEmp} (${formatearRutChileno(rutEmpresaLimpio)})`
+          : etiquetaEmp;
         const elLibres = document.getElementById("kpiCuposLibres");
-        elLibres.textContent = `${libres} / ${empresaData.cuposTotal}`;
-        elLibres.className = libres > 0 ? "kpi-val green" : "kpi-val red";
-        document.getElementById("kpiEmitidos").textContent = String(emitidos);
+        elLibres.textContent = `${libresVista} / ${totalVista}`;
+        elLibres.className = libresVista > 0 ? "kpi-val green" : "kpi-val red";
+        document.getElementById("kpiEmitidos").textContent = String(emitidosVista);
         document.getElementById("kpiEjecutados").textContent = String(ejecutadosCount);
 
         const btnSubmit = document.getElementById("btnGenerarEnviar");
         const avisoCupo = document.getElementById("lblCupoAviso");
-        if (libres <= 0) {
+        if (libresVista <= 0) {
           btnSubmit.disabled = true;
-          btnSubmit.textContent = "Cupo de la Empresa Agotado (0 Disponibles)";
-          avisoCupo.textContent = "Sin cupos disponibles en la bolsa";
+          btnSubmit.textContent = loteActivo
+            ? `Cupos Agotados en ${loteActivo.codigoCompra}`
+            : "Cupo de la Empresa Agotado (0 Disponibles)";
+          avisoCupo.textContent = "Sin cupos disponibles en la selección actual";
           avisoCupo.style.color = "#f87171";
         } else {
           btnSubmit.disabled = false;
           btnSubmit.textContent = "📧 Generar Enlace Único y Enviar por Correo (sensometrika.com)";
-          avisoCupo.textContent = `${libres} cupos disponibles en consola`;
+          avisoCupo.textContent = `${libresVista} cupos disponibles${loteActivo ? " en " + loteActivo.codigoCompra : " en bolsa RUT"}`;
           avisoCupo.style.color = "#34d399";
         }
 
         const tbody = document.getElementById("tbodyNomina");
         tbody.innerHTML = "";
 
-        const filtrados = nomina.filter(reg => filtroActual === "TODOS" || reg.estado === filtroActual);
+        const filtrados = nominaEmp.filter(function (reg) {
+          const pasaEstado = filtroActual === "TODOS" || reg.estado === filtroActual;
+          const pasaCompra = !loteActivo || extraerCodigoCompra(reg, "") === loteActivo.codigoCompra;
+          return pasaEstado && pasaCompra;
+        });
 
         if (filtrados.length === 0) {
           tbody.innerHTML = `
@@ -1881,7 +2196,7 @@ function escaparHtml(str) {
           return;
         }
 
-        filtrados.forEach(reg => {
+        filtrados.forEach(function (reg) {
           const det = detallesPorToken[reg.token] || { estado: reg.estado, modulosCount: 0, dictamen: null, folio: null, riesgoPct: null, informeListo: false };
           const urlTrabajador = construirEnlaceTrabajador(reg);
           const urlInforme = construirEnlaceInforme(reg);
@@ -1902,14 +2217,18 @@ function escaparHtml(str) {
           const correoTexto = reg.canalCorreo || (correoOk ? "Enviado (sensometrika.com)" : "Pendiente / Reintentar");
 
           const hdvBadge = reg.requiereHdv
-            ? `<span style="display:block;font-size:0.66rem;color:${reg.hdv?.estado === "PENDIENTE_CARGA" ? "#fbbf24" : "#34d399"};margin-top:3px;">HDV: ${escaparHtml(reg.hdv?.estado || "PENDIENTE_CARGA")}${reg.hdv?.archivoNombre ? ` · ${escaparHtml(reg.hdv.archivoNombre)}` : ""}</span>`
+            ? `<span style="display:block;font-size:0.66rem;color:${(reg.hdv && reg.hdv.estado) === "PENDIENTE_CARGA" ? "#fbbf24" : "#34d399"};margin-top:3px;">HDV: ${escaparHtml((reg.hdv && reg.hdv.estado) || "PENDIENTE_CARGA")}${(reg.hdv && reg.hdv.archivoNombre) ? " · " + escaparHtml(reg.hdv.archivoNombre) : ""}</span>`
             : `<span style="display:block;font-size:0.66rem;color:var(--text-muted);margin-top:3px;">HDV: No aplica</span>`;
+
+          const compraBadge = reg.codigoCompra
+            ? `<span style="display:block;font-size:0.65rem;color:var(--text-secondary);margin-top:2px;">Compra: <strong>${escaparHtml(reg.codigoCompra)}</strong></span>`
+            : "";
 
           const progresoHtml = `
             <div class="resumen-progreso">
-              <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.riesgoPct === "number" ? ` · Riesgo: <strong>${det.riesgoPct}%</strong>` : ""}</span>
-              ${det.folio ? `<span>Folio: <strong>${escaparHtml(det.folio)}</strong></span>` : ""}
-              ${det.dictamen ? `<span>Dictamen: <strong>${escaparHtml(det.dictamen)}</strong></span>` : `<span>${det.informeListo ? "Informe disponible" : "En seguimiento"}</span>`}
+              <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.riesgoPct === "number" ? " · Riesgo: <strong>" + det.riesgoPct + "%</strong>" : ""}</span>
+              ${det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
+              ${det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.informeListo ? "Informe disponible" : "En seguimiento") + "</span>"}
             </div>
           `;
 
@@ -1928,6 +2247,7 @@ function escaparHtml(str) {
             </td>
             <td>
               <span style="color:var(--accent-cyan); font-weight:700;">${escaparHtml(reg.cargo)}</span>
+              ${compraBadge}
               ${hdvBadge}
             </td>
             <td>${progresoHtml}</td>
@@ -1951,8 +2271,8 @@ function escaparHtml(str) {
           tbody.appendChild(tr);
         });
 
-        tbody.querySelectorAll("[data-copy]").forEach(btn => {
-          btn.addEventListener("click", () => {
+        tbody.querySelectorAll("[data-copy]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
             copiarTexto(
               btn.getAttribute("data-copy"),
               "Enlace Único Copiado 📋",
@@ -1961,10 +2281,10 @@ function escaparHtml(str) {
           });
         });
 
-        tbody.querySelectorAll("[data-reenviar]").forEach(btn => {
-          btn.addEventListener("click", async () => {
+        tbody.querySelectorAll("[data-reenviar]").forEach(function (btn) {
+          btn.addEventListener("click", async function () {
             const tok = btn.getAttribute("data-reenviar");
-            const reg = nomina.find(r => r.token === tok);
+            const reg = nomina.find(function (r) { return r.token === tok; });
             if (!reg) return;
             const res = await despacharCorreoTrabajador(reg);
             renderizarTodo(true);
@@ -1983,28 +2303,38 @@ function escaparHtml(str) {
         });
       }
 
-      async function sincronizarTiempoReal(forzarRender = false) {
+      async function sincronizarTiempoReal(forzarRender) {
         nomina = parseSafe(localStorage.getItem(STORAGE_NOMINA_KEY), nomina);
         await hidratarResultadosTiempoRealDesdeSupabase();
-        renderizarTodo(forzarRender);
+        renderizarTodo(Boolean(forzarRender));
       }
+
+      document.getElementById("selCodigoCompra").addEventListener("change", function (e) {
+        codigoCompraSeleccionado = e.target.value;
+        renderizarTodo(true);
+      });
 
       const rutInput = document.getElementById("inpRutTrabajador");
       if (rutInput) {
-        rutInput.addEventListener("input", (e) => {
+        rutInput.addEventListener("input", function (e) {
           const formateado = formatearRutChileno(e.target.value);
           e.target.value = formateado;
           const pos = formateado.length;
-          requestAnimationFrame(() => e.target.setSelectionRange(pos, pos));
+          requestAnimationFrame(function () { e.target.setSelectionRange(pos, pos); });
         });
       }
 
-      document.getElementById("formEmitirTrabajador").addEventListener("submit", async (e) => {
+      document.getElementById("formEmitirTrabajador").addEventListener("submit", async function (e) {
         e.preventDefault();
 
-        const libres = Math.max(0, empresaData.cuposTotal - nomina.length);
+        const nominaEmp = obtenerNominaEmpresa();
+        const loteActivo = obtenerLotePorCodigo(codigoCompraSeleccionado);
+        const libres = loteActivo
+          ? Math.max(0, (parseInt(loteActivo.cupos, 10) || 0) - nominaEmp.filter(function (r) { return extraerCodigoCompra(r, "") === loteActivo.codigoCompra; }).length)
+          : Math.max(0, empresaData.cuposTotal - nominaEmp.length);
+
         if (libres <= 0) {
-          mostrarModal("Cupo Agotado", "Se han completado todos los cupos disponibles de la bolsa de la empresa.");
+          mostrarModal("Cupo Agotado", "Se han completado todos los cupos disponibles para la selección actual.");
           return;
         }
 
@@ -2015,14 +2345,20 @@ function escaparHtml(str) {
         const correo = document.getElementById("inpCorreoTrabajador").value.trim();
         const telefono = document.getElementById("inpTelefonoTrabajador").value.trim();
 
-        const dispCargo = obtenerCuposCargoDisponibles(cargo);
+        const dispCargo = obtenerCuposCargoDisponibles(cargo, codigoCompraSeleccionado);
         if (dispCargo <= 0) {
           mostrarModal("Cupo del Cargo Agotado", `No quedan cupos disponibles para el perfil <strong>${escaparHtml(cargo)}</strong>.`);
           return;
         }
 
         const cRut = limpiarRut(rut);
-        const { token, sessionId } = ConsolaPsicoTokenEngine.prepararTokenNuevo(cRut);
+        const tokenData = ConsolaPsicoTokenEngine.prepararTokenNuevo(cRut);
+        const token = tokenData.token;
+        const sessionId = tokenData.sessionId;
+
+        const codCompraAsignado = loteActivo
+          ? loteActivo.codigoCompra
+          : ((empresaData.comprasLotes && empresaData.comprasLotes[0] && empresaData.comprasLotes[0].codigoCompra) || "COMPRA_INICIAL");
 
         const hdvEstadoVal = document.getElementById("selHdvEstado").value;
         const hdvAnotsRaw = document.getElementById("inpHdvAnotaciones").value;
@@ -2034,19 +2370,21 @@ function escaparHtml(str) {
           requerido: true,
           estado: hdvEstadoVal,
           anotaciones: hdvAnotsNum,
-          archivoNombre: archivoHdvCargado?.nombre || "",
-          fechaCarga: archivoHdvCargado?.fechaCarga || new Date().toLocaleString("es-CL", { hour12: false })
+          archivoNombre: (archivoHdvCargado && archivoHdvCargado.nombre) || "",
+          fechaCarga: (archivoHdvCargado && archivoHdvCargado.fechaCarga) || new Date().toLocaleString("es-CL", { hour12: false })
         } : null;
 
         const nuevoReg = {
-          token,
-          sessionId,
+          token: token,
+          sessionId: sessionId,
           empresaSessionId: empresaData.sessionId,
-          nombre,
-          rut,
-          cargo,
-          correo,
-          telefono,
+          rutEmpresa: empresaData.rutEmpresa || "",
+          codigoCompra: codCompraAsignado,
+          nombre: nombre,
+          rut: rut,
+          cargo: cargo,
+          correo: correo,
+          telefono: telefono,
           requiereHdv: requiereHdvConsola,
           hdv: hdvObj,
           estado: "RECIBIDO",
@@ -2068,19 +2406,20 @@ function escaparHtml(str) {
           nombre,
           "CONSOLA_B2B",
           {
-            token,
+            token: token,
             session_id: sessionId,
-            cargo,
+            cargo: cargo,
+            codigo_compra: codCompraAsignado,
             correo_trabajador: correo,
-            telefono,
+            telefono: telefono,
             requiere_hdv: requiereHdvConsola,
             hdv_estado: hdvObj ? hdvObj.estado : "NO_APLICA",
             hdv_anotaciones: hdvObj ? hdvObj.anotaciones : null,
             hdv_archivo: hdvObj ? hdvObj.archivoNombre : "",
             correo_enviado: resCorreo.ok,
             correo_error: resCorreo.error || null,
-            cupos_emitidos: nomina.length,
-            cupos_disponibles: Math.max(0, empresaData.cuposTotal - nomina.length)
+            cupos_emitidos: obtenerNominaEmpresa().length,
+            cupos_disponibles: Math.max(0, empresaData.cuposTotal - obtenerNominaEmpresa().length)
           }
         );
 
@@ -2093,23 +2432,23 @@ function escaparHtml(str) {
         if (resCorreo.ok) {
           mostrarModal(
             "Enlace Único Emitido y Enviado ✓",
-            `Se generó el enlace para <strong>${escaparHtml(nombre)}</strong> (${escaparHtml(rut)}) y se envió el correo a <strong>${escaparHtml(correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
+            `Se generó el enlace para <strong>${escaparHtml(nombre)}</strong> (${escaparHtml(rut)}) bajo código <strong>${escaparHtml(codCompraAsignado)}</strong> y se envió el correo a <strong>${escaparHtml(correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
           );
         } else {
           mostrarModal(
             "Enlace Generado · Correo Pendiente ⚠",
-            `Se generó el enlace para <strong>${escaparHtml(nombre)}</strong> y se descontó <strong>1 cupo</strong>, pero el correo automático no se confirmó (${escaparHtml(resCorreo.error)}). Puedes reenviarlo desde la nómina o usar <strong>Mailto / WA</strong>.`
+            `Se generó el enlace para <strong>${escaparHtml(nombre)}</strong> (código <strong>${escaparHtml(codCompraAsignado)}</strong>) y se descontó <strong>1 cupo</strong>, pero el correo automático no se confirmó (${escaparHtml(resCorreo.error)}). Puedes reenviarlo desde la nómina o usar <strong>Mailto / WA</strong>.`
           );
         }
       });
 
-      document.getElementById("btnCopiarActual").addEventListener("click", () => {
+      document.getElementById("btnCopiarActual").addEventListener("click", function () {
         const val = document.getElementById("txtEnlaceUnico").value;
         if (!val) return;
         copiarTexto(val, "Enlace Copiado 📋", "El enlace único del trabajador fue copiado al portapapeles.");
       });
 
-      document.getElementById("btnReenviarCorreoActual").addEventListener("click", async () => {
+      document.getElementById("btnReenviarCorreoActual").addEventListener("click", async function () {
         if (!ultimoRegistroActual) return;
         const res = await despacharCorreoTrabajador(ultimoRegistroActual);
         await registrarTelemetriaConsola(
@@ -2120,6 +2459,7 @@ function escaparHtml(str) {
           {
             token: ultimoRegistroActual.token,
             session_id: ultimoRegistroActual.sessionId,
+            codigo_compra: ultimoRegistroActual.codigoCompra || "",
             correo_trabajador: ultimoRegistroActual.correo,
             correo_enviado: res.ok,
             correo_error: res.error || null
@@ -2139,26 +2479,26 @@ function escaparHtml(str) {
         }
       });
 
-      document.getElementById("btnSincronizarAhora").addEventListener("click", async () => {
+      document.getElementById("btnSincronizarAhora").addEventListener("click", async function () {
         await sincronizarTiempoReal(true);
       });
 
-      document.querySelectorAll(".pill-filter").forEach(pill => {
-        pill.addEventListener("click", () => {
-          document.querySelectorAll(".pill-filter").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".pill-filter").forEach(function (pill) {
+        pill.addEventListener("click", function () {
+          document.querySelectorAll(".pill-filter").forEach(function (p) { p.classList.remove("active"); });
           pill.classList.add("active");
           filtroActual = pill.getAttribute("data-filtro");
           renderizarTodo(true);
         });
       });
 
-      window.addEventListener("storage", () => {
+      window.addEventListener("storage", function () {
         nomina = parseSafe(localStorage.getItem(STORAGE_NOMINA_KEY), nomina);
         renderizarTodo(false);
       });
 
       suscribirRealtimeSupabase();
-      setInterval(() => sincronizarTiempoReal(false), 3000);
+      setInterval(function () { sincronizarTiempoReal(false); }, 3000);
 
       renderizarTodo(true);
       sincronizarTiempoReal(true);
