@@ -726,6 +726,12 @@
       );
       const runScope = `${cleanRut || "SINRUT"}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
+      const scopesCheckpoint = Array.from(new Set([
+        sessionId,
+        runScope,
+        `b2b_DEFAULT_${sanitizarParteClave(sessionId)}`
+      ].filter(Boolean)));
+
       const clavePostInformeDirecta = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_post_informe`;
       const claveBloqueadoDirecta = `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_bloqueado`;
       const clavePostInformeScoped = `smk_psicosensometrico_${runScope}_post_informe`;
@@ -811,6 +817,132 @@
         || idSesionConfirmado.cupos
         || (usrPsicoCoincide ? usrPsico.cupos : "")
         || "";
+
+      /* =====================================================================
+         CAPTURA DE BIOMETRÍA CP2 (INTERMEDIO) Y CP3 (CIERRE) POR AVANCE
+         ===================================================================== */
+      let capturaBioEnCurso = false;
+
+      function existeCheckpointEnSesion(num) {
+        const hito = `cp${num}`;
+        const rKey = cleanRut || "SINRUT";
+        return scopesCheckpoint.some((sc) =>
+          Boolean(localStorage.getItem(`sensometrika_cp_${rKey}_${sc}_${hito}`)) ||
+          Boolean(localStorage.getItem(`smk_psicosensometrico_${rKey}_${sc}_${hito}`))
+        );
+      }
+
+      async function capturarFotoCamaraRapida() {
+        const videoExistente = document.querySelector("video");
+        if (videoExistente && videoExistente.videoWidth > 0 && videoExistente.videoHeight > 0) {
+          const canvas = document.createElement("canvas");
+          canvas.width = videoExistente.videoWidth;
+          canvas.height = videoExistente.videoHeight;
+          canvas.getContext("2d").drawImage(videoExistente, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL("image/jpeg", 0.8);
+        }
+
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          return null;
+        }
+
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false
+          });
+          const tempVideo = document.createElement("video");
+          tempVideo.muted = true;
+          tempVideo.playsInline = true;
+          tempVideo.srcObject = stream;
+          await tempVideo.play();
+
+          await new Promise((resolve) => {
+            if (tempVideo.videoWidth > 0 && tempVideo.videoHeight > 0) {
+              resolve();
+              return;
+            }
+            const onReady = () => {
+              tempVideo.removeEventListener("loadedmetadata", onReady);
+              resolve();
+            };
+            tempVideo.addEventListener("loadedmetadata", onReady);
+            setTimeout(resolve, 600);
+          });
+
+          if (!tempVideo.videoWidth || !tempVideo.videoHeight) return null;
+
+          const canvas = document.createElement("canvas");
+          canvas.width = tempVideo.videoWidth;
+          canvas.height = tempVideo.videoHeight;
+          canvas.getContext("2d").drawImage(tempVideo, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL("image/jpeg", 0.8);
+        } catch (_err) {
+          return null;
+        } finally {
+          if (stream && typeof stream.getTracks === "function") {
+            stream.getTracks().forEach((track) => track.stop());
+          }
+        }
+      }
+
+      async function grabarCheckpointSesion(num, motivoAvance) {
+        if (num !== 2 && num !== 3) return false;
+        if (existeCheckpointEnSesion(num)) return true;
+
+        const dataUrl = await capturarFotoCamaraRapida();
+        if (!dataUrl) return false;
+
+        const hito = `cp${num}`;
+        const rKey = cleanRut || "SINRUT";
+        const ahora = new Date();
+        const registro = {
+          checkpoint: hito,
+          imagen: dataUrl,
+          timestamp: ahora.toLocaleString("es-CL", { hour12: false }),
+          fechaISO: ahora.toISOString(),
+          session: sessionId,
+          rut: fallbackRut,
+          perfilCargo,
+          motivo: motivoAvance || ""
+        };
+
+        for (const sc of scopesCheckpoint) {
+          try {
+            localStorage.setItem(`sensometrika_cp_${rKey}_${sc}_${hito}`, JSON.stringify(registro));
+            localStorage.setItem(`smk_psicosensometrico_${rKey}_${sc}_${hito}`, JSON.stringify(registro));
+          } catch (_e) {}
+        }
+
+        const sesObj = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
+        if (!sesObj.session || sesObj.session === sessionId) {
+          sesObj.session = sessionId;
+          sesObj.checkpoints = sesObj.checkpoints && typeof sesObj.checkpoints === "object" ? sesObj.checkpoints : {};
+          sesObj.checkpoints[hito] = registro;
+          try {
+            localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesObj));
+          } catch (_e) {}
+        }
+
+        return true;
+      }
+
+      async function procesarBiometriaPorAvance(hechos, total, cerrandoSesion = false) {
+        if (capturaBioEnCurso || !total || total <= 0) return;
+        capturaBioEnCurso = true;
+        try {
+          const proporcion = hechos / total;
+          if (proporcion >= 0.5 && !existeCheckpointEnSesion(2)) {
+            await grabarCheckpointSesion(2, `avance_${hechos}_${total}`);
+          }
+          if ((cerrandoSesion || hechos >= total) && !existeCheckpointEnSesion(3)) {
+            await grabarCheckpointSesion(3, cerrandoSesion ? "cierre_sesion" : `completo_${hechos}_${total}`);
+          }
+        } finally {
+          capturaBioEnCurso = false;
+        }
+      }
 
       const claveHdvSesion = SyncCore && typeof SyncCore.claveHdvTrabajador === "function"
         ? SyncCore.claveHdvTrabajador(cleanRut, sessionId)
@@ -1103,6 +1235,9 @@
 
       const completadosCount = estadosModulos.filter(m => m.quemado).length;
       const todosCompletados = completadosCount >= totalRequeridos;
+
+      // Evalúa CP2 al llegar al >= 50% de avance y CP3 si ya alcanzó el total
+      procesarBiometriaPorAvance(completadosCount, totalRequeridos, false);
 
       const listaEl = document.getElementById("listaModulos");
       listaEl.innerHTML = estadosModulos.map(m => {
@@ -1452,11 +1587,13 @@
 
       btnInforme.addEventListener("click", async () => {
         if (sesionCerradaPostInforme) {
+          await procesarBiometriaPorAvance(completadosCount, totalRequeridos, true);
           window.location.href = construirUrlDestinoTrabajador();
           return;
         }
         if (!todosCompletados || !tieneRespaldoHdvValido()) return;
 
+        await procesarBiometriaPorAvance(completadosCount, totalRequeridos, true);
         await enviarInformeAutomaticoEncargado();
 
         localStorage.setItem(clavePostInformeDirecta, "true");
