@@ -759,6 +759,7 @@
           <div class="meta-item"><span>Entorno Evaluativo</span><strong id="metaEntorno">PSICOSENSOMÉTRICO CERRADO</strong></div>
           <div class="meta-item"><span>Biometría / Checkpoints</span><strong id="metaBioResumen">--</strong></div>
           <div class="meta-item"><span>Latencia Equipo (5 Toques)</span><strong id="metaLatenciaEquipo">--</strong></div>
+          <div class="meta-item"><span>Hoja de Vida (HDV)</span><strong id="metaHdvResumen">--</strong></div>
           <div class="meta-item"><span>Vigencia Asignada</span><strong id="metaVigenciaDetalle">--</strong></div>
           <div class="meta-item" style="grid-column: span 2;"><span>Encargado / Destino</span><strong id="metaEncargado">--</strong></div>
         </div>
@@ -790,14 +791,14 @@
       </section>
 
       <section class="section-card">
-        <div class="section-title">4. Factores Humanos (Test) + Matriz de Cruce Test ↔ Módulos</div>
+        <div class="section-title">4. Factores Humanos (Test) + HDV + Matriz de Cruce Test ↔ Módulos</div>
         <div class="meta-grid" id="gridDimensiones"></div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Dimensión Test</th>
-                <th>Módulo Telemétrico Cruzado</th>
+                <th>Dimensión / Antecedente</th>
+                <th>Módulo Telemétrico / Respaldo</th>
                 <th>Diagnóstico de Cruce</th>
                 <th>Acción para Bajar el %</th>
               </tr>
@@ -819,7 +820,7 @@
             </div>
             <div class="hash-code" id="lblHashIntegridad">SHA256-PENDIENTE</div>
             <div class="legal-box">
-              <strong>Encuadre Pericial, Vigencia y Prevención:</strong> Este informe consolida los registros biométricos de sesión, telemetría psicosensométrica y autoevaluación conductual capturados dentro del entorno cerrado Psicosensométrico de Sensometrika con fines preventivos, de control operacional y respaldo documental. La vigencia de validación es asignada automáticamente por el simulador (6 meses / 180 días o 1 año / 365 días) según el dictamen, cobertura, factores humanos y criterio del plan/perfil evaluado. No constituye diagnóstico clínico, examen médico ocupacional ni certificación oficial de autoridad competente.
+              <strong>Encuadre Pericial, Vigencia y Prevención:</strong> Este informe consolida los registros biométricos de sesión, telemetría psicosensométrica, autoevaluación conductual y antecedentes de Hoja de Vida del Conductor (HDV) capturados dentro del entorno cerrado Psicosensométrico de Sensometrika con fines preventivos, de control operacional y respaldo documental. La vigencia de validación es asignada automáticamente por el simulador (6 meses / 180 días o 1 año / 365 días) según el dictamen, cobertura, factores humanos, HDV y criterio del plan/perfil evaluado. No constituye diagnóstico clínico, examen médico ocupacional ni certificación oficial de autoridad competente.
             </div>
           </div>
         </div>
@@ -974,12 +975,8 @@
 
       function tieneRespaldoHdv() {
         if (!requiereHdv) return true;
-        if (hdvEstadoParam && hdvEstadoParam !== "PENDIENTE_CARGA") {
-          return true;
-        }
-        if (hdvPendParam === "0") {
-          return true;
-        }
+        if (hdvEstadoParam && hdvEstadoParam !== "PENDIENTE_CARGA") return true;
+        if (hdvPendParam === "0") return true;
         if (hdvPendParam === "1") return false;
         if (!hdvGuardado) return false;
         const tieneAdj = Array.isArray(hdvGuardado.adjuntos) && hdvGuardado.adjuntos.length > 0;
@@ -990,6 +987,70 @@
       }
 
       const hdvPendienteBloqueo = Boolean(requiereHdv && !tieneRespaldoHdv());
+
+      function analizarHdvPericial() {
+        if (!requiereHdv && !hdvGuardado) {
+          return {
+            aplica: false,
+            estado: "NO_APLICA",
+            resumenCorto: "No requerida para el cargo",
+            detalle: "El perfil evaluado no exige carga de Hoja de Vida del Conductor.",
+            alertaCritica: false,
+            observacion: false,
+            aporteRiesgo: 0
+          };
+        }
+        if (hdvPendienteBloqueo) {
+          return {
+            aplica: true,
+            estado: "PENDIENTE_CARGA",
+            resumenCorto: "Pendiente de archivo",
+            detalle: "HDV obligatoria sin respaldo documental cargado.",
+            alertaCritica: true,
+            observacion: true,
+            aporteRiesgo: 15
+          };
+        }
+        const estadoNorm = String(hdvGuardado?.estado || hdvEstadoParam || "SIN_ANOTACIONES").toUpperCase();
+        const archivoNom = hdvGuardado?.archivoNombre || urlParams.get("hdv_archivo") || "Respaldo registrado";
+        const grav = Number(hdvGuardado?.infraccionesGravisimas || 0);
+        const grv = Number(hdvGuardado?.infraccionesGraves || 0);
+
+        if (grav > 0 || estadoNorm === "RECHAZADA_HDV") {
+          return {
+            aplica: true,
+            estado: estadoNorm,
+            resumenCorto: `Infracciones gravísimas (${grav})`,
+            detalle: `HDV (${archivoNom}) registra infracciones gravísimas; requiere revisión pericial estricta.`,
+            alertaCritica: true,
+            observacion: true,
+            aporteRiesgo: 14
+          };
+        }
+        if (estadoNorm === "CON_ANOTACIONES" || grv > 0) {
+          return {
+            aplica: true,
+            estado: "CON_ANOTACIONES",
+            resumenCorto: `Con anotaciones (${archivoNom})`,
+            detalle: `HDV (${archivoNom}) cargada con anotaciones viales; considerar en supervisión preventiva.`,
+            alertaCritica: false,
+            observacion: true,
+            aporteRiesgo: 6
+          };
+        }
+        return {
+          aplica: true,
+          estado: "SIN_ANOTACIONES",
+          resumenCorto: `Sin anotaciones (${archivoNom})`,
+          detalle: `HDV (${archivoNom}) verificada sin anotaciones viales registradas.`,
+          alertaCritica: false,
+          observacion: false,
+          aporteRiesgo: 0
+        };
+      }
+
+      const hdvAnalisis = analizarHdvPericial();
+      document.getElementById("metaHdvResumen").textContent = hdvAnalisis.resumenCorto;
 
       if (esModoInvite && inviteIdParam && !hdvPendienteBloqueo) {
         try {
@@ -1015,20 +1076,21 @@
         return planTexto.includes("semestral") || planTexto.includes("6m") || planTexto.includes("6_meses") || planTexto.includes("basico") || planTexto.includes("básico");
       }
 
-      function calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos, alertaTest, pctRiesgoEvaluacion, esModoInvite, sesionCerradaEnMenu }) {
+      function calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos, alertaTest, hdvObservada, pctRiesgoEvaluacion, esModoInvite, sesionCerradaEnMenu }) {
         if (esModoInvite) {
           return { meses: 12, dias: 365, motivo: "Asignación automática (vista demo ejecutiva)" };
         }
-        if ((!bateriaCompleta && !sesionCerradaEnMenu) || tieneAlertasModulos || alertaTest || pctRiesgoEvaluacion > 35 || planPrefiereSemestral()) {
+        if ((!bateriaCompleta && !sesionCerradaEnMenu) || tieneAlertasModulos || alertaTest || hdvObservada || pctRiesgoEvaluacion > 35 || planPrefiereSemestral()) {
           let motivo = "Asignación automática semestral";
           if (!bateriaCompleta && !sesionCerradaEnMenu) motivo = "Asignación automática (6m): evaluación parcial o pendiente de cierre";
+          else if (hdvObservada) motivo = "Asignación automática (6m): observaciones/antecedentes en Hoja de Vida (HDV)";
           else if (tieneAlertasModulos) motivo = "Asignación automática (6m): observaciones en módulos telemétricos";
           else if (alertaTest) motivo = "Asignación automática (6m): alerta o inconsistencia en test conductual";
           else if (pctRiesgoEvaluacion > 35) motivo = `Asignación automática (6m): índice de riesgo ${pctRiesgoEvaluacion}% (> 35%)`;
           else if (planPrefiereSemestral()) motivo = "Asignación automática (6m): política de plan semestral/básico";
           return { meses: 6, dias: 180, motivo };
         }
-        return { meses: 12, dias: 365, motivo: "Asignación automática anual: batería completa y riesgo dentro de rango" };
+        return { meses: 12, dias: 365, motivo: "Asignación automática anual: batería completa, HDV limpia y riesgo dentro de rango" };
       }
 
       function calcularFechasVigencia(fechaBaseDate, meses) {
@@ -1138,7 +1200,7 @@
       const puntData = leerModuloSesion("punteo");
       const vigData = leerModuloSesion("vigilancia");
       const dualData = leerModuloSesion("cargadual");
-      const testData = leerModuloSesion("test_factores") || leerModuloSesion("factores_humanos");
+      const testData = leerModuloSesion("test_factores") || leerModuloSesion("factores_humanos") || leerModuloSesion("test");
 
       function normalizarPerfilCargo(raw) {
         const p = String(raw || "").toLowerCase();
@@ -1177,12 +1239,8 @@
       function correspondeModuloAlPerfil(modId, perfilCodigo) {
         if (!perfilCodigo || perfilCodigo === "general") return true;
         const p = String(perfilCodigo).toLowerCase();
-        if (p === "supervisor") {
-          return modId === "vigilancia" || modId === "cargadual";
-        }
-        if (p === "brigadista") {
-          return modId === "reactimetro" || modId === "punteo" || modId === "vigilancia";
-        }
+        if (p === "supervisor") return modId === "vigilancia" || modId === "cargadual";
+        if (p === "brigadista") return modId === "reactimetro" || modId === "punteo" || modId === "vigilancia";
         return true;
       }
 
@@ -1249,40 +1307,57 @@
         return sesionesCandidatas.includes(objSes);
       }
 
+      function normalizarCheckpointEstricto(item, num) {
+        if (!item) return null;
+        if (typeof item === "string" && item.startsWith("data:image")) {
+          return { img: item, ts: `CP${num} · Registrado` };
+        }
+        if (typeof item === "object") {
+          if (item.checkpoint && String(item.checkpoint).toLowerCase() !== `cp${num}`) {
+            return null;
+          }
+          const imgStr = item.imagen || item.foto || item.dataUrl || item.src || "";
+          if (typeof imgStr === "string" && imgStr.startsWith("data:image")) {
+            const horaReal = item.timestamp || item.fecha || item.ts || item.hora || "";
+            return { img: imgStr, ts: horaReal || `CP${num} · Sin hora` };
+          }
+        }
+        return null;
+      }
+
       function buscarImagenCheckpoint(num) {
-        const candidatosEstrictoSesion = [];
+        const hito = `cp${num}`;
+        const candidatos = [];
+
         for (const rKey of rutCandidatos) {
           for (const scKey of scopesCandidatos) {
-            candidatosEstrictoSesion.push(
-              parseJsonSafe(localStorage.getItem(`sensometrika_cp_${rKey}_${scKey}_cp${num}`)),
-              parseJsonSafe(localStorage.getItem(`sensometrika_cp_palancas_${rKey}_${scKey}`)),
-              parseJsonSafe(localStorage.getItem(`sensometrika_foto_${rKey}_${scKey}`))
+            candidatos.push(
+              parseJsonSafe(localStorage.getItem(`sensometrika_cp_${rKey}_${scKey}_${hito}`)),
+              parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_${hito}`))
             );
+
+            if (num === 1) {
+              candidatos.push(
+                parseJsonSafe(localStorage.getItem(`sensometrika_foto_${rKey}_${scKey}`))
+              );
+            }
           }
         }
 
         if (esSessionActual(sesionObj)) {
-          candidatosEstrictoSesion.push(
-            sesionObj?.checkpoints?.[`cp${num}`],
-            sesionObj?.biometria?.[`cp${num}`]
+          candidatos.push(
+            sesionObj?.checkpoints?.[hito],
+            sesionObj?.biometria?.[hito]
           );
         }
 
         if (num === 1 && esSessionActual(identidadGuardada)) {
-          candidatosEstrictoSesion.push(identidadGuardada?.foto);
+          candidatos.push(identidadGuardada?.foto);
         }
 
-        for (const item of candidatosEstrictoSesion) {
-          if (!item) continue;
-          if (typeof item === "string" && item.startsWith("data:image")) {
-            return { img: item, ts: sesionObj?.[`cp${num}_ts`] || "Registrado en sesión" };
-          }
-          if (typeof item === "object") {
-            const imgStr = item.imagen || item.foto || item.dataUrl || item.src || "";
-            if (typeof imgStr === "string" && imgStr.startsWith("data:image")) {
-              return { img: imgStr, ts: item.timestamp || item.fecha || "Registrado en sesión" };
-            }
-          }
+        for (const item of candidatos) {
+          const res = normalizarCheckpointEstricto(item, num);
+          if (res) return res;
         }
 
         return null;
@@ -1317,6 +1392,7 @@
       const cp3 = buscarImagenCheckpoint(3);
       const firmaImg = buscarFirma();
       const cpsCapturados = [cp1, cp2, cp3].filter(Boolean).length;
+      const biometriaIntegra = Boolean((cp1 || cp2 || cp3) && firmaImg);
 
       function renderBioCard(etiqueta, registro, esFirma, hitoCodigo) {
         if (esFirma) {
@@ -1379,12 +1455,8 @@
         const aprobadoFlag = typeof d.aprobado === "boolean" ? d.aprobado : true;
 
         let riesgo = 0;
-        if (prec !== null) {
-          riesgo += Math.max(0, Math.min(20, Math.round((100 - prec) * 0.25)));
-        }
-        if (typeof promMs === "number" && promMs > 0) {
-          riesgo += Math.max(0, Math.min(12, Math.round((promMs - 280) / 35)));
-        }
+        if (prec !== null) riesgo += Math.max(0, Math.min(20, Math.round((100 - prec) * 0.25)));
+        if (typeof promMs === "number" && promMs > 0) riesgo += Math.max(0, Math.min(12, Math.round((promMs - 280) / 35)));
         riesgo += Math.min(15, antErrores * 3);
         if (!aprobadoFlag) riesgo += 8;
 
@@ -1614,7 +1686,7 @@
       ));
       const modulosCompletadosCount = listaModulos.filter(m => m.completado).length;
       const totalModulosCount = Math.max(1, modulosRequeridosPerfil.length);
-      const testMarcado = Boolean(dimsObj) || estaMarcadoEnSesion("test_factores") || estaMarcadoEnSesion("factores_humanos");
+      const testMarcado = Boolean(dimsObj) || estaMarcadoEnSesion("test_factores") || estaMarcadoEnSesion("factores_humanos") || estaMarcadoEnSesion("test");
       const pasosCompletos = modulosCompletadosCount + (testMarcado ? 1 : 0);
       const pasosTotales = totalModulosCount + 1;
       const pctCobertura = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
@@ -1632,9 +1704,10 @@
         : 0;
       const bioRiesgoPct = hayAlgunaEjecucion ? Math.max(0, (3 - cpsCapturados) * 4) : 0;
       const latenciaRiesgoPct = (hayAlgunaEjecucion && alertaLatenciaAlta) ? 6 : 0;
+      const hdvRiesgoPct = hayAlgunaEjecucion ? hdvAnalisis.aporteRiesgo : 0;
 
       const pctRiesgoEvaluacion = hayAlgunaEjecucion
-        ? Math.max(0, Math.min(100, Math.round(baseModulosPct * 0.45 + testRiesgoPct + bioRiesgoPct + latenciaRiesgoPct)))
+        ? Math.max(0, Math.min(100, Math.round(baseModulosPct * 0.45 + testRiesgoPct + bioRiesgoPct + latenciaRiesgoPct + hdvRiesgoPct)))
         : null;
       const indiceAptitudEvaluacion = pctRiesgoEvaluacion !== null ? (100 - pctRiesgoEvaluacion) : null;
 
@@ -1644,7 +1717,8 @@
           `[Suma Aporte Módulos (${baseModulosPct}%) × 0.45] + ` +
           `[Desviación Test D1–D4 (${testRiesgoPct}%)] + ` +
           `[Biometría ${cpsCapturados}/3 (${bioRiesgoPct}%)] + ` +
-          `[Latencia Equipo (${latenciaRiesgoPct}%)] · ` +
+          `[Latencia Equipo (${latenciaRiesgoPct}%)] + ` +
+          `[HDV (${hdvRiesgoPct}%)] · ` +
           `% Aptitud Operativa = 100% − % Riesgo (${indiceAptitudEvaluacion}%) · ` +
           `Cobertura Auditada (${etiquetaPerfilCargo(perfilCargoDetectado)}) = ${pasosCompletos}/${pasosTotales} etapas (${pctCobertura}%).`
         : `<strong>Sin evaluación ejecutada:</strong> los porcentajes y valores auditados se calculan una vez que se rinden los módulos y se completa el proceso.`;
@@ -1695,6 +1769,14 @@
               ? "Pendiente de ejecución."
               : "Contraste entre apego normativo/criterio del cargo y desempeño multitarea bajo carga dual."),
           accion: "Respetar la regla de discriminación auditiva (responder solo al estímulo válido) sin perder precisión en trayectoria."
+        },
+        {
+          dim: `HDV · Hoja de Vida (${hdvAnalisis.estado})`,
+          mod: hdvAnalisis.resumenCorto,
+          diag: hdvAnalisis.detalle,
+          accion: hdvAnalisis.alertaCritica
+            ? "Regularizar documento HDV y evaluar antecedentes de conducción antes de habilitar operación."
+            : "Mantener respaldo documental vigente y control preventivo de historial vial."
         }
       ];
 
@@ -1739,14 +1821,10 @@
           comoBajar: "Reiniciar el ritmo tras un roce sin forzar velocidad y sostener precisión sostenida en Punteo."
         },
         {
-          par: "Vigilancia PVT + Biometría ↔ D3 (Fatiga)",
+          par: "Vigilancia PVT + Biometría ↔ D3 + HDV",
           impacto: "Baja hasta -15% el riesgo",
-          analisis: mVig.completado
-            ? `Cruza lapsos/dispersión en Vigilancia (${mVig.principal}) y checkpoints (${cpsCapturados}/3) con fatiga en D3 (${d3Efectivo !== null ? d3Efectivo + "%" : "pendiente"}).`
-            : (mVig.noAplicaPerfil
-              ? `No corresponde al perfil ${etiquetaPerfilCargo(perfilCargoDetectado)}; se audita biometría (${cpsCapturados}/3) y D3 (${d3Efectivo !== null ? d3Efectivo + "%" : "pendiente"}).`
-              : "Pendiente de ejecución del módulo Vigilancia / Fatiga (PVT)."),
-          comoBajar: "Evaluar en condiciones de descanso adecuadas, reducir lapsos de atención y completar los 3 checkpoints."
+          analisis: `Cruza PVT (${mVig.completado ? mVig.principal : "pendiente"}), checkpoints (${cpsCapturados}/3), firma (${firmaImg ? "sí" : "no"}) y HDV (${hdvAnalisis.resumenCorto}) con fatiga D3 (${d3Efectivo !== null ? d3Efectivo + "%" : "pendiente"}).`,
+          comoBajar: "Evaluar en condiciones de descanso adecuadas, reducir lapsos de atención, completar biometría/firma y validar HDV."
         }
       ];
 
@@ -1763,10 +1841,12 @@
 
       const tieneAlertasModulos = listaModulos.some(m => m.alerta);
       const alertaTest = Boolean(testData?.validez?.alertaInconsistencia || testData?.inconsistenciaAlerta);
+      const hdvObservada = Boolean(hdvAnalisis.observacion || hdvAnalisis.alertaCritica);
       const vigenciaAuto = calcularVigenciaAutomatica({
         bateriaCompleta,
         tieneAlertasModulos,
         alertaTest,
+        hdvObservada,
         pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0,
         esModoInvite,
         sesionCerradaEnMenu
@@ -1775,7 +1855,7 @@
       const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
 
       const cruceNotes = [
-        `<strong>Perfil operativo auditado:</strong> ${etiquetaPerfilCargo(perfilCargoDetectado)} (${perfilCargoDetectado}) · <strong>Cobertura:</strong> ${pasosCompletos}/${pasosTotales} etapas (${pctCobertura}%).`,
+        `<strong>Perfil operativo auditado:</strong> ${etiquetaPerfilCargo(perfilCargoDetectado)} (${perfilCargoDetectado}) · <strong>Cobertura:</strong> ${pasosCompletos}/${pasosTotales} etapas (${pctCobertura}%) · <strong>HDV:</strong> ${hdvAnalisis.resumenCorto}.`,
         `<strong>Vigencia automática:</strong> ${vigenciaMeses === 6 ? "6 Meses (180 días)" : "1 Año (365 días)"} — ${vigenciaAuto.motivo}.`
       ];
       if (!hayAlgunaEjecucion) {
@@ -1851,20 +1931,31 @@
           dictTituloEl.textContent = dictamenTexto;
           dictDetEl.textContent = `Batería parcial (${modulosCompletadosCount}/${totalModulosCount} módulos${testMarcado ? " + test" : ""}). El informe final se consolidará al completar todas las etapas.`;
           syncEl.textContent = `En curso (${pasosCompletos}/${pasosTotales})`;
-        } else if (tieneAlertasModulos || alertaTest || (pctRiesgoEvaluacion ?? 0) > 35) {
+        } else if (hdvAnalisis.alertaCritica || !biometriaIntegra || (pctRiesgoEvaluacion ?? 0) >= 55) {
+          btnImprimir.disabled = false;
+          bannerEl.className = "dictamen-banner alerta";
+          dictamenTexto = `DICTAMEN PERICIAL NO APTO / REEVALUACIÓN — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}%`;
+          estadoResumenCorto = "NO APTO";
+          dictTituloEl.textContent = dictamenTexto;
+          dictDetEl.textContent = hdvAnalisis.alertaCritica
+            ? hdvAnalisis.detalle
+            : (!biometriaIntegra
+              ? "Inconsistencia o falta de captura biométrica/firma para validar la cadena de custodia."
+              : "Riesgo global elevado; requiere reevaluación psicosensométrica y control preventivo.");
+        } else if (tieneAlertasModulos || alertaTest || hdvObservada || (pctRiesgoEvaluacion ?? 0) > 25) {
           btnImprimir.disabled = false;
           bannerEl.className = "dictamen-banner observado";
           dictamenTexto = `DICTAMEN PERICIAL CON OBSERVACIONES — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}% · COBERTURA ${pctCobertura}%`;
           estadoResumenCorto = "CON OBSERVACIONES";
           dictTituloEl.textContent = dictamenTexto;
-          dictDetEl.textContent = "Se registran parámetros observados en telemetría, factores humanos o trazabilidad; aplicar las acciones de cruce reduce el % de riesgo.";
+          dictDetEl.textContent = "Se registran parámetros observados en telemetría, factores humanos o HDV; aplicar las acciones de cruce reduce el % de riesgo.";
         } else {
           btnImprimir.disabled = false;
           bannerEl.className = "dictamen-banner apto";
-          dictamenTexto = `DICTAMEN PERICIAL FAVORABLE — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}% · COBERTURA ${pctCobertura}%`;
+          dictamenTexto = `DICTAMEN PERICIAL FAVORABLE (APTO) — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}% · COBERTURA ${pctCobertura}%`;
           estadoResumenCorto = "APROBADO";
           dictTituloEl.textContent = dictamenTexto;
-          dictDetEl.textContent = "Batería cerrada dentro de rangos operativos sin observaciones críticas.";
+          dictDetEl.textContent = "Batería, biometría, factores humanos y HDV dentro de rangos operativos sin observaciones críticas.";
         }
       }
 
@@ -1944,6 +2035,7 @@
         nombre,
         perfilCargo: perfilCargoDetectado,
         hdvPendienteBloqueo,
+        hdvEstado: hdvAnalisis.estado,
         informeFinalizadoYListo,
         vigenciaMeses,
         vigenciaDias: fechasVig.dias,
@@ -1954,6 +2046,7 @@
         pctCobertura,
         latenciaEquipoMs,
         biometria: cpsCapturados,
+        firmaPresente: Boolean(firmaImg),
         modulos: listaModulos.map(m => ({ m: m.nombre, p: m.principal, e: m.errores, r: m.aporteRiesgo, c: m.completado })),
         testScore: (dimsObj || d3Efectivo !== null || d4Efectivo !== null || roEfectivo !== null)
           ? { d1: d1Score, d2: d2Score, d3: d3Efectivo, d4: d4Efectivo, ro: roEfectivo, vc: vcScore }
@@ -2013,6 +2106,7 @@
           vigenciaDias: fechasVig.dias,
           vigenciaMotivo: vigenciaAuto.motivo,
           fechaVencimiento: fechasVig.fechaVencimientoStr,
+          hdvEstado: hdvAnalisis.estado,
           hash: hashHex,
           urlValidacion: qrUrl,
           fechaEmision: fechasVig.fechaEmisionStr
@@ -2048,7 +2142,13 @@
         } else {
           (async function syncSupabaseYCorreo() {
             let estadoBase = "Respaldo local activo";
-            const aprobadoConsolidado = hayAlgunaEjecucion && !tieneAlertasModulos && !alertaTest && (pctRiesgoEvaluacion ?? 100) <= 35;
+            const aprobadoConsolidado = hayAlgunaEjecucion
+              && !hdvAnalisis.alertaCritica
+              && biometriaIntegra
+              && !tieneAlertasModulos
+              && !alertaTest
+              && !hdvObservada
+              && (pctRiesgoEvaluacion ?? 100) <= 25;
             const toquesPalancas = typeof palData?.toques === "number"
               ? palData.toques
               : (typeof palData?.contactos === "number"
@@ -2087,7 +2187,9 @@
                   pasos_totales: pasosTotales,
                   bateria_completa: bateriaCompleta,
                   biometria_checkpoints: cpsCapturados,
+                  firma_presente: Boolean(firmaImg),
                   latencia_equipo_ms: latenciaEquipoMs,
+                  hdv_estado: hdvAnalisis.estado,
                   reactimetro_ms: mReact.promMs ?? null,
                   palancas_toques: toquesPalancas,
                   punteo_pct: punteoValor,
@@ -2144,6 +2246,7 @@
               `- Cargo / Perfil: ${cargo} (${perfilCargoDetectado})\n` +
               `- Empresa: ${empresa}\n` +
               `- Folio / Sesión: ${folio} / ${sessionId}\n` +
+              `- HDV: ${hdvAnalisis.resumenCorto}\n` +
               `- Vigencia automática: ${vigenciaMeses} meses (${fechasVig.dias} días) · Vence: ${fechasVig.fechaVencimientoStr}\n` +
               `- Riesgo / Desviación: ${pctRiesgoEvaluacion}% · Aptitud: ${indiceAptitudEvaluacion}% · Cobertura: ${pctCobertura}%\n` +
               `- Dictamen: ${dictamenTexto}\n` +
