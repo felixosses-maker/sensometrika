@@ -542,6 +542,17 @@
 
   <script>
     (function () {
+      const RUTAS_MODULOS_RO = {
+        reactimetro: "modulos/ro_reactimetro.html",
+        anticipacion: "modulos/ro_anticipacion.html",
+        vigilancia: "modulos/ro_vigilancia.html",
+        impulsos: "modulos/impulsos.html",
+        palancas: "modulos/ro_palancas.html",
+        estereopsis: "modulos/ro_estereopsis.html",
+        punteo: "modulos/ro_punteo.html",
+        test_operacional: "modulos/test.html"
+      };
+
       const MODULO_IMPULSOS = {
         id: "impulsos",
         titulo: "Control de Impulsos (Go/No-Go)",
@@ -834,31 +845,34 @@
         document.getElementById("guiaPreviaRO").classList.remove("visible");
       };
 
-      async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
-        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
-            company_id: empresa,
-            evaluator_id: "MENU_RIESGO_OPERACIONAL",
-            evaluated_rut: rut,
-            evaluated_name: nombre,
-            module_code: moduleCode,
-            modality_code: "RIESGO_OPERACIONAL_B2B",
-            metrics: {
-              session_id: sessionId,
-              session_trabajador: sessionId,
-              token_trabajador: token || null,
-              rut_empresa: rutEmpresa || null,
-              codigo_compra: codigoCompra || null,
-              invite_id: inviteIdParam || null,
-              mode: modeParam || "b2b",
-              cargo_slug: cargoSlug,
-              cargo_titulo: cfgCargo.titulo,
-              ...metrics
-            },
-            integrity_hash: "SHA256_MENU_RO_OK",
-            is_valid_test: isValid
-          });
-        }
+      function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
+        try {
+          if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+            const p = window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+              company_id: empresa,
+              evaluator_id: "MENU_RIESGO_OPERACIONAL",
+              evaluated_rut: rut,
+              evaluated_name: nombre,
+              module_code: moduleCode,
+              modality_code: "RIESGO_OPERACIONAL_B2B",
+              metrics: {
+                session_id: sessionId,
+                session_trabajador: sessionId,
+                token_trabajador: token || null,
+                rut_empresa: rutEmpresa || null,
+                codigo_compra: codigoCompra || null,
+                invite_id: inviteIdParam || null,
+                mode: modeParam || "b2b",
+                cargo_slug: cargoSlug,
+                cargo_titulo: cfgCargo.titulo,
+                ...metrics
+              },
+              integrity_hash: "SHA256_MENU_RO_OK",
+              is_valid_test: isValid
+            });
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          }
+        } catch (_e) {}
       }
 
       const logoImg = document.getElementById("logoSensometrikaImg");
@@ -927,6 +941,10 @@
         return false;
       }
 
+      function obtenerRutaModulo(modId) {
+        return RUTAS_MODULOS_RO[modId] || `modulos/ro_${modId}.html`;
+      }
+
       function irAlInforme(autoEmitir = false) {
         const extra = autoEmitir ? { autoEmitir: "1" } : {};
         window.location.href = `ro_informe.html${construirQuery(extra)}`;
@@ -940,8 +958,9 @@
         const listaEl = document.getElementById("listaModulos");
         listaEl.innerHTML = cfgCargo.modulos.map((m) => {
           const quemado = estaCompletado(m.id);
+          const hrefModulo = `${obtenerRutaModulo(m.id)}${construirQuery({ modulo: m.id })}`;
           return `
-            <div class="mod-card ${quemado ? "quemado" : ""}" data-mod-id="${m.id}" data-mod-titulo="${m.titulo}">
+            <a href="${quemado ? "javascript:void(0)" : hrefModulo}" class="mod-card ${quemado ? "quemado" : ""}" data-mod-id="${m.id}" data-mod-titulo="${m.titulo}">
               <div class="mod-info">
                 <span class="mod-title">${m.num}. ${m.titulo}</span>
                 <span class="mod-desc">${quemado ? "Módulo registrado en esta sesión (no re-ejecutable)." : m.desc}</span>
@@ -949,7 +968,7 @@
               <span class="mod-badge ${quemado ? "done" : "go"}">
                 ${quemado ? "🔒 EJECUTADO" : "INICIAR →"}
               </span>
-            </div>
+            </a>
           `;
         }).join("");
 
@@ -974,28 +993,28 @@
         }
       }
 
-      document.getElementById("listaModulos").addEventListener("click", async (e) => {
+      document.getElementById("listaModulos").addEventListener("click", (e) => {
         const card = e.target.closest(".mod-card");
-        if (!card || card.classList.contains("quemado")) return;
+        if (!card) return;
+        if (card.classList.contains("quemado")) {
+          e.preventDefault();
+          return;
+        }
         const modId = card.dataset.modId;
         const modTitulo = card.dataset.modTitulo || modId;
         if (modId) {
-          await enviarTelemetriaSupabase("RO_MODULO_INICIADO", {
+          enviarTelemetriaSupabase("RO_MODULO_INICIADO", {
             modulo_id: modId,
             modulo_titulo: modTitulo
           }, true);
-          const destino = modId === "test_operacional"
-            ? `./test.html${construirQuery({ modulo: modId })}`
-            : `modulos/${modId}.html${construirQuery({ modulo: modId })}`;
-          window.location.href = destino;
         }
       });
 
       document.getElementById("btnResumenTrabajador").addEventListener("click", irAResumenTrabajador);
 
-      document.getElementById("btnVerInforme").addEventListener("click", async () => {
+      document.getElementById("btnVerInforme").addEventListener("click", () => {
         const completados = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
-        await enviarTelemetriaSupabase("RO_VER_INFORME_SOLICITADO", {
+        enviarTelemetriaSupabase("RO_VER_INFORME_SOLICITADO", {
           modulos_completados: completados,
           total_modulos_cargo: cfgCargo.modulos.length
         }, true);
