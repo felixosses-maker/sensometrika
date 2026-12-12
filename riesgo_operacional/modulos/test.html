@@ -438,6 +438,7 @@
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
+        if (typeof raw === "object") return raw;
         try { return JSON.parse(raw); } catch (_e) { return null; }
       }
 
@@ -445,10 +446,17 @@
       const trab = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
 
       const rut = decodeURIComponent(params.get("rut") || trab.rut || localStorage.getItem("smk_ro_rut") || "--");
+      const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
       const nombre = decodeURIComponent(params.get("nombre") || trab.nombre || localStorage.getItem("smk_ro_nombre") || "Evaluado Operacional");
       const cargoRaw = decodeURIComponent(params.get("cargo") || trab.cargo || localStorage.getItem("smk_ro_cargo") || "conductor_forestal");
       const empresa = decodeURIComponent(params.get("empresa") || trab.empresa || localStorage.getItem("smk_ro_empresa_nombre") || "Empresa Mandante");
-      const sessionId = (params.get("session") || params.get("invite_id") || trab.sessionId || localStorage.getItem("smk_ro_session") || "SESION_RO_DEFAULT").trim();
+      const rutEmpresa = (params.get("rutEmpresa") || trab.rutEmpresa || "").trim();
+      const codigoCompra = (params.get("codigoCompra") || trab.codigoCompra || "").trim();
+      const correoApr = (params.get("correo_apr") || trab.correoEncargado || trab.correoApr || "").trim();
+      const token = (params.get("token") || trab.token || "").trim();
+      const modeParam = (params.get("mode") || trab.mode || "").trim();
+      const inviteIdParam = (params.get("invite_id") || trab.invite_id || "").trim();
+      const sessionId = (params.get("session") || inviteIdParam || trab.sessionId || localStorage.getItem("smk_ro_session") || "SESION_RO_DEFAULT").trim();
 
       const PERFILES_RO = {
         conductor_forestal: { etiqueta: "Conductor Camión Forestal", items: [
@@ -553,11 +561,17 @@
           empresa,
           env: "riesgo_operacional"
         });
+        if (rutEmpresa) q.set("rutEmpresa", rutEmpresa);
+        if (codigoCompra) q.set("codigoCompra", codigoCompra);
+        if (correoApr) q.set("correo_apr", correoApr);
+        if (token) q.set("token", token);
+        if (modeParam) q.set("mode", modeParam);
+        if (inviteIdParam) q.set("invite_id", inviteIdParam);
         return `?${q.toString()}`;
       }
 
-      document.getElementById("btnVolverMenu").href = `./ro_menu.html${construirQueryComun()}`;
-      document.getElementById("btnIrInformeDirecto").href = `./ro_informe.html${construirQueryComun()}`;
+      document.getElementById("btnVolverMenu").href = `../ro_menu.html${construirQueryComun()}`;
+      document.getElementById("btnIrInformeDirecto").href = `../ro_informe.html${construirQueryComun()}`;
 
       const soportaVoz = typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
       let botonActivoVoz = null;
@@ -656,6 +670,10 @@
         return Number((sum / lista.length).toFixed(2));
       }
 
+      function aPctEscala5(prom) {
+        return Math.max(0, Math.min(100, Math.round(((prom - 1) / 4) * 100)));
+      }
+
       document.getElementById("btnGuardarTest").addEventListener("click", async () => {
         detenerVoz();
         const faltantes = todosItems.filter(it => !respuestas[it.id]);
@@ -683,6 +701,16 @@
         const puntajeCriterioPct = Math.max(0, Math.min(100, 100 - propensionPct));
         const alertaConsistencia = Number(respuestas["VC_01"] || 0) >= 4 || Number(respuestas["VC_02"] || 0) <= 2;
 
+        const dimensionesNormalizadas = {
+          d1, d2, d3, d4, vc, ro,
+          D1: { promedio: d1, score: aPctEscala5(d1) },
+          D2: { promedio: d2, score: aPctEscala5(d2) },
+          D3: { promedio: d3, score: aPctEscala5(d3) },
+          D4: { promedio: d4, score: aPctEscala5(d4) },
+          VC: { promedio: vc, score: aPctEscala5(vc) },
+          RO: { promedio: ro, score: aPctEscala5(ro) }
+        };
+
         const payload = {
           modulo: "test_operacional",
           completado: true,
@@ -692,11 +720,12 @@
           perfilRO: perfilKey,
           nombre,
           rut,
+          empresa,
           puntaje: puntajeCriterioPct,
           efectividad: puntajeCriterioPct,
           propensionRiesgoPct: propensionPct,
           alertaConsistencia,
-          dimensiones: { d1, d2, d3, d4, vc, ro },
+          dimensiones: dimensionesNormalizadas,
           respuestas,
           metrica: `Criterio: ${puntajeCriterioPct}% · Propensión: ${propensionPct}% · D1:${d1} D2:${d2} D3:${d3} D4:${d4} RO:${ro}`,
           timestamp: Date.now()
@@ -705,6 +734,9 @@
         localStorage.setItem(`smk_ro_${sessionId}_modulo_test_operacional`, JSON.stringify(payload));
         localStorage.setItem(`smk_ro_${sessionId}_cuestionario`, JSON.stringify(payload));
         localStorage.setItem("smk_ro_ultimo_test", JSON.stringify(payload));
+        if (cleanRut) {
+          localStorage.setItem(`smk_ro_${cleanRut}_${sessionId}_modulo_test_operacional`, JSON.stringify(payload));
+        }
 
         const mapKey = `smk_ro_resultados_${sessionId}`;
         const mapObj = parseJsonSafe(localStorage.getItem(mapKey)) || {};
@@ -722,12 +754,18 @@
             modality_code: "RIESGO_OPERACIONAL_B2B",
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
+              modulo: "test_operacional",
+              completado: true,
               cargo: cargoRaw,
               perfil_ro: perfilKey,
+              puntaje: puntajeCriterioPct,
+              efectividad: puntajeCriterioPct,
               puntaje_criterio_pct: puntajeCriterioPct,
               propension_riesgo_pct: propensionPct,
               alerta_consistencia: alertaConsistencia,
-              dimensiones: payload.dimensiones
+              dimensiones: dimensionesNormalizadas,
+              metrica: payload.metrica
             },
             integrity_hash: "SHA256_RO_TEST_OK",
             is_valid_test: !alertaConsistencia
