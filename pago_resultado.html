@@ -343,18 +343,47 @@
       const ordenPsicoPrev = leerJsonSafe('smk_psico_orden_pendiente');
       const planEmp = leerJsonSafe('sensometrika_plan_empresa');
       const datosEmp = leerJsonSafe('sensometrika_datos_empresa');
+      const sesionPendRaw = leerJsonSafe('sensometrika_sesion_pendiente');
 
-      const marcaExplicitaRoEnUrl = (
-        ramaParam.includes('riesgo') ||
-        moduloParam.includes('riesgo') ||
-        segParam.includes('riesgo') ||
-        planParam.includes('riesgo') ||
-        String(metaRo.rama || '').includes('riesgo') ||
-        String(metaRo.tipo_evaluacion || '').includes('riesgo') ||
-        String(metaRo.destino_post_validacion || '').includes('dashboard_empresa')
+      const ordenRoPendRaw = leerJsonSafe('smk_ro_orden_pendiente');
+      const alcanceRoRaw = leerJsonSafe('smk_ro_alcance_empresa');
+      const ordenRoPagoRaw = leerJsonSafe('smk_ro_orden_pago');
+      const roGuardadoPrev = Object.keys(ordenRoPendRaw).length
+        ? ordenRoPendRaw
+        : (Object.keys(alcanceRoRaw).length ? alcanceRoRaw : ordenRoPagoRaw);
+
+      const textoContextoRo = [
+        ramaParam,
+        segParam,
+        moduloParam,
+        planParam,
+        sesionPendRaw.env,
+        sesionPendRaw.planId,
+        sesionPendRaw.nombrePlan,
+        sesionPendRaw.redirectPostPago,
+        pedidoB2B.plan,
+        pedidoB2B.planId,
+        pedidoB2B.nombrePlan,
+        metaRo.env,
+        metaRo.rama,
+        metaRo.tipo_evaluacion,
+        metaRo.destino_post_validacion,
+        roGuardadoPrev.env,
+        roGuardadoPrev.planId,
+        roGuardadoPrev.nombrePlan,
+        roGuardadoPrev.redirectPostPago
+      ].filter(Boolean).join(' ').toLowerCase();
+
+      const marcaExplicitaRo = (
+        textoContextoRo.includes('riesgo_operacional') ||
+        textoContextoRo.includes('riesgo operacional') ||
+        textoContextoRo.includes('riesgo') ||
+        textoContextoRo.includes('dashboard_empresa') ||
+        Boolean(roGuardadoPrev.redirectPostPago) ||
+        Boolean(Object.keys(roGuardadoPrev).length)
       );
 
-      let sesionPrev = leerJsonSafe('sensometrika_sesion_pendiente');
+      let sesionPrev = Object.keys(sesionPendRaw).length ? sesionPendRaw : {};
       if (!Object.keys(sesionPrev).length && Object.keys(ordenPsicoPrev).length) {
         sesionPrev = ordenPsicoPrev;
       }
@@ -378,7 +407,7 @@
       ].filter(Boolean).join(' ').toLowerCase();
 
       const esPsicoSensometrico = (
-        !marcaExplicitaRoEnUrl && (
+        !marcaExplicitaRo && (
           ramaParam.includes('psico') ||
           moduloParam.includes('psico') ||
           segParam.includes('psico') ||
@@ -391,8 +420,8 @@
       );
 
       const marcaExplicitaPlanesB2B = (
+        !marcaExplicitaRo &&
         !esPsicoSensometrico && (
-          segParam === 'b2b' ||
           ramaParam.includes('planes_b2b') ||
           moduloParam.includes('planes_b2b') ||
           planParam.includes('basico') ||
@@ -402,13 +431,13 @@
         )
       );
 
-      if (marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl) {
+      if (marcaExplicitaPlanesB2B && !marcaExplicitaRo) {
         limpiarEstadoRiesgoOperacional();
       }
 
-      const ordenRoPend = marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl ? {} : leerJsonSafe('smk_ro_orden_pendiente');
-      const alcanceRo = marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl ? {} : leerJsonSafe('smk_ro_alcance_empresa');
-      const ordenRoPago = marcaExplicitaPlanesB2B && !marcaExplicitaRoEnUrl ? {} : leerJsonSafe('smk_ro_orden_pago');
+      const ordenRoPend = marcaExplicitaPlanesB2B && !marcaExplicitaRo ? {} : ordenRoPendRaw;
+      const alcanceRo = marcaExplicitaPlanesB2B && !marcaExplicitaRo ? {} : alcanceRoRaw;
+      const ordenRoPago = marcaExplicitaPlanesB2B && !marcaExplicitaRo ? {} : ordenRoPagoRaw;
       const roGuardado = Object.keys(ordenRoPend).length
         ? ordenRoPend
         : (Object.keys(alcanceRo).length ? alcanceRo : ordenRoPago);
@@ -420,10 +449,11 @@
       const esRiesgoOperacional = (
         !esPsicoSensometrico &&
         !marcaExplicitaPlanesB2B && (
-          marcaExplicitaRoEnUrl ||
+          marcaExplicitaRo ||
           String(sesionPrev.env || '').includes('riesgo') ||
           Boolean(Object.keys(ordenRoPend).length) ||
-          Boolean(Object.keys(alcanceRo).length)
+          Boolean(Object.keys(alcanceRo).length) ||
+          Boolean(Object.keys(ordenRoPago).length)
         )
       );
 
@@ -441,6 +471,7 @@
         !esRiesgoOperacional &&
         !esPsicoSensometrico &&
         !esFlujoB2C && (
+          segParam === 'b2b' ||
           marcaExplicitaPlanesB2B ||
           sesionPrev.rol === 'empresa' ||
           sesionPrev.rol === 'b2b' ||
@@ -451,7 +482,11 @@
 
       const urlConsolaPsicoBase = 'psico_sensometrico/consola_empresa.html';
       const urlConsolaB2BBase = 'planes_b2b/consola_empresa_b2b.html';
-      const urlDashboardRoBase = 'riesgo_operacional/dashboard_empresa.html';
+      const urlDashboardRoBase = (
+        roGuardado.redirectPostPago ||
+        sesionPendRaw.redirectPostPago ||
+        'riesgo_operacional/dashboard_empresa.html'
+      );
 
       const empresaRo =
         roGuardado.empresa ||
@@ -513,8 +548,12 @@
         orden: ordenId
       });
 
-      const urlDashboardRo = `${urlDashboardRoBase}?${paramsRo.toString()}`;
-      const urlDashboardRoOficial = `https://www.sensometrika.com/${urlDashboardRoBase}?${paramsRo.toString()}`;
+      const sepRo = urlDashboardRoBase.includes('?') ? '&' : '?';
+      const urlDashboardRo = `${urlDashboardRoBase}${sepRo}${paramsRo.toString()}`;
+      const limpioRoBase = urlDashboardRoBase.replace(/^\/+/, '');
+      const urlDashboardRoOficial = /^https?:\/\//i.test(limpioRoBase)
+        ? `${limpioRoBase}${sepRo}${paramsRo.toString()}`
+        : `https://www.sensometrika.com/${limpioRoBase}${sepRo}${paramsRo.toString()}`;
 
       const empresaPsico =
         sesionPrev.razonSocial ||
@@ -693,6 +732,7 @@
 
         const alcanceValidadoRo = {
           ...roGuardado,
+          env: 'riesgo_operacional',
           empresa: empresaRo,
           razonSocial: empresaRo,
           rutEmpresa: rutRo,
@@ -709,6 +749,7 @@
         localStorage.setItem('smk_ro_consola_habilitada', 'true');
         localStorage.setItem('smk_ro_orden_pendiente', JSON.stringify(alcanceValidadoRo));
         localStorage.setItem('smk_ro_alcance_empresa', JSON.stringify(alcanceValidadoRo));
+        localStorage.setItem('smk_ro_orden_pago', JSON.stringify(alcanceValidadoRo));
         localStorage.setItem('smk_ro_empresa', JSON.stringify(alcanceValidadoRo));
 
         btnContinuar.href = urlDashboardRo;
