@@ -530,7 +530,6 @@
 
   <script>
     (function () {
-      // Restricción estricta: desde menú y módulos solo se permite ir a resultado_trabajador.html
       const RUTAS_PERICIALES_BLOQUEADAS = ["ro_informe.html", "informe_pericial", "pericial"];
 
       function esRutaPericialBloqueada(urlStr) {
@@ -856,7 +855,6 @@
         window.location.href = new URL(`resultado_trabajador.html${construirQuery()}`, window.location.href).href;
       }
 
-      // Bloqueo defensivo si se intenta navegar a un informe pericial desde el menú o módulo
       if (esRutaPericialBloqueada(window.location.href)) {
         irAResumenTrabajador();
         return;
@@ -994,6 +992,24 @@
         return Boolean(obtenerRegistroModulo(modId));
       }
 
+      function registrarInformeEnConsolaEmpresa(resumen) {
+        try {
+          const listaKey = "smk_ro_informes_empresa";
+          const actual = parseJsonSafe(localStorage.getItem(listaKey));
+          const lista = Array.isArray(actual) ? actual : [];
+          const idx = lista.findIndex((item) => item && item.sessionId === resumen.sessionId);
+          const entrada = {
+            ...resumen,
+            informeDisponible: true,
+            enviadoEncargado: true,
+            fechaInforme: resumen.actualizadoEn
+          };
+          if (idx >= 0) lista[idx] = entrada;
+          else lista.unshift(entrada);
+          localStorage.setItem(listaKey, JSON.stringify(lista));
+        } catch (_e) {}
+      }
+
       function sincronizarDashboardYEnviarEncargado(completadosIds) {
         const total = cfgCargo.modulos.length;
         const bateriaCompleta = total > 0 && completadosIds.length >= total;
@@ -1002,7 +1018,6 @@
           detalleModulos[id] = obtenerRegistroModulo(id);
         });
 
-        // 1. Actualizar estado consolidado para dashboard_empresa.html
         const resumenDashboard = {
           sessionId,
           rut,
@@ -1038,7 +1053,8 @@
           _resumen: resumenDashboard
         }));
 
-        // 2. Envío automático al encargado de la empresa al finalizar módulos / batería
+        registrarInformeEnConsolaEmpresa(resumenDashboard);
+
         if (completadosIds.length > 0) {
           const firmaEstado = `${completadosIds.join("|")}|completa:${bateriaCompleta ? "1" : "0"}`;
           const claveEnvio = `smk_ro_envio_encargado_${sessionId}_${firmaEstado}`;
@@ -1086,6 +1102,78 @@
         }
 
         return resumenDashboard;
+      }
+
+      async function hidratarSesionDesdeSupabase() {
+        try {
+          const client = window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client;
+          if (!client || typeof client.from !== "function") return false;
+
+          let query = client
+            .from("evaluaciones_pro_b2b")
+            .select("module_code, evaluated_rut, evaluated_name, company_id, metrics, created_at")
+            .order("created_at", { ascending: false })
+            .limit(50);
+
+          if (cleanRut && cleanRut !== "SRUT") {
+            query = query.eq("evaluated_rut", rut);
+          }
+
+          const { data, error } = await query;
+          if (error || !Array.isArray(data) || !data.length) return false;
+
+          const modulosMap = {
+            RO_REACTIMETRO_COMPLETADO: "reactimetro",
+            RO_ANTICIPACION_COMPLETADO: "anticipacion",
+            RO_VIGILANCIA_COMPLETADO: "vigilancia",
+            RO_IMPULSOS_COMPLETADO: "impulsos",
+            RO_PALANCAS_COMPLETADO: "palancas",
+            RO_ESTEREOPSIS_COMPLETADO: "estereopsis",
+            RO_PUNTEO_COMPLETADO: "punteo",
+            RO_TEST_COMPLETADO: "test_operacional"
+          };
+
+          const resMapKey = `smk_ro_resultados_${sessionId}`;
+          const resMap = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
+          let huboCambios = false;
+
+          for (const row of data) {
+            const m = row.metrics || {};
+            const coincideSesion = !m.session_id || m.session_id === sessionId || m.session_trabajador === sessionId;
+            if (!coincideSesion) continue;
+
+            const modId = modulosMap[row.module_code] || m.modulo || m.module_id;
+            if (!modId) continue;
+
+            const reg = {
+              modulo: modId,
+              completado: true,
+              estado: "completado",
+              sessionId,
+              rut: row.evaluated_rut || rut,
+              cargo: m.cargo || cargoSlug,
+              empresa: row.company_id || empresa,
+              metricas: m,
+              puntaje: typeof m.efectividad_pct === "number" ? m.efectividad_pct : 80,
+              timestamp: row.created_at || new Date().toISOString()
+            };
+
+            localStorage.setItem(`smk_ro_${sessionId}_modulo_${modId}`, JSON.stringify(reg));
+            if (cleanRut) {
+              localStorage.setItem(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`, JSON.stringify(reg));
+            }
+            resMap[modId] = reg;
+            huboCambios = true;
+          }
+
+          if (huboCambios) {
+            localStorage.setItem(resMapKey, JSON.stringify(resMap));
+            renderModulos();
+          }
+          return huboCambios;
+        } catch (_e) {
+          return false;
+        }
       }
 
       function obtenerCandidatosModulo(modId) {
@@ -1197,9 +1285,13 @@
       });
 
       window.addEventListener("storage", renderModulos);
-      window.addEventListener("pageshow", renderModulos);
+      window.addEventListener("pageshow", () => {
+        renderModulos();
+        hidratarSesionDesdeSupabase();
+      });
 
       renderModulos();
+      hidratarSesionDesdeSupabase();
       window.abrirGuiaRO(false);
 
       const completadosIniciales = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
