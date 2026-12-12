@@ -289,6 +289,17 @@
       display: flex;
     }
 
+    .btn-bypass-bio {
+      background: #0f233d;
+      color: #38bdf8;
+      border: 1px solid #38bdf8;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
     .feedback-banner {
       min-height: 24px;
       text-align: center;
@@ -320,7 +331,7 @@
       color: #090d16;
       border: none;
       border-radius: 10px;
-      padding: 14px;
+      padding: 15px;
       font-weight: 900;
       font-size: 0.95rem;
       cursor: pointer;
@@ -328,6 +339,12 @@
       display: none;
       text-transform: uppercase;
       letter-spacing: 0.5px;
+      touch-action: manipulation;
+    }
+
+    .btn-marcar:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
 
     .btn-informe {
@@ -371,6 +388,7 @@
       font-size: 0.78rem;
       font-weight: 800;
       color: #ffffff;
+      font-variant-numeric: tabular-nums;
     }
 
     .modal-overlay {
@@ -466,6 +484,7 @@
             Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>
             Actual: <b id="lblDistVal" style="color: var(--accent-red);">-- cm</b>
           </span>
+          <button type="button" id="btnBypassBio" class="btn-bypass-bio">Habilitar pantalla táctil sin cámara</button>
         </div>
       </div>
 
@@ -539,6 +558,7 @@
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
+        if (typeof raw === "object") return raw;
         try { return JSON.parse(raw); } catch (_e) { return null; }
       }
 
@@ -657,15 +677,16 @@
       const camPipBox = document.getElementById("camPipBox");
       const camPipTag = document.getElementById("camPipTag");
       const boxBlockDistancia = document.getElementById("boxBlockDistancia");
-      const lblDistVal = document.getElementById("lblDistVal");
       const lblMotivoBloqueo = document.getElementById("lblMotivoBloqueo");
+      const btnBypassBio = document.getElementById("btnBypassBio");
       const mDist = document.getElementById("m-distancia");
       const btnStart = document.getElementById("btnStart");
       const btnMarcar = document.getElementById("btnMarcar");
       const feedbackBanner = document.getElementById("feedbackBanner");
 
       let distanciaMedidaCm = 55;
-      let estaBloqueado = true;
+      let estaBloqueado = false;
+      let bypassBiometriaActivo = false;
       let rostroDetectado = false;
       let camaraLista = false;
       let mpCamera = null;
@@ -686,14 +707,26 @@
       }
 
       function actualizarDistanciaUI(motivoSinRostro) {
+        if (bypassBiometriaActivo) {
+          estaBloqueado = false;
+          mDist.textContent = "55 cm (Manual)";
+          mDist.style.color = "var(--accent-cyan)";
+          camPipBox.classList.remove("fuera-rango");
+          camPipTag.textContent = "Manual";
+          boxBlockDistancia.classList.remove("visible");
+          btnStart.disabled = false;
+          btnMarcar.disabled = false;
+          if (typeof reanudarEnsayoPorBloqueo === "function") reanudarEnsayoPorBloqueo();
+          return;
+        }
+
         if (!rostroDetectado) {
           estaBloqueado = true;
           mDist.textContent = "-- cm";
           mDist.style.color = "var(--accent-red)";
           camPipBox.classList.add("fuera-rango");
           camPipTag.textContent = "Sin rostro";
-          lblDistVal.textContent = "-- cm";
-          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:var(--accent-red);">-- cm</b>`;
+          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b style="color:var(--accent-red);">-- cm</b>`;
           boxBlockDistancia.classList.add("visible");
           btnStart.disabled = true;
           btnMarcar.disabled = true;
@@ -719,8 +752,7 @@
           mDist.style.color = "var(--accent-red)";
           camPipBox.classList.add("fuera-rango");
           camPipTag.textContent = "Fuera";
-          lblDistVal.textContent = `${distanciaMedidaCm} cm`;
-          lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
+          lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
           boxBlockDistancia.classList.add("visible");
           btnStart.disabled = true;
           btnMarcar.disabled = true;
@@ -731,11 +763,19 @@
         }
       }
 
+      btnBypassBio.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        bypassBiometriaActivo = true;
+        actualizarDistanciaUI();
+        feedbackBanner.innerHTML = "Modo táctil directo habilitado. Pulsa <b>INICIAR</b> y luego <b>¡MARCAR LLEGADA A META!</b>";
+      });
+
       function iniciarMediaPipe() {
         try {
           if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
             rostroDetectado = false;
-            actualizarDistanciaUI("Librería MediaPipe no disponible en este entorno.");
+            actualizarDistanciaUI("Librería de cámara no disponible en este entorno.");
             return;
           }
 
@@ -770,7 +810,9 @@
 
           mpCamera = new Camera(videoEl, {
             onFrame: async () => {
-              await fm.send({ image: videoEl });
+              if (!bypassBiometriaActivo) {
+                await fm.send({ image: videoEl });
+              }
             },
             width: 320,
             height: 240
@@ -818,7 +860,7 @@
 
       async function registrarTelemetriaEstandar(payloadModulo) {
         const registroEstandar = {
-          modulo: claveModulo,
+          modulo: "anticipacion",
           rama: "riesgo_operacional",
           cargo,
           rut: rut || null,
@@ -850,25 +892,36 @@
 
         localStorage.setItem("smk_ro_anticipacion", JSON.stringify(payloadModulo));
         localStorage.setItem(`smk_ro_anticipacion_${cargo}`, JSON.stringify(payloadModulo));
-        localStorage.setItem(`smk_ro_${sessionId}_modulo_anticipacion`, JSON.stringify(payloadModulo));
+        localStorage.setItem(`smk_ro_${sessionId}_modulo_anticipacion`, JSON.stringify(registroEstandar));
 
         const resMapKey = `smk_ro_resultados_${sessionId}`;
         const resMapActual = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
         resMapActual.anticipacion = {
           ...payloadModulo,
+          completado: true,
+          estado: "completado",
           puntaje: payloadModulo.precisionPct,
+          efectividad: payloadModulo.precisionPct,
           metrica: registroEstandar.metrica
         };
         localStorage.setItem(resMapKey, JSON.stringify(resMapActual));
 
         await enviarTelemetriaSupabase("RO_ANTICIPACION_COMPLETADA", {
+          modulo: "anticipacion",
+          completado: true,
+          puntaje: payloadModulo.precisionPct,
+          efectividad: payloadModulo.precisionPct,
+          errorMedioMs: payloadModulo.errorMedioMs,
+          sigmaMs: payloadModulo.sigmaMs,
+          precisionPct: payloadModulo.precisionPct,
+          precipitaciones: payloadModulo.precipitaciones,
           error_medio_ms: payloadModulo.errorMedioMs,
           sigma_ms: payloadModulo.sigmaMs,
           precision_pct: payloadModulo.precisionPct,
-          precipitaciones: payloadModulo.precipitaciones,
           errores_con_signo_ms: payloadModulo.erroresConSignoMs,
           aprobado: registroEstandar.aprobado,
-          biometria_capturada: Boolean(payloadModulo.biometria && payloadModulo.biometria.checkpointCapturado)
+          biometria_capturada: Boolean(payloadModulo.biometria && payloadModulo.biometria.checkpointCapturado),
+          metrica: registroEstandar.metrica
         }, true);
       }
 
@@ -899,6 +952,7 @@
       let pausadoPorDistancia = false;
       let pausaInicioMs = 0;
       let tiempoPausadoAcumMs = 0;
+      let ultimoToqueTs = 0;
 
       let startPctActual = 6;
       let distanciaTotalPctActual = 86;
@@ -1048,12 +1102,23 @@
         setTimeout(lanzarEnsayo, 950);
       }
 
-      btnMarcar.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        if (!activo || estaBloqueado) return;
-        const elapsed = performance.now() - tInicio - tiempoPausadoAcumMs;
+      function procesarToqueMeta(e) {
+        if (e) e.preventDefault();
+        const ahora = performance.now();
+        if (ahora - ultimoToqueTs < 120) return;
+        ultimoToqueTs = ahora;
+
+        if (!activo) return;
+        if (estaBloqueado && !bypassBiometriaActivo) {
+          feedbackBanner.innerHTML = `<span style="color:#fca5a5;">Bloqueado por distancia/cámara. Pulsa "Habilitar pantalla táctil sin cámara" o ajusta distancia.</span>`;
+          return;
+        }
+        const elapsed = ahora - tInicio - tiempoPausadoAcumMs;
         registrarRespuesta(elapsed - tCruceIdealMs);
-      });
+      }
+
+      btnMarcar.addEventListener("pointerdown", procesarToqueMeta);
+      btnMarcar.addEventListener("click", procesarToqueMeta);
 
       function calcularStats() {
         if (!erroresAbsMs.length) return { avgAbs: 0, sigma: 0, precision: 0 };
@@ -1081,7 +1146,7 @@
           btnStart.style.display = "block";
           btnStart.style.backgroundColor = "#10b981";
           btnStart.textContent = "INICIAR SIMULACIÓN OFICIAL (6 ENSAYOS)";
-          btnStart.disabled = estaBloqueado;
+          btnStart.disabled = estaBloqueado && !bypassBiometriaActivo;
           badgeText.textContent = "Calibración Completada";
           feedbackBanner.innerHTML = "Calibración lista. Inicia ahora la <b>Simulación Oficial única (6 ensayos)</b>.";
 
@@ -1109,12 +1174,14 @@
         const bioCapturada = capturarCheckpointBiometrico();
 
         const payload = {
-          modulo: "ro_anticipacion",
+          modulo: "anticipacion",
           completado: true,
           estado: "completado",
           cargo,
           rut: rut || null,
           sessionId,
+          puntaje: s.precision,
+          efectividad: s.precision,
           errorMedioMs: s.avgAbs,
           sigmaMs: s.sigma,
           precisionPct: s.precision,
@@ -1156,7 +1223,7 @@
       }
 
       btnStart.addEventListener("click", () => {
-        if (estaBloqueado || fase === "BLOQUEADO_SESION") return;
+        if ((estaBloqueado && !bypassBiometriaActivo) || fase === "BLOQUEADO_SESION") return;
         if (fase === "DEMO") {
           iniciarBloque("DEMO", 2);
         } else if (fase === "PAUSA_OFICIAL") {
