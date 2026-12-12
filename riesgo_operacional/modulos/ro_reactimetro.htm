@@ -355,6 +355,17 @@
       line-height: 1.35;
     }
 
+    .btn-bypass-cam {
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      color: #e0f2fe;
+      font-size: 0.72rem;
+      font-weight: 800;
+      padding: 7px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
     .instruction-text {
       text-align: center;
       font-size: 0.8rem;
@@ -515,6 +526,9 @@
             Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>
             Actual: <b id="lblDistDetalleVal" style="color:var(--accent-red);">-- cm</b>
           </span>
+          <button type="button" id="btnContinuarSinCamara" class="btn-bypass-cam">
+            Continuar sin biometría facial →
+          </button>
         </div>
       </div>
 
@@ -590,7 +604,7 @@
 
       const urlParams = new URLSearchParams(window.location.search);
       const claveModulo = urlParams.get("modulo") || "reactimetro";
-      const cargo = urlParams.get("cargo") || localStorage.getItem("smk_ro_cargo") || localStorage.getItem("sensometrika_cargo") || "camion_forestal";
+      const cargo = urlParams.get("cargo") || localStorage.getItem("smk_ro_cargo") || localStorage.getItem("sensometrika_cargo") || "conductor_forestal";
       const modeParam = urlParams.get("mode") || "";
       const isB2C = localStorage.getItem("sensometrika_b2c_mode") === "true" || modeParam === "b2c";
       const esFlujoDemo =
@@ -719,6 +733,7 @@
       const camPipTag = document.getElementById("camPipTag");
       const boxBlockDistancia = document.getElementById("boxBlockDistancia");
       const lblMotivoBloqueo = document.getElementById("lblMotivoBloqueo");
+      const btnContinuarSinCamara = document.getElementById("btnContinuarSinCamara");
       const mDist = document.getElementById("m-distancia");
 
       const luzVerde = document.getElementById("luzVerde");
@@ -766,7 +781,8 @@
       let pausaInicioMs = 0;
 
       let distanciaMedidaCm = 55;
-      let bloqueadoDistancia = true;
+      let bloqueadoDistancia = false;
+      let biometriaBypassActiva = false;
       let rostroDetectado = false;
       let camaraLista = false;
       let mpCamera = null;
@@ -1182,6 +1198,7 @@
           biometria: {
             camaraActiva: camaraLista,
             rostroDetectado,
+            biometriaBypassActiva,
             checkpointCapturado: Boolean(bioCapturada),
             timestamp: bioCapturada ? bioCapturada.timestamp : null
           },
@@ -1198,13 +1215,33 @@
           `<b>Omisiones (no frenó en rojo):</b> ${omisiones}<br>` +
           `<b>Error Amarillo (frenó sin tocar):</b> ${erroresAmarillo}<br>` +
           `<b>Anticipaciones / Frenos en verde:</b> ${anticipaciones + frenosEnVerde}<br>` +
-          `<b>Distancia registrada:</b> ${distanciaMedidaCm} cm`,
+          `<b>Distancia registrada:</b> ${biometriaBypassActiva ? "Sin biometría" : `${distanciaMedidaCm} cm`}`,
           () => {}
         );
       }
 
+      function liberarBloqueoBiometria(motivoTexto) {
+        bloqueadoDistancia = false;
+        if (mDist) {
+          mDist.textContent = motivoTexto || "S/CAM";
+          mDist.style.color = "var(--accent-cyan)";
+        }
+        if (camPipBox) camPipBox.classList.remove("fuera-rango");
+        if (camPipTag) camPipTag.textContent = motivoTexto || "S/CAM";
+        if (boxBlockDistancia) boxBlockDistancia.classList.remove("visible");
+        const bloqueadoSesion = fase === "BLOQUEADO_SESION";
+        btnStart.disabled = bloqueadoSesion;
+        btnAvanzar.disabled = bloqueadoSesion;
+        btnFrenar.disabled = bloqueadoSesion;
+        if (!bloqueadoSesion) reanudarPorDistancia();
+      }
+
       function evaluarDistancia(motivoSinRostro) {
-        const lbl = document.getElementById("lblDistDetalleVal");
+        if (biometriaBypassActiva) {
+          liberarBloqueoBiometria("S/CAM");
+          return;
+        }
+
         if (!rostroDetectado) {
           bloqueadoDistancia = true;
           if (mDist) {
@@ -1226,17 +1263,7 @@
 
         if (mDist) mDist.textContent = `${distanciaMedidaCm} cm`;
         if (distanciaMedidaCm >= 45 && distanciaMedidaCm <= 65) {
-          const estabaBloqueado = bloqueadoDistancia;
-          bloqueadoDistancia = false;
-          if (mDist) mDist.style.color = "var(--accent-green)";
-          if (camPipBox) camPipBox.classList.remove("fuera-rango");
-          if (camPipTag) camPipTag.textContent = "Biometría";
-          if (boxBlockDistancia) boxBlockDistancia.classList.remove("visible");
-          const bloqueadoSesion = fase === "BLOQUEADO_SESION";
-          btnStart.disabled = bloqueadoSesion;
-          btnAvanzar.disabled = bloqueadoSesion;
-          btnFrenar.disabled = bloqueadoSesion;
-          if (estabaBloqueado && !bloqueadoSesion) reanudarPorDistancia();
+          liberarBloqueoBiometria(`${distanciaMedidaCm} cm`);
         } else {
           bloqueadoDistancia = true;
           if (mDist) mDist.style.color = "var(--accent-red)";
@@ -1244,8 +1271,6 @@
           if (camPipTag) camPipTag.textContent = "Fuera";
           if (lblMotivoBloqueo) {
             lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistDetalleVal" style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
-          } else if (lbl) {
-            lbl.textContent = `${distanciaMedidaCm} cm`;
           }
           if (boxBlockDistancia) boxBlockDistancia.classList.add("visible");
           btnStart.disabled = true;
@@ -1253,6 +1278,13 @@
           btnFrenar.disabled = true;
           pausarPorDistancia();
         }
+      }
+
+      if (btnContinuarSinCamara) {
+        btnContinuarSinCamara.addEventListener("click", () => {
+          biometriaBypassActiva = true;
+          liberarBloqueoBiometria("S/CAM");
+        });
       }
 
       function iniciarCamaraOpcional() {
@@ -1267,6 +1299,7 @@
           });
           fm.setOptions({ maxNumFaces: 1, refineLandmarks: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
           fm.onResults((res) => {
+            if (biometriaBypassActiva) return;
             if (!res.multiFaceLandmarks || !res.multiFaceLandmarks.length) {
               rostroDetectado = false;
               evaluarDistancia("Rostro no detectado en el encuadre.");
@@ -1284,7 +1317,9 @@
             }
           });
           mpCamera = new Camera(videoEl, {
-            onFrame: async () => { await fm.send({ image: videoEl }); },
+            onFrame: async () => {
+              if (!biometriaBypassActiva) await fm.send({ image: videoEl });
+            },
             width: 320,
             height: 240
           });
