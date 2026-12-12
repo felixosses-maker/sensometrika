@@ -30,7 +30,6 @@
       padding: 0;
       user-select: none;
       -webkit-user-select: none;
-      touch-action: manipulation;
     }
 
     body {
@@ -42,6 +41,7 @@
       align-items: center;
       min-height: 100vh;
       padding: 12px 8px;
+      touch-action: manipulation;
     }
 
     .main-container {
@@ -109,6 +109,7 @@
       border-radius: 8px;
       cursor: pointer;
       white-space: nowrap;
+      touch-action: manipulation;
     }
 
     .cam-preview-pip-header {
@@ -189,6 +190,7 @@
       border-radius: 14px;
       position: relative;
       overflow: hidden;
+      touch-action: none;
     }
 
     .road-grid {
@@ -272,14 +274,14 @@
     .distance-block-overlay {
       position: absolute;
       inset: 0;
-      background: rgba(4, 8, 16, 0.94);
-      backdrop-filter: blur(5px);
+      background: rgba(4, 8, 16, 0.92);
+      backdrop-filter: blur(4px);
       z-index: 30;
       display: none;
       flex-direction: column;
       justify-content: center;
       align-items: center;
-      padding: 16px;
+      padding: 14px;
       text-align: center;
       gap: 8px;
       border-radius: 12px;
@@ -298,6 +300,7 @@
       font-size: 0.72rem;
       font-weight: 800;
       cursor: pointer;
+      touch-action: manipulation;
     }
 
     .feedback-banner {
@@ -313,11 +316,12 @@
       color: #ffffff;
       border: none;
       border-radius: 10px;
-      padding: 13px;
+      padding: 14px;
       font-weight: 800;
       font-size: 0.9rem;
       cursor: pointer;
       width: 100%;
+      touch-action: manipulation;
     }
 
     .btn-primary:disabled {
@@ -329,22 +333,22 @@
     .btn-marcar {
       background-color: var(--accent-amber);
       color: #090d16;
-      border: none;
-      border-radius: 10px;
-      padding: 15px;
+      border: 2px solid #fde68a;
+      border-radius: 12px;
+      padding: 18px 14px;
       font-weight: 900;
-      font-size: 0.95rem;
+      font-size: 1rem;
       cursor: pointer;
       width: 100%;
       display: none;
       text-transform: uppercase;
       letter-spacing: 0.5px;
-      touch-action: manipulation;
+      touch-action: none;
     }
 
-    .btn-marcar:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
+    .btn-marcar:active {
+      transform: scale(0.985);
+      background-color: #fbbf24;
     }
 
     .btn-informe {
@@ -450,7 +454,7 @@
 
     <div class="eval-card">
       <div class="top-nav">
-        <button type="button" onclick="ejecutarRetornoMenu()">← Menú RO</button>
+        <button type="button" id="btnTopMenu">← Menú RO</button>
 
         <div class="cam-preview-pip-header" id="camPipBox" title="Telemetría facial y distancia (45–65 cm)">
           <video id="webcamVideo" autoplay playsinline muted></video>
@@ -482,14 +486,14 @@
           <span style="color: var(--accent-red); font-weight: 900; font-size: 0.9rem;">⚠️ POSTURA FUERA DE RANGO</span>
           <span id="lblMotivoBloqueo" style="font-size: 0.72rem; color: #cbd5e1;">
             Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>
-            Actual: <b id="lblDistVal" style="color: var(--accent-red);">-- cm</b>
+            Actual: <b style="color: var(--accent-red);">-- cm</b>
           </span>
-          <button type="button" id="btnBypassBio" class="btn-bypass-bio">Habilitar pantalla táctil sin cámara</button>
+          <button type="button" id="btnBypassBio" class="btn-bypass-bio">Continuar sin cámara (Modo Táctil)</button>
         </div>
       </div>
 
       <div id="feedbackBanner" class="feedback-banner">
-        Mantén 45–65 cm de distancia y pulsa <b>¡MARCAR LLEGADA!</b> al cruzar la meta verde.
+        Pulsa <b>INICIAR</b> y luego toca <b>¡MARCAR LLEGADA A META!</b> (o la pista) al cruzar la meta verde.
       </div>
 
       <button type="button" id="btnStart" class="btn-primary">INICIAR DEMO DE CALIBRACIÓN (2 ENSAYOS)</button>
@@ -515,7 +519,7 @@
         </div>
         <div class="metric-item">
           <span class="metric-label">DISTANCIA</span>
-          <span id="m-distancia" class="metric-value" style="color:#10b981;">-- cm</span>
+          <span id="m-distancia" class="metric-value" style="color:#10b981;">55 cm</span>
         </div>
       </div>
     </div>
@@ -682,15 +686,50 @@
       const mDist = document.getElementById("m-distancia");
       const btnStart = document.getElementById("btnStart");
       const btnMarcar = document.getElementById("btnMarcar");
+      const trackViewport = document.getElementById("trackViewport");
       const feedbackBanner = document.getElementById("feedbackBanner");
+      const blindZone = document.getElementById("blindZone");
+      const targetLine = document.getElementById("targetLine");
+      const vehicle = document.getElementById("movingVehicle");
+      const linkVolverMenu = document.getElementById("linkVolverMenu");
+      linkVolverMenu.href = `../ro_menu.html${qsMenu}`;
+
+      const badgeText = document.getElementById("badgeText");
+      const badgeProgreso = document.getElementById("badgeProgreso");
+
+      const mErrorAvg = document.getElementById("mErrorAvg");
+      const mSigma = document.getElementById("mSigma");
+      const mPrecip = document.getElementById("mPrecip");
+      const mPrecision = document.getElementById("mPrecision");
+
+      const modal = document.getElementById("modalSistema");
+      const modalTitle = document.getElementById("modalTitle");
+      const modalBody = document.getElementById("modalBody");
+      const modalBtnClose = document.getElementById("modalBtnClose");
 
       let distanciaMedidaCm = 55;
-      let estaBloqueado = false;
-      let bypassBiometriaActivo = false;
+      let bypassBiometriaActivo = true;
       let rostroDetectado = false;
       let camaraLista = false;
       let mpCamera = null;
       let streamActivo = null;
+
+      let fase = "DEMO";
+      let totalEnsayos = 2;
+      let ensayoActual = 0;
+      let animFrame = null;
+      let timerSiguienteEnsayo = null;
+      let activo = false;
+      let ultimoToqueTs = 0;
+
+      let startPctActual = 6;
+      let distanciaTotalPctActual = 86;
+      let duracionTotalMsActual = 2500;
+      let tInicio = 0;
+      let tCruceIdealMs = 0;
+      let erroresAbsMs = [];
+      let erroresConSignoMs = [];
+      let precipitaciones = 0;
 
       function detenerCamara() {
         if (mpCamera && typeof mpCamera.stop === "function") {
@@ -706,60 +745,42 @@
         }
       }
 
+      function ejecutarRetornoMenu() {
+        activo = false;
+        cancelAnimationFrame(animFrame);
+        clearTimeout(timerSiguienteEnsayo);
+        detenerCamara();
+        window.location.href = `../ro_menu.html${qsMenu}`;
+      }
+
+      window.ejecutarRetornoMenu = ejecutarRetornoMenu;
+      document.getElementById("btnTopMenu").addEventListener("click", ejecutarRetornoMenu);
+
       function actualizarDistanciaUI(motivoSinRostro) {
-        if (bypassBiometriaActivo) {
-          estaBloqueado = false;
-          mDist.textContent = "55 cm (Manual)";
+        if (bypassBiometriaActivo || !rostroDetectado) {
+          mDist.textContent = rostroDetectado ? `${distanciaMedidaCm} cm` : "55 cm";
           mDist.style.color = "var(--accent-cyan)";
           camPipBox.classList.remove("fuera-rango");
-          camPipTag.textContent = "Manual";
+          camPipTag.textContent = rostroDetectado ? "Biometría" : "Táctil";
           boxBlockDistancia.classList.remove("visible");
           btnStart.disabled = false;
-          btnMarcar.disabled = false;
-          if (typeof reanudarEnsayoPorBloqueo === "function") reanudarEnsayoPorBloqueo();
-          return;
-        }
-
-        if (!rostroDetectado) {
-          estaBloqueado = true;
-          mDist.textContent = "-- cm";
-          mDist.style.color = "var(--accent-red)";
-          camPipBox.classList.add("fuera-rango");
-          camPipTag.textContent = "Sin rostro";
-          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b style="color:var(--accent-red);">-- cm</b>`;
-          boxBlockDistancia.classList.add("visible");
-          btnStart.disabled = true;
-          btnMarcar.disabled = true;
-          if (typeof pausarEnsayoPorBloqueo === "function") pausarEnsayoPorBloqueo();
           return;
         }
 
         mDist.textContent = `${distanciaMedidaCm} cm`;
         if (distanciaMedidaCm >= 45 && distanciaMedidaCm <= 65) {
-          const estabaBloqueado = estaBloqueado;
-          estaBloqueado = false;
           mDist.style.color = "var(--accent-green)";
           camPipBox.classList.remove("fuera-rango");
           camPipTag.textContent = "Biometría";
           boxBlockDistancia.classList.remove("visible");
           btnStart.disabled = false;
-          btnMarcar.disabled = false;
-          if (estabaBloqueado && typeof reanudarEnsayoPorBloqueo === "function") {
-            reanudarEnsayoPorBloqueo();
-          }
         } else {
-          estaBloqueado = true;
           mDist.style.color = "var(--accent-red)";
           camPipBox.classList.add("fuera-rango");
           camPipTag.textContent = "Fuera";
-          lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
+          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Distancia sugerida: 45 a 65 cm."}<br>Actual: <b style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
           boxBlockDistancia.classList.add("visible");
-          btnStart.disabled = true;
-          btnMarcar.disabled = true;
-          if (fase !== "BLOQUEADO_SESION") {
-            feedbackBanner.innerHTML = `<span style="color:#fca5a5;">Módulo bloqueado por distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.</span>`;
-          }
-          if (typeof pausarEnsayoPorBloqueo === "function") pausarEnsayoPorBloqueo();
+          btnStart.disabled = false;
         }
       }
 
@@ -768,14 +789,11 @@
         e.stopPropagation();
         bypassBiometriaActivo = true;
         actualizarDistanciaUI();
-        feedbackBanner.innerHTML = "Modo táctil directo habilitado. Pulsa <b>INICIAR</b> y luego <b>¡MARCAR LLEGADA A META!</b>";
       });
 
       function iniciarMediaPipe() {
         try {
           if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
-            rostroDetectado = false;
-            actualizarDistanciaUI("Librería de cámara no disponible en este entorno.");
             return;
           }
 
@@ -793,7 +811,7 @@
           fm.onResults((results) => {
             if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
               rostroDetectado = false;
-              actualizarDistanciaUI("Rostro no detectado en el encuadre.");
+              actualizarDistanciaUI();
               return;
             }
 
@@ -810,7 +828,7 @@
 
           mpCamera = new Camera(videoEl, {
             onFrame: async () => {
-              if (!bypassBiometriaActivo) {
+              if (!activo) {
                 await fm.send({ image: videoEl });
               }
             },
@@ -826,11 +844,9 @@
             .catch(() => {
               camaraLista = false;
               rostroDetectado = false;
-              actualizarDistanciaUI("Cámara sin permiso o no disponible.");
             });
         } catch (_e) {
-          rostroDetectado = false;
-          actualizarDistanciaUI("Error al inicializar telemetría facial.");
+          camaraLista = false;
         }
       }
 
@@ -861,6 +877,8 @@
       async function registrarTelemetriaEstandar(payloadModulo) {
         const registroEstandar = {
           modulo: "anticipacion",
+          completado: true,
+          estado: "completado",
           rama: "riesgo_operacional",
           cargo,
           rut: rut || null,
@@ -925,51 +943,6 @@
         }, true);
       }
 
-      const blindZone = document.getElementById("blindZone");
-      const targetLine = document.getElementById("targetLine");
-      const vehicle = document.getElementById("movingVehicle");
-      const linkVolverMenu = document.getElementById("linkVolverMenu");
-      linkVolverMenu.href = `../ro_menu.html${qsMenu}`;
-
-      const badgeText = document.getElementById("badgeText");
-      const badgeProgreso = document.getElementById("badgeProgreso");
-
-      const mErrorAvg = document.getElementById("mErrorAvg");
-      const mSigma = document.getElementById("mSigma");
-      const mPrecip = document.getElementById("mPrecip");
-      const mPrecision = document.getElementById("mPrecision");
-
-      const modal = document.getElementById("modalSistema");
-      const modalTitle = document.getElementById("modalTitle");
-      const modalBody = document.getElementById("modalBody");
-      const modalBtnClose = document.getElementById("modalBtnClose");
-
-      let fase = "DEMO";
-      let totalEnsayos = 2;
-      let ensayoActual = 0;
-      let animFrame = null;
-      let activo = false;
-      let pausadoPorDistancia = false;
-      let pausaInicioMs = 0;
-      let tiempoPausadoAcumMs = 0;
-      let ultimoToqueTs = 0;
-
-      let startPctActual = 6;
-      let distanciaTotalPctActual = 86;
-      let duracionTotalMsActual = 2500;
-      let tInicio = 0;
-      let tCruceIdealMs = 0;
-      let erroresAbsMs = [];
-      let erroresConSignoMs = [];
-      let precipitaciones = 0;
-
-      window.ejecutarRetornoMenu = function () {
-        activo = false;
-        cancelAnimationFrame(animFrame);
-        detenerCamara();
-        window.location.href = `../ro_menu.html${qsMenu}`;
-      };
-
       function aplicarEstadoSesionEjecutada() {
         const previa = obtenerRegistroSesionPrevia();
         const mPrev = previa && previa.metricas ? previa.metricas : previa;
@@ -979,7 +952,7 @@
         btnStart.style.display = "none";
         btnMarcar.style.display = "none";
         linkVolverMenu.style.display = "block";
-        feedbackBanner.innerHTML = "Este módulo ya fue completado en la sesión activa. Nueva sesión o vencimiento habilitarán una nueva ronda.";
+        feedbackBanner.innerHTML = "Este módulo ya fue completado en la sesión activa.";
 
         if (mPrev) {
           if (typeof mPrev.errorMedioMs === "number") mErrorAvg.textContent = `${mPrev.errorMedioMs} ms`;
@@ -989,45 +962,26 @@
         }
       }
 
-      function pausarEnsayoPorBloqueo() {
-        if (!activo || pausadoPorDistancia) return;
-        pausadoPorDistancia = true;
-        pausaInicioMs = performance.now();
-        cancelAnimationFrame(animFrame);
+      function calcularStats() {
+        if (!erroresAbsMs.length) return { avgAbs: 0, sigma: 0, precision: 0 };
+        const avgAbs = Math.round(erroresAbsMs.reduce((a, b) => a + b, 0) / erroresAbsMs.length);
+        const varianza = erroresAbsMs.reduce((acc, v) => acc + Math.pow(v - avgAbs, 2), 0) / erroresAbsMs.length;
+        const sigma = Math.round(Math.sqrt(varianza));
+        const precision = Math.max(0, Math.min(100, Math.round(100 - (avgAbs / 6))));
+        return { avgAbs, sigma, precision };
       }
 
-      function reanudarEnsayoPorBloqueo() {
-        if (!activo || !pausadoPorDistancia) return;
-        const ahora = performance.now();
-        tiempoPausadoAcumMs += Math.max(0, ahora - pausaInicioMs);
-        pausadoPorDistancia = false;
-        feedbackBanner.innerHTML = `Distancia validada (${distanciaMedidaCm} cm). Continuando ensayo ${ensayoActual}...`;
-        animFrame = requestAnimationFrame(step);
+      function actualizarMetricas() {
+        const s = calcularStats();
+        mErrorAvg.textContent = erroresAbsMs.length ? `${s.avgAbs} ms` : "-- ms";
+        mSigma.textContent = erroresAbsMs.length ? `${s.sigma} ms` : "-- ms";
+        mPrecip.textContent = String(precipitaciones);
+        mPrecision.textContent = erroresAbsMs.length ? `${s.precision}%` : "-- %";
       }
 
-      function iniciarBloque(nuevaFase, cantidad) {
-        if (estaBloqueado || fase === "BLOQUEADO_SESION") return;
-        fase = nuevaFase;
-        totalEnsayos = cantidad;
-        ensayoActual = 0;
-        erroresAbsMs = [];
-        erroresConSignoMs = [];
-        precipitaciones = 0;
-
-        actualizarMetricas();
-        btnStart.style.display = "none";
-        linkVolverMenu.style.display = "none";
-        badgeText.textContent = fase === "DEMO"
-          ? `Demo Calibración (${cantidad} ensayos)`
-          : `Simulación Oficial (${cantidad} ensayos)`;
-        badgeProgreso.textContent = `0 / ${cantidad}`;
-
-        lanzarEnsayo();
-      }
-
-      function step(now) {
-        if (!activo || estaBloqueado || pausadoPorDistancia) return;
-        const elapsed = now - tInicio - tiempoPausadoAcumMs;
+      function step() {
+        if (!activo) return;
+        const elapsed = performance.now() - tInicio;
         const progreso = elapsed / duracionTotalMsActual;
         const currentPct = startPctActual + progreso * distanciaTotalPctActual;
         vehicle.style.left = `${Math.min(98, currentPct)}%`;
@@ -1057,14 +1011,12 @@
         duracionTotalMsActual = Math.floor(Math.random() * 1400) + 1900;
         startPctActual = 6;
         distanciaTotalPctActual = targetPct - startPctActual;
-        tiempoPausadoAcumMs = 0;
-        pausadoPorDistancia = false;
 
         vehicle.style.display = "block";
         vehicle.style.left = `${startPctActual}%`;
         btnMarcar.style.display = "block";
-        btnMarcar.disabled = estaBloqueado;
-        feedbackBanner.innerHTML = `Ensayo ${ensayoActual}: calcula la velocidad antes de la zona ciega y marca la llegada.`;
+        btnMarcar.disabled = false;
+        feedbackBanner.innerHTML = `Ensayo ${ensayoActual}: toca <b>¡MARCAR LLEGADA A META!</b> al calcular el cruce.`;
 
         activo = true;
         tInicio = performance.now();
@@ -1077,7 +1029,6 @@
       function registrarRespuesta(diffConSigno) {
         if (!activo) return;
         activo = false;
-        pausadoPorDistancia = false;
         cancelAnimationFrame(animFrame);
         btnMarcar.style.display = "none";
 
@@ -1096,45 +1047,50 @@
           ? `<span style="color:#ef4444;">Tardío (+${signedErr} ms)</span>`
           : `<span style="color:#10b981;">Ajustado (${signedErr >= 0 ? "+" : ""}${signedErr} ms)</span>`;
 
-        feedbackBanner.innerHTML = `Desviación temporal: ${estadoTxt}`;
+        feedbackBanner.innerHTML = `Ensayo ${ensayoActual} registrado · ${estadoTxt}`;
         actualizarMetricas();
 
-        setTimeout(lanzarEnsayo, 950);
+        clearTimeout(timerSiguienteEnsayo);
+        timerSiguienteEnsayo = setTimeout(lanzarEnsayo, 850);
       }
 
       function procesarToqueMeta(e) {
-        if (e) e.preventDefault();
+        if (!activo) return;
+        if (e && e.cancelable) e.preventDefault();
         const ahora = performance.now();
         if (ahora - ultimoToqueTs < 120) return;
         ultimoToqueTs = ahora;
 
-        if (!activo) return;
-        if (estaBloqueado && !bypassBiometriaActivo) {
-          feedbackBanner.innerHTML = `<span style="color:#fca5a5;">Bloqueado por distancia/cámara. Pulsa "Habilitar pantalla táctil sin cámara" o ajusta distancia.</span>`;
-          return;
-        }
-        const elapsed = ahora - tInicio - tiempoPausadoAcumMs;
+        const elapsed = ahora - tInicio;
         registrarRespuesta(elapsed - tCruceIdealMs);
       }
 
-      btnMarcar.addEventListener("pointerdown", procesarToqueMeta);
+      btnMarcar.addEventListener("pointerdown", procesarToqueMeta, { passive: false });
+      btnMarcar.addEventListener("touchstart", procesarToqueMeta, { passive: false });
       btnMarcar.addEventListener("click", procesarToqueMeta);
+      trackViewport.addEventListener("pointerdown", (e) => {
+        if (activo) procesarToqueMeta(e);
+      }, { passive: false });
 
-      function calcularStats() {
-        if (!erroresAbsMs.length) return { avgAbs: 0, sigma: 0, precision: 0 };
-        const avgAbs = Math.round(erroresAbsMs.reduce((a, b) => a + b, 0) / erroresAbsMs.length);
-        const varianza = erroresAbsMs.reduce((acc, v) => acc + Math.pow(v - avgAbs, 2), 0) / erroresAbsMs.length;
-        const sigma = Math.round(Math.sqrt(varianza));
-        const precision = Math.max(0, Math.min(100, Math.round(100 - (avgAbs / 6))));
-        return { avgAbs, sigma, precision };
-      }
+      function iniciarBloque(nuevaFase, cantidad) {
+        if (fase === "BLOQUEADO_SESION") return;
+        boxBlockDistancia.classList.remove("visible");
+        fase = nuevaFase;
+        totalEnsayos = cantidad;
+        ensayoActual = 0;
+        erroresAbsMs = [];
+        erroresConSignoMs = [];
+        precipitaciones = 0;
 
-      function actualizarMetricas() {
-        const s = calcularStats();
-        mErrorAvg.textContent = erroresAbsMs.length ? `${s.avgAbs} ms` : "-- ms";
-        mSigma.textContent = erroresAbsMs.length ? `${s.sigma} ms` : "-- ms";
-        mPrecip.textContent = String(precipitaciones);
-        mPrecision.textContent = erroresAbsMs.length ? `${s.precision}%` : "-- %";
+        actualizarMetricas();
+        btnStart.style.display = "none";
+        linkVolverMenu.style.display = "none";
+        badgeText.textContent = fase === "DEMO"
+          ? `Demo Calibración (${cantidad} ensayos)`
+          : `Simulación Oficial (${cantidad} ensayos)`;
+        badgeProgreso.textContent = `0 / ${cantidad}`;
+
+        lanzarEnsayo();
       }
 
       async function finalizarBloque() {
@@ -1146,9 +1102,9 @@
           btnStart.style.display = "block";
           btnStart.style.backgroundColor = "#10b981";
           btnStart.textContent = "INICIAR SIMULACIÓN OFICIAL (6 ENSAYOS)";
-          btnStart.disabled = estaBloqueado && !bypassBiometriaActivo;
+          btnStart.disabled = false;
           badgeText.textContent = "Calibración Completada";
-          feedbackBanner.innerHTML = "Calibración lista. Inicia ahora la <b>Simulación Oficial única (6 ensayos)</b>.";
+          feedbackBanner.innerHTML = "Calibración lista. Pulsa para iniciar la <b>Simulación Oficial (6 ensayos)</b>.";
 
           await enviarTelemetriaSupabase("RO_ANTICIPACION_DEMO_COMPLETADA", {
             error_medio_ms: s.avgAbs,
@@ -1223,7 +1179,7 @@
       }
 
       btnStart.addEventListener("click", () => {
-        if ((estaBloqueado && !bypassBiometriaActivo) || fase === "BLOQUEADO_SESION") return;
+        if (fase === "BLOQUEADO_SESION") return;
         if (fase === "DEMO") {
           iniciarBloque("DEMO", 2);
         } else if (fase === "PAUSA_OFICIAL") {
@@ -1234,9 +1190,9 @@
       document.getElementById("btnInfo").addEventListener("click", () => {
         mostrarModal(
           "¿CÓMO FUNCIONA VELOCIDAD DE ANTICIPACIÓN?",
-          "1. Evalúa el cálculo de velocidad y trayectoria cuando un vehículo o frente entra en <b>zona ciega o polvo</b>.<br>" +
-          "2. Requiere distancia reglamentaria de <b>45 a 65 cm</b> con telemetría facial activa.<br>" +
-          "3. Pulsa <b>¡MARCAR LLEGADA!</b> en el instante exacto en que calcules que cruza la línea verde."
+          "1. Evalúa el cálculo de velocidad y trayectoria cuando el estímulo entra en <b>zona ciega o polvo</b>.<br>" +
+          "2. Al iniciar, toca <b>¡MARCAR LLEGADA A META!</b> (o sobre la pista) en el instante en que estimes que cruza la línea verde.<br>" +
+          "3. Completa los 2 ensayos de demo y los 6 ensayos oficiales para registrar el módulo."
         );
       });
 
