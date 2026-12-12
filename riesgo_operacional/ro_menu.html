@@ -530,6 +530,14 @@
 
   <script>
     (function () {
+      // Restricción estricta: desde menú y módulos solo se permite ir a resultado_trabajador.html
+      const RUTAS_PERICIALES_BLOQUEADAS = ["ro_informe.html", "informe_pericial", "pericial"];
+
+      function esRutaPericialBloqueada(urlStr) {
+        const lower = String(urlStr || "").toLowerCase();
+        return RUTAS_PERICIALES_BLOQUEADAS.some((tok) => lower.includes(tok));
+      }
+
       const CANDIDATOS_MODULOS_RO = {
         reactimetro: [
           "./modulos/ro_reactimetro.html",
@@ -844,6 +852,16 @@
         return `?${q.toString()}`;
       }
 
+      function irAResumenTrabajador() {
+        window.location.href = new URL(`resultado_trabajador.html${construirQuery()}`, window.location.href).href;
+      }
+
+      // Bloqueo defensivo si se intenta navegar a un informe pericial desde el menú o módulo
+      if (esRutaPericialBloqueada(window.location.href)) {
+        irAResumenTrabajador();
+        return;
+      }
+
       const keyGuiaRO = `smk_ro_guia_${cleanRut || "SINRUT"}_${sessionId}`;
 
       window.toggleBotonGuiaRO = function () {
@@ -895,6 +913,7 @@
                 mode: modeParam || "b2b",
                 cargo_slug: cargoSlug,
                 cargo_titulo: cfgCargo.titulo,
+                encargado_correo: correoApr || null,
                 ...metrics
               },
               integrity_hash: "SHA256_MENU_RO_OK",
@@ -951,24 +970,122 @@
         return true;
       }
 
-      function estaCompletado(modId) {
+      function obtenerRegistroModulo(modId) {
         const direct = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_${modId}`));
-        if (esRegistroValido(direct)) return true;
+        if (esRegistroValido(direct)) return direct;
 
         if (cleanRut) {
           const byRut = parseJsonSafe(localStorage.getItem(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`));
-          if (esRegistroValido(byRut)) return true;
+          if (esRegistroValido(byRut)) return byRut;
         }
 
         if (modId === "test_operacional") {
           const cuestDirect = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_cuestionario`));
-          if (esRegistroValido(cuestDirect)) return true;
+          if (esRegistroValido(cuestDirect)) return cuestDirect;
         }
 
         const resMap = parseJsonSafe(localStorage.getItem(`smk_ro_resultados_${sessionId}`));
-        if (resMap && esRegistroValido(resMap[modId])) return true;
+        if (resMap && esRegistroValido(resMap[modId])) return resMap[modId];
 
-        return false;
+        return null;
+      }
+
+      function estaCompletado(modId) {
+        return Boolean(obtenerRegistroModulo(modId));
+      }
+
+      function sincronizarDashboardYEnviarEncargado(completadosIds) {
+        const total = cfgCargo.modulos.length;
+        const bateriaCompleta = total > 0 && completadosIds.length >= total;
+        const detalleModulos = {};
+        completadosIds.forEach((id) => {
+          detalleModulos[id] = obtenerRegistroModulo(id);
+        });
+
+        // 1. Actualizar estado consolidado para dashboard_empresa.html
+        const resumenDashboard = {
+          sessionId,
+          rut,
+          cleanRut,
+          nombre,
+          empresa,
+          rutEmpresa: rutEmpresa || null,
+          codigoCompra: codigoCompra || null,
+          correoEncargado: correoApr || null,
+          cargo: cargoSlug,
+          cargoTitulo: cfgCargo.titulo,
+          modulosAsignados: cfgCargo.modulos.map((m) => m.id),
+          modulosCompletados: completadosIds,
+          totalModulos: total,
+          progresoPct: total > 0 ? Math.round((completadosIds.length / total) * 100) : 0,
+          bateriaCompleta,
+          estado: bateriaCompleta ? "COMPLETADO" : (completadosIds.length > 0 ? "EN_PROGRESO" : "PENDIENTE"),
+          resultados: detalleModulos,
+          actualizadoEn: new Date().toISOString()
+        };
+
+        localStorage.setItem(`smk_ro_dashboard_resumen_${sessionId}`, JSON.stringify(resumenDashboard));
+        localStorage.setItem(`smk_ro_informe_empresa_${sessionId}`, JSON.stringify(resumenDashboard));
+        if (cleanRut) {
+          localStorage.setItem(`smk_ro_dashboard_resumen_${cleanRut}_${sessionId}`, JSON.stringify(resumenDashboard));
+        }
+
+        const resMapKey = `smk_ro_resultados_${sessionId}`;
+        const prevMap = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
+        localStorage.setItem(resMapKey, JSON.stringify({
+          ...prevMap,
+          ...detalleModulos,
+          _resumen: resumenDashboard
+        }));
+
+        // 2. Envío automático al encargado de la empresa al finalizar módulos / batería
+        if (completadosIds.length > 0) {
+          const firmaEstado = `${completadosIds.join("|")}|completa:${bateriaCompleta ? "1" : "0"}`;
+          const claveEnvio = `smk_ro_envio_encargado_${sessionId}_${firmaEstado}`;
+          const yaEnviado = parseJsonSafe(localStorage.getItem(claveEnvio));
+
+          if (!yaEnviado) {
+            const payloadEnvio = {
+              sessionId,
+              rut,
+              nombre,
+              empresa,
+              rutEmpresa: rutEmpresa || null,
+              correoEncargado: correoApr || null,
+              cargo: cargoSlug,
+              modulosCompletados: completadosIds,
+              totalModulos: total,
+              bateriaCompleta,
+              enviadoEn: new Date().toISOString()
+            };
+            localStorage.setItem(claveEnvio, JSON.stringify(payloadEnvio));
+            localStorage.setItem(`smk_ro_ultimo_envio_encargado_${sessionId}`, JSON.stringify(payloadEnvio));
+
+            enviarTelemetriaSupabase("RO_INFORME_ENCARGADO_ENVIADO", {
+              encargado_correo: correoApr || "NO_ESPECIFICADO",
+              modulos_completados: completadosIds,
+              total_modulos_cargo: total,
+              bateria_completa: bateriaCompleta,
+              dashboard_actualizado: true
+            }, true);
+
+            if (typeof window.SMK_ENCARGADO_WEBHOOK === "string" && window.SMK_ENCARGADO_WEBHOOK.trim()) {
+              try {
+                fetch(window.SMK_ENCARGADO_WEBHOOK.trim(), {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    tipo: "RO_INFORME_ENCARGADO",
+                    destinatario: correoApr || null,
+                    resumen: resumenDashboard
+                  })
+                }).catch(() => {});
+              } catch (_e) {}
+            }
+          }
+        }
+
+        return resumenDashboard;
       }
 
       function obtenerCandidatosModulo(modId) {
@@ -986,6 +1103,7 @@
 
         for (let i = 0; i < candidatos.length; i++) {
           const absBase = new URL(candidatos[i], window.location.href);
+          if (esRutaPericialBloqueada(absBase.href)) continue;
           try {
             const resp = await fetch(absBase.pathname, { method: "GET", cache: "no-store" });
             if (resp && resp.ok) {
@@ -995,10 +1113,6 @@
         }
 
         return null;
-      }
-
-      function irAResumenTrabajador() {
-        window.location.href = new URL(`resultado_trabajador.html${construirQuery()}`, window.location.href).href;
       }
 
       function renderModulos() {
@@ -1023,12 +1137,21 @@
         const total = cfgCargo.modulos.length;
         const banner = document.getElementById("bannerEstadoBateria");
 
+        if (completados.length > 0) {
+          sincronizarDashboardYEnviarEncargado(completados);
+        }
+
+        const destinoMsg = correoApr ? ` a <strong>${correoApr}</strong>` : " al encargado de la empresa";
+
         if (completados.length >= total && total > 0) {
           banner.className = "status-banner completo";
-          banner.innerHTML = `<strong>✓ Batería completa (${completados.length}/${total} módulos):</strong> Puede revisar su Resumen del Trabajador.`;
+          banner.innerHTML = `<strong>✓ Batería completa (${completados.length}/${total} módulos):</strong> Informe enviado automáticamente${destinoMsg}, dashboard actualizado y acceso disponible en Resumen del Trabajador.`;
+        } else if (completados.length > 0) {
+          banner.className = "status-banner completo";
+          banner.innerHTML = `<strong>✓ Avance registrado (${completados.length}/${total} módulos):</strong> Reporte enviado automáticamente${destinoMsg} y actualizado en Dashboard Empresa.`;
         } else {
           banner.className = "status-banner";
-          banner.textContent = `Progreso actual: ${completados.length} de ${total} módulos completados.`;
+          banner.textContent = `Progreso actual: 0 de ${total} módulos completados.`;
         }
       }
 
