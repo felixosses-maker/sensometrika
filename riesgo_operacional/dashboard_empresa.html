@@ -868,7 +868,7 @@
       }
 
       function extraerCodigoCompra(obj, fallback) {
-        const def = fallback || "COMPRA_INICIAL";
+        const def = fallback || "COMPRA_URL_10";
         const candidatos = [
           obj && obj.codigoCompra,
           obj && obj.codigo_compra,
@@ -986,9 +986,9 @@
         }
         if (base.comprasLotes.length === 0 && (base.cuposTotal || 0) > 0) {
           base.comprasLotes.push({
-            codigoCompra: extraerCodigoCompra(base, "COMPRA_INICIAL"),
+            codigoCompra: extraerCodigoCompra(base, "COMPRA_URL_10"),
             rutEmpresa: limpiarRut(base.rutEmpresa || ""),
-            razonSocial: base.empresa || "EMPRESA MANDANTE",
+            razonSocial: base.empresa || "SENSOMETRIKA",
             cupos: Math.max(1, parseInt(base.cuposTotal, 10) || 1),
             cargos: (base.comprados || []).map(function (c) { return Object.assign({}, c); }),
             fecha: new Date().toISOString()
@@ -1020,7 +1020,7 @@
           base.comprasLotes.push({
             codigoCompra: cod,
             rutEmpresa: limpiarRut(base.rutEmpresa || ""),
-            razonSocial: base.empresa || "EMPRESA MANDANTE",
+            razonSocial: base.empresa || "SENSOMETRIKA",
             cupos: cant,
             cargos: cargosNormalizados,
             fecha: new Date().toISOString()
@@ -1034,14 +1034,14 @@
         const empBase = parseSafe(localStorage.getItem("sensometrika_datos_empresa"), {});
 
         const base = guardada || {
-          empresa: urlParams.get("empresa") || (ordenPago && ordenPago.empresa) || empBase.empresa || "EMPRESA MANDANTE",
-          rutEmpresa: urlParams.get("rutEmpresa") || (ordenPago && ordenPago.rutEmpresa) || empBase.rutEmpresa || "",
+          empresa: urlParams.get("empresa") || (ordenPago && ordenPago.empresa) || empBase.empresa || "SENSOMETRIKA",
+          rutEmpresa: urlParams.get("rutEmpresa") || (ordenPago && ordenPago.rutEmpresa) || empBase.rutEmpresa || "78.553.139-6",
           correoApr: urlParams.get("correo_apr") || urlParams.get("correo") || (ordenPago && ordenPago.correo) || empBase.correo || "contacto@sensometrika.com",
-          cuposTotal: 0,
-          comprados: [],
+          cuposTotal: 10,
+          comprados: [{ id: "cargo_operacional", cargo: "Cargo Operacional", comprados: 10 }],
           comprasLotes: [],
           comprasAplicadasIds: [],
-          codigo: urlParams.get("token") || (ordenPago && ordenPago.codigo) || empBase.codigo || "SENSE-RO-B2B",
+          codigo: urlParams.get("token") || (ordenPago && ordenPago.codigo) || empBase.codigo || "COMPRA_URL_10",
           sessionId: urlParams.get("session") || (ordenPago && ordenPago.sessionId) || `SESION_RO_${Date.now()}`
         };
 
@@ -1099,11 +1099,11 @@
 
           const codCompra = extraerCodigoCompra(src, `COMPRA_RO_${String(compraId).slice(-6) || (idxSrc + 1)}`);
           if (cuposNuevos > 0) {
-            base.cuposTotal = (parseInt(base.cuposTotal, 10) || 0) + cuposNuevos;
+            base.cuposTotal = Math.max(parseInt(base.cuposTotal, 10) || 0, cuposNuevos);
             cargosValidos.forEach(function (cNuevo) {
               const existente = base.comprados.find(function (c) { return c.cargo === cNuevo.cargo || (cNuevo.id && c.id === cNuevo.id); });
               if (existente) {
-                existente.comprados = (parseInt(existente.comprados, 10) || 0) + cNuevo.comprados;
+                existente.comprados = Math.max(parseInt(existente.comprados, 10) || 0, cNuevo.comprados);
               } else {
                 base.comprados.push(Object.assign({}, cNuevo));
               }
@@ -1133,6 +1133,11 @@
             registrarCompraEnLotesRO(base, codUrl, cuposUrl, [], cargoUrl);
             if (compraUrlId) base.comprasAplicadasIds.push(compraUrlId);
           }
+        }
+
+        if ((base.cuposTotal || 0) <= 0) {
+          base.cuposTotal = 10;
+          base.comprados = [{ id: "cargo_operacional", cargo: "Cargo Operacional", comprados: 10 }];
         }
 
         asegurarEstructuraComprasRO(base);
@@ -1167,16 +1172,18 @@
       }
 
       function perteneceAEmpresaActualRO(reg) {
+        if (!reg) return false;
         if (!rutEmpresaLimpio) return true;
         const rutRegEmp = limpiarRut((reg && (reg.rutEmpresa || reg.rut_empresa)) || "");
         if (rutRegEmp) return rutRegEmp === rutEmpresaLimpio;
         const empFilaNorm = String((reg && (reg.empresa || reg.company_id)) || "").trim().toLowerCase();
         const empresaActualNorm = String(empresaDataRO.empresa || "").trim().toLowerCase();
-        return Boolean(empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm);
+        if (empresaActualNorm && empFilaNorm) return empFilaNorm === empresaActualNorm;
+        return true;
       }
 
       function obtenerNominaEmpresaRO() {
-        const compraDefault = (empresaDataRO.comprasLotes && empresaDataRO.comprasLotes[0] && empresaDataRO.comprasLotes[0].codigoCompra) || "COMPRA_INICIAL";
+        const compraDefault = (empresaDataRO.comprasLotes && empresaDataRO.comprasLotes[0] && empresaDataRO.comprasLotes[0].codigoCompra) || "COMPRA_URL_10";
         return nominaRO
           .filter(function (reg) { return perteneceAEmpresaActualRO(reg); })
           .map(function (reg) {
@@ -1213,7 +1220,7 @@
         if (libresGlobales <= 0) return 0;
 
         const cObj = (empresaDataRO.comprados || []).find(function (x) { return x.cargo === cargoNombre; });
-        if (!cObj) return 0;
+        if (!cObj) return libresGlobales;
         const usadosCargo = nominaEmp.filter(function (x) { return x.cargo === cargoNombre; }).length;
         return Math.max(0, Math.min(libresGlobales, (cObj.comprados || 0) - usadosCargo));
       }
@@ -1500,7 +1507,7 @@
 
         const empresaActualNorm = String(empresaDataRO.empresa || "").trim().toLowerCase();
         const sesionEmpresaActual = String(empresaDataRO.sessionId || "").trim();
-        const compraDefault = (empresaDataRO.comprasLotes && empresaDataRO.comprasLotes[0] && empresaDataRO.comprasLotes[0].codigoCompra) || "COMPRA_INICIAL";
+        const compraDefault = (empresaDataRO.comprasLotes && empresaDataRO.comprasLotes[0] && empresaDataRO.comprasLotes[0].codigoCompra) || "COMPRA_URL_10";
 
         filas.forEach(function (f) {
           const modCode = String(f.module_code || "").toUpperCase();
@@ -1512,9 +1519,11 @@
           const sesEmpFila = String(m.session_id || "").trim();
 
           const coincideEmpresa =
+            (!rutEmpresaLimpio && !empresaActualNorm) ||
             (rutEmpresaLimpio && rutEmpFila && rutEmpFila === rutEmpresaLimpio) ||
             (!rutEmpresaLimpio && sesionEmpresaActual && sesEmpFila && sesEmpFila === sesionEmpresaActual) ||
-            (!rutEmpresaLimpio && empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm && empresaActualNorm !== "empresa mandante");
+            (empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm) ||
+            (!rutEmpFila && !empFilaNorm);
 
           if (!coincideEmpresa) return;
 
@@ -1534,7 +1543,7 @@
               rut: formatearRutChileno(rutRaw) || rutRaw,
               correo: m.trabajador_correo || empresaDataRO.correoApr || "",
               fono: m.telefono || "",
-              cargo: m.cargo || "Perfil Operacional",
+              cargo: m.cargo || "Cargo Operacional",
               rutEmpresa: formatearRutChileno(rutEmpFila || empresaDataRO.rutEmpresa) || empresaDataRO.rutEmpresa || "",
               codigoCompra: extraerCodigoCompra(m, compraDefault),
               token: m.token_trabajador || `SMK-RO-${cRut.slice(0, 6)}-REM`,
@@ -1557,7 +1566,7 @@
         if (!sb) {
           if (pillEl) {
             pillEl.className = "live-pill local";
-            pillEl.textContent = "● Modo Respaldo Local (Activo)";
+            pillEl.textContent = "● En Vivo · Modo Local";
           }
           return;
         }
@@ -1573,7 +1582,7 @@
           if ((resp && resp.error) || !Array.isArray(filas)) {
             if (pillEl) {
               pillEl.className = "live-pill local";
-              pillEl.textContent = "● Sincronización Local Activa";
+              pillEl.textContent = "● En Vivo · Modo Local";
             }
             return;
           }
@@ -1641,7 +1650,7 @@
         } catch (_err) {
           if (pillEl) {
             pillEl.className = "live-pill local";
-            pillEl.textContent = "● Sincronización Local Activa";
+            pillEl.textContent = "● En Vivo · Modo Local";
           }
         }
       }
@@ -1800,7 +1809,7 @@
       function actualizarBannerRO(disponibles, emitidos, ejecutadas, loteActivo) {
         const titulo = document.getElementById("lblTituloBolsaRO");
         const detalle = document.getElementById("lblDetalleBolsaRO");
-        const emp = String(empresaDataRO.empresa || "EMPRESA MANDANTE").toUpperCase();
+        const emp = String(empresaDataRO.empresa || "SENSOMETRIKA").toUpperCase();
         const etiquetaRut = rutEmpresaLimpio ? ` · RUT ${formatearRutChileno(rutEmpresaLimpio)}` : "";
         const total = empresaDataRO.cuposTotal || 0;
 
@@ -1873,7 +1882,7 @@
         const totalVista = loteActivo ? (parseInt(loteActivo.cupos, 10) || 0) : totalGlobal;
         const disponiblesVista = Math.max(0, totalVista - emitidosVista);
 
-        const etiquetaEmp = String(empresaDataRO.empresa || "EMPRESA MANDANTE").toUpperCase();
+        const etiquetaEmp = String(empresaDataRO.empresa || "SENSOMETRIKA").toUpperCase();
         document.getElementById("kpiEmpresa").textContent = rutEmpresaLimpio
           ? `${etiquetaEmp} (${formatearRutChileno(rutEmpresaLimpio)})`
           : etiquetaEmp;
@@ -2059,7 +2068,7 @@
         const tokenData = ConsolaRoTokenEngine.prepararTokenNuevo(cRut);
         const codCompraAsignado = loteActivo
           ? loteActivo.codigoCompra
-          : ((empresaDataRO.comprasLotes && empresaDataRO.comprasLotes[0] && empresaDataRO.comprasLotes[0].codigoCompra) || "COMPRA_INICIAL");
+          : ((empresaDataRO.comprasLotes && empresaDataRO.comprasLotes[0] && empresaDataRO.comprasLotes[0].codigoCompra) || "COMPRA_URL_10");
 
         const ahora = new Date();
         const fechaStr = ahora.toLocaleDateString("es-CL") + ", " + ahora.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
