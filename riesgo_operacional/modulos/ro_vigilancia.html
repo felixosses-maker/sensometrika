@@ -480,7 +480,6 @@
       });
 
       const urlParams = new URLSearchParams(window.location.search);
-      const qsStr = window.location.search || "";
       const claveModulo = urlParams.get("modulo") || "vigilancia";
       const cargo = urlParams.get("cargo") || localStorage.getItem("smk_ro_cargo") || localStorage.getItem("sensometrika_cargo") || "conductor";
       const modeParam = urlParams.get("mode") || "";
@@ -490,30 +489,79 @@
         modeParam === "demo" ||
         localStorage.getItem("sensometrika_flujo_demo_activo") === "true";
 
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
+
       function obtenerDatosSesion() {
         const rut =
           urlParams.get("rut") ||
+          trabGuardado.rut ||
           localStorage.getItem("smk_ro_rut") ||
           localStorage.getItem("sensometrika_rut") ||
           "S/RUT";
         const nombre =
           (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "") ||
+          trabGuardado.nombre ||
           localStorage.getItem("smk_ro_nombre") ||
           "Evaluado RO";
         const empresa =
           (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "") ||
+          trabGuardado.empresa ||
           localStorage.getItem("smk_ro_empresa_nombre") ||
           "EMPRESA_RO_B2B";
+        const rutEmpresa = (urlParams.get("rutEmpresa") || trabGuardado.rutEmpresa || "").trim();
+        const codigoCompra = (urlParams.get("codigoCompra") || trabGuardado.codigoCompra || "").trim();
+        const correoApr = (urlParams.get("correo_apr") || trabGuardado.correoEncargado || trabGuardado.correoApr || "").trim();
+        const latenciaParam = urlParams.get("latenciaMs") || (trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
+        const token = urlParams.get("token") || trabGuardado.token || "";
+        const inviteId = urlParams.get("invite_id") || trabGuardado.invite_id || "";
+        const blocks = urlParams.get("blocks") || trabGuardado.blocks || "";
+        const maxMod = urlParams.get("max_mod") || trabGuardado.max_mod || "";
         const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
         const sessionId =
           urlParams.get("session") ||
+          inviteId ||
+          trabGuardado.sessionId ||
           localStorage.getItem("smk_ro_session") ||
           localStorage.getItem("sensometrika_session_activa") ||
           "SESION_RO_DEFAULT";
-        return { rut, nombre, empresa, cleanRut, sessionId };
+        return {
+          rut, nombre, empresa, rutEmpresa, codigoCompra, correoApr,
+          latenciaParam, token, inviteId, blocks, maxMod, cleanRut, sessionId
+        };
       }
 
-      const { rut, nombre, empresa, cleanRut, sessionId } = obtenerDatosSesion();
+      const {
+        rut, nombre, empresa, rutEmpresa, codigoCompra, correoApr,
+        latenciaParam, token, inviteId, blocks, maxMod, cleanRut, sessionId
+      } = obtenerDatosSesion();
+
+      function construirQueryMenu() {
+        const q = new URLSearchParams({
+          session: sessionId,
+          cargo,
+          nombre,
+          rut,
+          empresa,
+          env: "riesgo_operacional"
+        });
+        if (rutEmpresa) q.set("rutEmpresa", rutEmpresa);
+        if (codigoCompra) q.set("codigoCompra", codigoCompra);
+        if (correoApr) q.set("correo_apr", correoApr);
+        if (latenciaParam) q.set("latenciaMs", latenciaParam);
+        if (token) q.set("token", token);
+        if (modeParam) q.set("mode", modeParam);
+        if (inviteId) q.set("invite_id", inviteId);
+        if (blocks) q.set("blocks", blocks);
+        if (maxMod) q.set("max_mod", maxMod);
+        return `?${q.toString()}`;
+      }
+
+      const qsMenu = construirQueryMenu();
 
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -526,6 +574,9 @@
             modality_code: esFlujoDemo ? "DEMO_RO" : (isB2C ? "B2C_RO" : "RIESGO_OPERACIONAL_B2B"),
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
+              rut_empresa: rutEmpresa || null,
+              codigo_compra: codigoCompra || null,
               cargo,
               distancia_cm: distanciaMedidaCm,
               ...metrics
@@ -537,12 +588,21 @@
       }
 
       const linkVolver = document.getElementById("linkInformeRama");
-      linkVolver.href = `../ro_menu.html${qsStr}`;
+      linkVolver.href = `../ro_menu.html${qsMenu}`;
+
+      function limpiarTimersPvt() {
+        clearTimeout(timeoutEspera);
+        clearTimeout(timerFeedback);
+        cancelAnimationFrame(rafContador);
+        timeoutEspera = null;
+        timerFeedback = null;
+        rafContador = null;
+      }
 
       function navegarConLimpieza(urlDestino) {
         estado = "INACTIVO";
-        clearTimeout(timeoutEspera);
-        cancelAnimationFrame(rafContador);
+        pausadoPorDistancia = false;
+        limpiarTimersPvt();
         detenerCamara();
         window.location.href = urlDestino;
       }
@@ -558,7 +618,7 @@
           if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") {
             return true;
           }
-          const modSesion = JSON.parse(localStorage.getItem(`smk_ro_${sessionId}_modulo_vigilancia`) || "null");
+          const modSesion = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_vigilancia`));
           return Boolean(modSesion && (modSesion.completado === true || modSesion.estado === "completado"));
         } catch (_e) {
           return false;
@@ -566,12 +626,8 @@
       }
 
       function obtenerRegistroSesionPrevia() {
-        try {
-          return JSON.parse(localStorage.getItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`) || "null")
-            || JSON.parse(localStorage.getItem(`smk_ro_${sessionId}_modulo_vigilancia`) || "null");
-        } catch (_e) {
-          return null;
-        }
+        return parseJsonSafe(localStorage.getItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`))
+          || parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_vigilancia`));
       }
 
       const videoEl = document.getElementById("webcamVideo");
@@ -626,8 +682,9 @@
           camPipBox.classList.remove("fuera-rango");
           camPipTag.textContent = "Biometría";
           boxBlockDistancia.classList.remove("visible");
-          btnStart.disabled = fasePrueba === "BLOQUEADO_SESION";
-          if (estabaBloqueado && typeof reanudarPvtPorBloqueo === "function") {
+          const bloqueadoSesion = fasePrueba === "BLOQUEADO_SESION";
+          btnStart.disabled = bloqueadoSesion;
+          if (estabaBloqueado && !bloqueadoSesion && typeof reanudarPvtPorBloqueo === "function") {
             reanudarPvtPorBloqueo();
           }
         } else {
@@ -731,6 +788,7 @@
       async function registrarTelemetriaEstandar(payloadModulo) {
         const efectividad = Math.max(0, Math.min(100, Math.round(100 - ((payloadModulo.promedioRtMs - 220) / 5) - (payloadModulo.lapsosCount * 10) - (payloadModulo.anticipacionesCount * 8))));
         const aprobado = payloadModulo.promedioRtMs <= 450 && payloadModulo.lapsosCount <= 2;
+        const metricaResumen = `RT medio: ${payloadModulo.promedioRtMs} ms · σ: ${payloadModulo.sigmaMs} ms · Lapsos: ${payloadModulo.lapsosCount} · Anticip.: ${payloadModulo.anticipacionesCount}`;
         const registroEstandar = {
           modulo: claveModulo,
           rama: "riesgo_operacional",
@@ -741,6 +799,8 @@
           modo: esFlujoDemo ? "demo" : (isB2C ? "b2c" : "b2b"),
           aprobado,
           efectividad,
+          puntaje: efectividad,
+          metrica: metricaResumen,
           distanciaCm: distanciaMedidaCm,
           normaDistanciaCm: "45-65",
           biometria: payloadModulo.biometria,
@@ -764,6 +824,15 @@
         localStorage.setItem("smk_ro_vigilancia", JSON.stringify(payloadModulo));
         localStorage.setItem(`smk_ro_vigilancia_${cargo}`, JSON.stringify(payloadModulo));
         localStorage.setItem(`smk_ro_${sessionId}_modulo_vigilancia`, JSON.stringify(payloadModulo));
+
+        const resMapKey = `smk_ro_resultados_${sessionId}`;
+        const resMapActual = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
+        resMapActual.vigilancia = {
+          ...payloadModulo,
+          puntaje: efectividad,
+          metrica: metricaResumen
+        };
+        localStorage.setItem(resMapKey, JSON.stringify(resMapActual));
 
         await enviarTelemetriaSupabase("RO_VIGILANCIA_PVT_COMPLETADA", {
           promedio_rt_ms: payloadModulo.promedioRtMs,
@@ -801,6 +870,7 @@
       let estimuloActual = 0;
       let tiempoInicioMs = 0;
       let timeoutEspera = null;
+      let timerFeedback = null;
       let rafContador = null;
 
       let tiemposMs = [];
@@ -808,7 +878,7 @@
       let anticipacionesCount = 0;
 
       window.ejecutarRetornoMenu = function () {
-        navegarConLimpieza(`../ro_menu.html${qsStr}`);
+        navegarConLimpieza(`../ro_menu.html${qsMenu}`);
       };
 
       function aplicarEstadoSesionEjecutada() {
@@ -816,8 +886,8 @@
         const mPrev = previa && previa.metricas ? previa.metricas : previa;
         fasePrueba = "BLOQUEADO_SESION";
         estado = "INACTIVO";
-        clearTimeout(timeoutEspera);
-        cancelAnimationFrame(rafContador);
+        pausadoPorDistancia = false;
+        limpiarTimersPvt();
         badgeText.textContent = "Ejecutado en esta sesión 🔒";
         pvtCounter.textContent = "REGISTRADO";
         pvtCounter.style.color = "#10b981";
@@ -839,7 +909,7 @@
         esperaRestanteMs = Math.max(50, ms);
         tiempoInicioMs = performance.now();
         timeoutEspera = setTimeout(() => {
-          if (estado !== "ESPERA" || estaBloqueado || pausadoPorDistancia) return;
+          if (estado !== "ESPERA" || estaBloqueado || pausadoPorDistancia || fasePrueba === "BLOQUEADO_SESION") return;
           estado = "ESTIMULO";
           tiempoInicioMs = performance.now();
           viewport.className = "pvt-viewport activo";
@@ -865,7 +935,7 @@
       }
 
       function reanudarPvtPorBloqueo() {
-        if (!pausadoPorDistancia) return;
+        if (!pausadoPorDistancia || fasePrueba === "BLOQUEADO_SESION") return;
         const ahora = performance.now();
         const deltaPausa = Math.max(0, ahora - pausaInicioMs);
         pausadoPorDistancia = false;
@@ -881,6 +951,7 @@
 
       function iniciarCiclo(fase, cantidad) {
         if (estaBloqueado || fasePrueba === "BLOQUEADO_SESION") return;
+        limpiarTimersPvt();
         fasePrueba = fase;
         totalEstimulos = cantidad;
         estimuloActual = 0;
@@ -902,6 +973,7 @@
       }
 
       function programarSiguienteEstimulo() {
+        if (fasePrueba === "BLOQUEADO_SESION") return;
         if (estimuloActual >= totalEstimulos) {
           finalizarCiclo();
           return;
@@ -927,7 +999,7 @@
       }
 
       function actualizarCronometroVisual() {
-        if (estado !== "ESTIMULO" || estaBloqueado || pausadoPorDistancia) return;
+        if (estado !== "ESTIMULO" || estaBloqueado || pausadoPorDistancia || fasePrueba === "BLOQUEADO_SESION") return;
         const transcurrido = Math.round(performance.now() - tiempoInicioMs);
         pvtCounter.textContent = `${String(transcurrido).padStart(3, "0")} ms`;
         rafContador = requestAnimationFrame(actualizarCronometroVisual);
@@ -946,7 +1018,8 @@
           pvtSub.textContent = "Presionaste antes de aparecer la señal";
           actualizarMetricas();
           estimuloActual--;
-          setTimeout(programarSiguienteEstimulo, 900);
+          clearTimeout(timerFeedback);
+          timerFeedback = setTimeout(programarSiguienteEstimulo, 900);
           return;
         }
 
@@ -964,7 +1037,8 @@
           pvtSub.textContent = esLapso ? "Lapso atencional detectado (≥ 500 ms)" : "Respuesta registrada";
 
           actualizarMetricas();
-          setTimeout(programarSiguienteEstimulo, 750);
+          clearTimeout(timerFeedback);
+          timerFeedback = setTimeout(programarSiguienteEstimulo, 750);
         }
       }
 
@@ -993,6 +1067,7 @@
       async function finalizarCiclo() {
         estado = "INACTIVO";
         pausadoPorDistancia = false;
+        limpiarTimersPvt();
         viewport.className = "pvt-viewport esperando";
         const stats = calcularEstadisticas(tiemposMs);
 

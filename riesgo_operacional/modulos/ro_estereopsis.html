@@ -493,7 +493,6 @@
       });
 
       const urlParams = new URLSearchParams(window.location.search);
-      const qsStr = window.location.search || "";
       const claveModulo = urlParams.get("modulo") || "estereopsis";
       const cargo = urlParams.get("cargo") || localStorage.getItem("smk_ro_cargo") || localStorage.getItem("sensometrika_cargo") || "operador_cosecha";
       const modeParam = urlParams.get("mode") || "";
@@ -503,30 +502,79 @@
         modeParam === "demo" ||
         localStorage.getItem("sensometrika_flujo_demo_activo") === "true";
 
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
+
       function obtenerDatosSesion() {
         const rut =
           urlParams.get("rut") ||
+          trabGuardado.rut ||
           localStorage.getItem("smk_ro_rut") ||
           localStorage.getItem("sensometrika_rut") ||
           "S/RUT";
         const nombre =
           (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "") ||
+          trabGuardado.nombre ||
           localStorage.getItem("smk_ro_nombre") ||
           "Evaluado RO";
         const empresa =
           (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "") ||
+          trabGuardado.empresa ||
           localStorage.getItem("smk_ro_empresa_nombre") ||
           "EMPRESA_RO_B2B";
+        const rutEmpresa = (urlParams.get("rutEmpresa") || trabGuardado.rutEmpresa || "").trim();
+        const codigoCompra = (urlParams.get("codigoCompra") || trabGuardado.codigoCompra || "").trim();
+        const correoApr = (urlParams.get("correo_apr") || trabGuardado.correoEncargado || trabGuardado.correoApr || "").trim();
+        const latenciaParam = urlParams.get("latenciaMs") || (trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
+        const token = urlParams.get("token") || trabGuardado.token || "";
+        const inviteId = urlParams.get("invite_id") || trabGuardado.invite_id || "";
+        const blocks = urlParams.get("blocks") || trabGuardado.blocks || "";
+        const maxMod = urlParams.get("max_mod") || trabGuardado.max_mod || "";
         const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
         const sessionId =
           urlParams.get("session") ||
+          inviteId ||
+          trabGuardado.sessionId ||
           localStorage.getItem("smk_ro_session") ||
           localStorage.getItem("sensometrika_session_activa") ||
           "SESION_RO_DEFAULT";
-        return { rut, nombre, empresa, cleanRut, sessionId };
+        return {
+          rut, nombre, empresa, rutEmpresa, codigoCompra, correoApr,
+          latenciaParam, token, inviteId, blocks, maxMod, cleanRut, sessionId
+        };
       }
 
-      const { rut, nombre, empresa, cleanRut, sessionId } = obtenerDatosSesion();
+      const {
+        rut, nombre, empresa, rutEmpresa, codigoCompra, correoApr,
+        latenciaParam, token, inviteId, blocks, maxMod, cleanRut, sessionId
+      } = obtenerDatosSesion();
+
+      function construirQueryMenu() {
+        const q = new URLSearchParams({
+          session: sessionId,
+          cargo,
+          nombre,
+          rut,
+          empresa,
+          env: "riesgo_operacional"
+        });
+        if (rutEmpresa) q.set("rutEmpresa", rutEmpresa);
+        if (codigoCompra) q.set("codigoCompra", codigoCompra);
+        if (correoApr) q.set("correo_apr", correoApr);
+        if (latenciaParam) q.set("latenciaMs", latenciaParam);
+        if (token) q.set("token", token);
+        if (modeParam) q.set("mode", modeParam);
+        if (inviteId) q.set("invite_id", inviteId);
+        if (blocks) q.set("blocks", blocks);
+        if (maxMod) q.set("max_mod", maxMod);
+        return `?${q.toString()}`;
+      }
+
+      const qsMenu = construirQueryMenu();
 
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -539,6 +587,9 @@
             modality_code: esFlujoDemo ? "DEMO_RO" : (isB2C ? "B2C_RO" : "RIESGO_OPERACIONAL_B2B"),
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
+              rut_empresa: rutEmpresa || null,
+              codigo_compra: codigoCompra || null,
               cargo,
               distancia_cm: distanciaMedidaCm,
               ...metrics
@@ -555,7 +606,7 @@
           if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") {
             return true;
           }
-          const modSesion = JSON.parse(localStorage.getItem(`smk_ro_${sessionId}_modulo_estereopsis`) || "null");
+          const modSesion = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_estereopsis`));
           return Boolean(modSesion && (modSesion.completado === true || modSesion.estado === "completado"));
         } catch (_e) {
           return false;
@@ -563,12 +614,8 @@
       }
 
       function obtenerRegistroSesionPrevia() {
-        try {
-          return JSON.parse(localStorage.getItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`) || "null")
-            || JSON.parse(localStorage.getItem(`smk_ro_${sessionId}_modulo_estereopsis`) || "null");
-        } catch (_e) {
-          return null;
-        }
+        return parseJsonSafe(localStorage.getItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`))
+          || parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_estereopsis`));
       }
 
       const videoEl = document.getElementById("webcamVideo");
@@ -731,6 +778,7 @@
       }
 
       async function registrarTelemetriaEstandar(payloadModulo) {
+        const metricaResumen = `Precisión: ${payloadModulo.precisionPct}% (${payloadModulo.aciertos}/${payloadModulo.totalRondas}) · Latencia: ${payloadModulo.latenciaPromedioMs} ms`;
         const registroEstandar = {
           modulo: claveModulo,
           rama: "riesgo_operacional",
@@ -741,6 +789,8 @@
           modo: esFlujoDemo ? "demo" : (isB2C ? "b2c" : "b2b"),
           aprobado: payloadModulo.precisionPct >= 70,
           efectividad: payloadModulo.precisionPct,
+          puntaje: payloadModulo.precisionPct,
+          metrica: metricaResumen,
           distanciaCm: distanciaMedidaCm,
           normaDistanciaCm: "45-65",
           biometria: payloadModulo.biometria,
@@ -765,6 +815,15 @@
         localStorage.setItem(`smk_ro_estereopsis_${cargo}`, JSON.stringify(payloadModulo));
         localStorage.setItem(`smk_ro_${sessionId}_modulo_estereopsis`, JSON.stringify(payloadModulo));
 
+        const resMapKey = `smk_ro_resultados_${sessionId}`;
+        const resMapActual = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
+        resMapActual.estereopsis_3d = {
+          ...payloadModulo,
+          puntaje: payloadModulo.precisionPct,
+          metrica: metricaResumen
+        };
+        localStorage.setItem(resMapKey, JSON.stringify(resMapActual));
+
         await enviarTelemetriaSupabase("RO_ESTEREOPSIS_COMPLETADA", {
           aciertos: payloadModulo.aciertos,
           total_rondas: payloadModulo.totalRondas,
@@ -780,7 +839,7 @@
       const grid = document.getElementById("estereoGrid");
       const timeBarFill = document.getElementById("timeBarFill");
       const linkVolverMenu = document.getElementById("linkVolverMenu");
-      linkVolverMenu.href = `../ro_menu.html${qsStr}`;
+      linkVolverMenu.href = `../ro_menu.html${qsMenu}`;
 
       const badgeText = document.getElementById("badgeText");
       const badgeProgreso = document.getElementById("badgeProgreso");
@@ -816,7 +875,7 @@
         clearTimeout(timerTimeout);
         clearInterval(timerBarra);
         detenerCamara();
-        window.location.href = `../ro_menu.html${qsStr}`;
+        window.location.href = `../ro_menu.html${qsMenu}`;
       };
 
       function aplicarEstadoSesionEjecutada() {

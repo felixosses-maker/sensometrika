@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>SENSOMETRIKA | Menú Riesgo Operacional (RO)</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="../invite-demo-guard.js" defer></script>
   <script src="../supabase-telemetry.js" defer></script>
   <style>
     :root {
@@ -188,6 +187,22 @@
       color: var(--text-muted);
     }
 
+    .status-banner {
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    .status-banner.completo {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #a7f3d0;
+    }
+
     .mod-list {
       display: flex;
       flex-direction: column;
@@ -218,7 +233,7 @@
     }
 
     .mod-card.quemado {
-      opacity: 0.65;
+      opacity: 0.72;
       cursor: not-allowed;
       border-color: rgba(16, 185, 129, 0.35);
       background: #07101d;
@@ -263,6 +278,31 @@
       border: 1px solid rgba(16, 185, 129, 0.45);
     }
 
+    .bottom-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .btn-trabajador {
+      width: 100%;
+      min-height: 44px;
+      background: rgba(56, 189, 248, 0.12);
+      color: #e0f2fe;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 12px;
+      font-size: 0.82rem;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+
+    .btn-trabajador:hover {
+      background: rgba(56, 189, 248, 0.2);
+    }
+
     .btn-informe {
       width: 100%;
       min-height: 50px;
@@ -275,7 +315,6 @@
       letter-spacing: 0.5px;
       text-transform: uppercase;
       cursor: pointer;
-      margin-top: 4px;
     }
 
     .btn-informe:hover {
@@ -445,8 +484,8 @@
           <span class="guia-paso-txt" id="guiaROModulos">Ejecute cada módulo asignado; cada prueba se registra una vez por sesión.</span>
         </div>
         <div class="guia-paso">
-          <span class="guia-paso-tit">3. Continuidad y registro del informe</span>
-          <span class="guia-paso-txt">Evite cerrar o recargar la página mientras corre un módulo para asegurar el registro correcto de su evaluación en el informe RO.</span>
+          <span class="guia-paso-tit">3. Continuidad y emisión inmediata del informe</span>
+          <span class="guia-paso-txt">Al completar el último módulo se genera de forma inmediata su informe y se despacha al correo del encargado registrado.</span>
         </div>
       </div>
 
@@ -485,9 +524,16 @@
       </div>
     </section>
 
+    <div class="status-banner" id="bannerEstadoBateria">
+      Complete todos los módulos asignados para emitir el informe pericial de Riesgo Operacional y notificar al encargado.
+    </div>
+
     <section class="mod-list" id="listaModulos"></section>
 
-    <button type="button" id="btnVerInforme" class="btn-informe">📊 Ver Informe Pericial RO →</button>
+    <div class="bottom-actions">
+      <button type="button" id="btnResumenTrabajador" class="btn-trabajador">👤 Resumen del Trabajador</button>
+      <button type="button" id="btnVerInforme" class="btn-informe">📊 Ver Informe Pericial RO →</button>
+    </div>
 
     <footer class="footer-contact">
       Soporte y contacto: <a href="mailto:contacto@sensometrika.com">contacto@sensometrika.com</a>
@@ -502,6 +548,12 @@
         desc: "Inhibición motora y control ante estímulos de no acción en faena."
       };
 
+      const MODULO_CUESTIONARIO = {
+        id: "test_operacional",
+        titulo: "Cuestionario Factores Humanos y RO",
+        desc: "Autocontrol, estrés, fatiga, disciplina operativa y riesgo del cargo."
+      };
+
       const CATALOGO_CARGOS = {
         conductor_forestal: {
           titulo: "1. Conductor Camión Forestal / Hauling",
@@ -510,7 +562,8 @@
             { id: "reactimetro", num: "1", titulo: "Reactímetro Operacional", desc: "Tiempo de reacción ante estímulos de frenado y alerta." },
             { id: "anticipacion", num: "2", titulo: "Anticipación de Trayectoria", desc: "Estimación espacial y cierre de trayectoria en ruta." },
             { id: "vigilancia", num: "3", titulo: "Vigilancia y Fatiga (PVT)", desc: "Atención sostenida, dispersión (σ), lapsos y anticipaciones." },
-            { id: "impulsos", num: "4", titulo: MODULO_IMPULSOS.titulo, desc: MODULO_IMPULSOS.desc }
+            { id: "impulsos", num: "4", titulo: MODULO_IMPULSOS.titulo, desc: MODULO_IMPULSOS.desc },
+            { id: "test_operacional", num: "5", titulo: MODULO_CUESTIONARIO.titulo, desc: MODULO_CUESTIONARIO.desc }
           ]
         },
         conductor_brigada: {
@@ -653,9 +706,23 @@
         || empresaGuardada.empresa
         || alcanceGuardado.empresa
         || "Empresa Mandante";
+      const rutEmpresa = (
+        params.get("rutEmpresa")
+        || (trabValido ? trabGuardado.rutEmpresa : "")
+        || empresaGuardada.rutEmpresa
+        || alcanceGuardado.rutEmpresa
+        || ""
+      ).trim();
+      const codigoCompra = (
+        params.get("codigoCompra")
+        || (trabValido ? trabGuardado.codigoCompra : "")
+        || ""
+      ).trim();
       const correoApr = (
         params.get("correo_apr")
         || (trabValido ? trabGuardado.correoEncargado : "")
+        || (trabValido ? trabGuardado.correoApr : "")
+        || alcanceGuardado.correoApr
         || alcanceGuardado.correo
         || localStorage.getItem("smk_ro_correo_encargado")
         || ""
@@ -665,6 +732,7 @@
       const inviteIdParam = params.get("invite_id") || (trabValido ? trabGuardado.invite_id : "") || "";
       const blocksParam = params.get("blocks") || (trabValido ? trabGuardado.blocks : "") || "";
       const maxModParam = params.get("max_mod") || (trabValido ? trabGuardado.max_mod : "") || "";
+      const latenciaMsParam = params.get("latenciaMs") || (trabValido && trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
 
       const sessionId = sessionUrl
         || inviteIdParam
@@ -686,11 +754,14 @@
 
       localStorage.setItem("smk_ro_session", sessionId);
       localStorage.setItem("smk_ro_cargo", cargoSlug);
+      if (correoApr) localStorage.setItem("smk_ro_correo_encargado", correoApr);
       localStorage.setItem("smk_ro_trabajador", JSON.stringify({
         ...(trabValido ? trabGuardado : {}),
         nombre,
         rut,
         empresa,
+        rutEmpresa,
+        codigoCompra,
         cargo: cargoSlug,
         sessionId,
         foto: fotoSesion,
@@ -699,7 +770,8 @@
         invite_id: inviteIdParam || (trabValido ? trabGuardado.invite_id : "") || "",
         blocks: blocksParam || (trabValido ? trabGuardado.blocks : "") || "",
         max_mod: maxModParam || (trabValido ? trabGuardado.max_mod : "") || "",
-        correoEncargado: correoApr || (trabValido ? trabGuardado.correoEncargado : "") || ""
+        correoEncargado: correoApr || (trabValido ? trabGuardado.correoEncargado : "") || "",
+        correoApr: correoApr || (trabValido ? trabGuardado.correoApr : "") || ""
       }));
 
       function construirParamsBase() {
@@ -711,12 +783,15 @@
           empresa,
           env: "riesgo_operacional"
         });
+        if (rutEmpresa) q.set("rutEmpresa", rutEmpresa);
+        if (codigoCompra) q.set("codigoCompra", codigoCompra);
         if (correoApr) q.set("correo_apr", correoApr);
         if (token) q.set("token", token);
         if (modeParam) q.set("mode", modeParam);
         if (inviteIdParam) q.set("invite_id", inviteIdParam);
         if (blocksParam) q.set("blocks", blocksParam);
         if (maxModParam) q.set("max_mod", maxModParam);
+        if (latenciaMsParam) q.set("latenciaMs", latenciaMsParam);
         return q;
       }
 
@@ -770,7 +845,10 @@
             modality_code: "RIESGO_OPERACIONAL_B2B",
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
               token_trabajador: token || null,
+              rut_empresa: rutEmpresa || null,
+              codigo_compra: codigoCompra || null,
               invite_id: inviteIdParam || null,
               mode: modeParam || "b2b",
               cargo_slug: cargoSlug,
@@ -812,19 +890,50 @@
       document.getElementById("lblRutSession").textContent = `RUT: ${rut} | Sesión: ${token ? `${sessionId} · ${token}` : sessionId}`;
 
       const qDash = new URLSearchParams({ session: sessionId, empresa, cargo: cargoSlug });
-      if (correoApr) qDash.set("correo", correoApr);
+      if (rutEmpresa) qDash.set("rutEmpresa", rutEmpresa);
+      if (codigoCompra) qDash.set("codigoCompra", codigoCompra);
+      if (correoApr) qDash.set("correo_apr", correoApr);
       if (modeParam) qDash.set("mode", modeParam);
       if (inviteIdParam) qDash.set("invite_id", inviteIdParam);
       if (blocksParam) qDash.set("blocks", blocksParam);
       if (maxModParam) qDash.set("max_mod", maxModParam);
       document.getElementById("linkVolverDashboard").href = `dashboard_empresa.html?${qDash.toString()}`;
 
-      function estaCompletado(modId) {
-        const obj = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_${modId}`));
-        if (!obj || (!obj.completado && obj.estado !== "completado")) return false;
+      function esRegistroValido(obj) {
+        if (!obj || typeof obj !== "object") return false;
+        if (!obj.completado && obj.estado !== "completado" && obj.estado !== "EJECUTADO") return false;
         if (obj.sessionId && obj.sessionId !== sessionId) return false;
         if (cleanRut && obj.rut && String(obj.rut).replace(/[^0-9Kk]/g, "").toUpperCase() !== cleanRut) return false;
         return true;
+      }
+
+      function estaCompletado(modId) {
+        const direct = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_${modId}`));
+        if (esRegistroValido(direct)) return true;
+
+        if (cleanRut) {
+          const byRut = parseJsonSafe(localStorage.getItem(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`));
+          if (esRegistroValido(byRut)) return true;
+        }
+
+        if (modId === "test_operacional") {
+          const cuestDirect = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_cuestionario`));
+          if (esRegistroValido(cuestDirect)) return true;
+        }
+
+        const resMap = parseJsonSafe(localStorage.getItem(`smk_ro_resultados_${sessionId}`));
+        if (resMap && esRegistroValido(resMap[modId])) return true;
+
+        return false;
+      }
+
+      function irAlInforme(autoEmitir = false) {
+        const extra = autoEmitir ? { autoEmitir: "1" } : {};
+        window.location.href = `ro_informe.html${construirQuery(extra)}`;
+      }
+
+      function irAResumenTrabajador() {
+        window.location.href = `resultado_trabajador.html${construirQuery()}`;
       }
 
       function renderModulos() {
@@ -843,6 +952,26 @@
             </div>
           `;
         }).join("");
+
+        const completados = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
+        const total = cfgCargo.modulos.length;
+        const banner = document.getElementById("bannerEstadoBateria");
+        const btnInforme = document.getElementById("btnVerInforme");
+
+        if (completados.length >= total && total > 0) {
+          banner.className = "status-banner completo";
+          banner.innerHTML = `<strong>✓ Batería completa (${completados.length}/${total} módulos):</strong> Generando informe pericial y despacho automático al encargado...`;
+          btnInforme.textContent = "✓ Informe Completo — Abrir y Verificar Envío →";
+          const flagAuto = `smk_ro_auto_redir_${sessionId}`;
+          if (sessionStorage.getItem(flagAuto) !== "1") {
+            sessionStorage.setItem(flagAuto, "1");
+            setTimeout(() => irAlInforme(true), 450);
+          }
+        } else {
+          banner.className = "status-banner";
+          banner.textContent = `Progreso actual: ${completados.length} de ${total} módulos completados. Al finalizar el último módulo se emitirá el informe automáticamente.`;
+          btnInforme.textContent = `📊 Ver Informe Pericial RO (${completados.length}/${total}) →`;
+        }
       }
 
       document.getElementById("listaModulos").addEventListener("click", async (e) => {
@@ -855,9 +984,14 @@
             modulo_id: modId,
             modulo_titulo: modTitulo
           }, true);
-          window.location.href = `modulos/${modId}.html${construirQuery({ modulo: modId })}`;
+          const destino = modId === "test_operacional"
+            ? `./test.html${construirQuery({ modulo: modId })}`
+            : `modulos/${modId}.html${construirQuery({ modulo: modId })}`;
+          window.location.href = destino;
         }
       });
+
+      document.getElementById("btnResumenTrabajador").addEventListener("click", irAResumenTrabajador);
 
       document.getElementById("btnVerInforme").addEventListener("click", async () => {
         const completados = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
@@ -865,8 +999,11 @@
           modulos_completados: completados,
           total_modulos_cargo: cfgCargo.modulos.length
         }, true);
-        window.location.href = `ro_informe.html${construirQuery()}`;
+        irAlInforme(completados.length >= cfgCargo.modulos.length);
       });
+
+      window.addEventListener("storage", renderModulos);
+      window.addEventListener("pageshow", renderModulos);
 
       renderModulos();
       window.abrirGuiaRO(false);

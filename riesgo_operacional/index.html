@@ -833,6 +833,11 @@
       }
     ];
 
+    function parseJsonSafe(raw) {
+      if (!raw) return null;
+      try { return JSON.parse(raw); } catch (_e) { return null; }
+    }
+
     async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
       if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
         const empresaVal = (document.getElementById('inRazonSocialRO')?.value || '').trim() || 'EMPRESA_RO_B2B';
@@ -1026,6 +1031,10 @@
       localStorage.setItem('smk_ro_consola_habilitada', 'true');
       localStorage.setItem('smk_ro_alcance_empresa', JSON.stringify(alcanceValidado));
       localStorage.setItem('smk_ro_empresa', JSON.stringify(alcanceValidado));
+      if (alcanceValidado.sessionId) localStorage.setItem('smk_ro_session', alcanceValidado.sessionId);
+      if (alcanceValidado.empresa) localStorage.setItem('smk_ro_empresa_nombre', alcanceValidado.empresa);
+      if (alcanceValidado.rutEmpresa) localStorage.setItem('smk_ro_rut_empresa', alcanceValidado.rutEmpresa);
+      if (alcanceValidado.correo) localStorage.setItem('smk_ro_correo_encargado', alcanceValidado.correo);
 
       document.getElementById('bloqueSimulacionValidarRO').style.display = 'none';
       const urlDashboard = construirUrlDashboardRO(alcanceValidado);
@@ -1054,7 +1063,7 @@
     }
 
     async function validarPagoROSimulacionLocal() {
-      const ordenPendiente = JSON.parse(localStorage.getItem('smk_ro_orden_pendiente') || 'null');
+      const ordenPendiente = parseJsonSafe(localStorage.getItem('smk_ro_orden_pendiente'));
       if (!ordenPendiente) return;
       ordenPendiente.validado = true;
       ordenPendiente.pagado = true;
@@ -1063,7 +1072,7 @@
     }
 
     async function reenviarEnlaceConsolaRO() {
-      const ordenGuardada = JSON.parse(localStorage.getItem('smk_ro_orden_pendiente') || '{}');
+      const ordenGuardada = parseJsonSafe(localStorage.getItem('smk_ro_orden_pendiente')) || {};
       const urlConsola = document.getElementById('txtEnlaceConsolaValidadaRO').value;
       if (!urlConsola) return;
       await enviarEnlaceConsolaRO(ordenGuardada, urlConsola);
@@ -1075,24 +1084,22 @@
     }
 
     function precargarDatosRO() {
-      try {
-        const emp = JSON.parse(localStorage.getItem('sensometrika_datos_empresa') || '{}');
-        const trib = emp.tributacion || {};
-        if (emp.empresa || trib.razonSocial) {
-          document.getElementById('inRazonSocialRO').value = trib.razonSocial || emp.empresa;
-        }
-        if (emp.rutEmpresa || trib.rut) {
-          document.getElementById('inRutEmpresaRO').value = trib.rut || emp.rutEmpresa;
-        }
-        if (trib.giro) document.getElementById('inGiroRO').value = trib.giro;
-        if (trib.direccion) document.getElementById('inDireccionRO').value = trib.direccion;
-        if (trib.comuna) document.getElementById('inComunaRO').value = trib.comuna;
-        if (emp.apr) document.getElementById('inEncargadoRO').value = emp.apr;
-        if (emp.correo) document.getElementById('inCorreoRO').value = emp.correo;
-        if (trib.tipoDocumento === 'BOLETA' || trib.tipoDocumento === 'FACTURA') {
-          seleccionarTipoDocRO(trib.tipoDocumento);
-        }
-      } catch (_e) {}
+      const emp = parseJsonSafe(localStorage.getItem('sensometrika_datos_empresa')) || {};
+      const trib = emp.tributacion || {};
+      if (emp.empresa || trib.razonSocial) {
+        document.getElementById('inRazonSocialRO').value = trib.razonSocial || emp.empresa;
+      }
+      if (emp.rutEmpresa || trib.rut) {
+        document.getElementById('inRutEmpresaRO').value = trib.rut || emp.rutEmpresa;
+      }
+      if (trib.giro) document.getElementById('inGiroRO').value = trib.giro;
+      if (trib.direccion) document.getElementById('inDireccionRO').value = trib.direccion;
+      if (trib.comuna) document.getElementById('inComunaRO').value = trib.comuna;
+      if (emp.apr) document.getElementById('inEncargadoRO').value = emp.apr;
+      if (emp.correo) document.getElementById('inCorreoRO').value = emp.correo;
+      if (trib.tipoDocumento === 'BOLETA' || trib.tipoDocumento === 'FACTURA') {
+        seleccionarTipoDocRO(trib.tipoDocumento);
+      }
     }
 
     async function verificarRetornoPagoRO() {
@@ -1103,7 +1110,7 @@
         qp.get('status') === 'approved' ||
         qp.get('collection_status') === 'approved';
 
-      const ordenPendiente = JSON.parse(localStorage.getItem('smk_ro_orden_pendiente') || 'null');
+      const ordenPendiente = parseJsonSafe(localStorage.getItem('smk_ro_orden_pendiente'));
       if (validadoQuery && ordenPendiente) {
         ordenPendiente.validado = true;
         ordenPendiente.pagado = true;
@@ -1142,9 +1149,8 @@
         tarifaNeta: c.tarifaNeta,
         cantidad: c.cantidad
       }));
-      const cargoPrincipal =
-        [...CARGOS_RO].sort((a, b) => b.cantidad - a.cantidad)[0]?.nombre.replace(/^\d+\.\s*/, '')
-        || 'Conductor Camión Forestal / Hauling';
+      const cargoPrincipalObj = [...CARGOS_RO].sort((a, b) => b.cantidad - a.cantidad)[0] || CARGOS_RO[0];
+      const cargoPrincipal = cargoPrincipalObj.nombre.replace(/^\d+\.\s*/, '');
 
       const codigoEmpresa = `SENSE-RO-${Math.floor(1000 + Math.random() * 9000)}`;
       const sessionId = `SESION_RO_${Date.now()}`;
@@ -1184,6 +1190,8 @@
       localStorage.setItem('smk_ro_orden_pendiente', JSON.stringify(ordenPendienteRO));
       localStorage.setItem('smk_ro_alcance_empresa', JSON.stringify(ordenPendienteRO));
       localStorage.setItem('smk_ro_empresa', JSON.stringify(ordenPendienteRO));
+      localStorage.setItem('smk_ro_empresa_nombre', razonSocial);
+      localStorage.setItem('smk_ro_rut_empresa', rutEmpresa);
       localStorage.setItem('smk_ro_correo_encargado', correoDte);
       localStorage.setItem('smk_ro_session', sessionId);
       document.getElementById('bloqueConsolaValidadaRO').style.display = 'none';

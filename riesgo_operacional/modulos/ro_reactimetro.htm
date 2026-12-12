@@ -589,7 +589,6 @@
       });
 
       const urlParams = new URLSearchParams(window.location.search);
-      const qsStr = window.location.search || "";
       const claveModulo = urlParams.get("modulo") || "reactimetro";
       const cargo = urlParams.get("cargo") || localStorage.getItem("smk_ro_cargo") || localStorage.getItem("sensometrika_cargo") || "camion_forestal";
       const modeParam = urlParams.get("mode") || "";
@@ -599,30 +598,79 @@
         modeParam === "demo" ||
         localStorage.getItem("sensometrika_flujo_demo_activo") === "true";
 
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
+
       function obtenerDatosSesion() {
         const rut =
           urlParams.get("rut") ||
+          trabGuardado.rut ||
           localStorage.getItem("smk_ro_rut") ||
           localStorage.getItem("sensometrika_rut") ||
           "S/RUT";
         const nombre =
           (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "") ||
+          trabGuardado.nombre ||
           localStorage.getItem("smk_ro_nombre") ||
           "Evaluado RO";
         const empresa =
           (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "") ||
+          trabGuardado.empresa ||
           localStorage.getItem("smk_ro_empresa_nombre") ||
           "EMPRESA_RO_B2B";
+        const rutEmpresa = (urlParams.get("rutEmpresa") || trabGuardado.rutEmpresa || "").trim();
+        const codigoCompra = (urlParams.get("codigoCompra") || trabGuardado.codigoCompra || "").trim();
+        const correoApr = (urlParams.get("correo_apr") || trabGuardado.correoEncargado || trabGuardado.correoApr || "").trim();
+        const latenciaParam = urlParams.get("latenciaMs") || (trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
+        const token = urlParams.get("token") || trabGuardado.token || "";
+        const inviteId = urlParams.get("invite_id") || trabGuardado.invite_id || "";
+        const blocks = urlParams.get("blocks") || trabGuardado.blocks || "";
+        const maxMod = urlParams.get("max_mod") || trabGuardado.max_mod || "";
         const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
         const sessionId =
           urlParams.get("session") ||
+          inviteId ||
+          trabGuardado.sessionId ||
           localStorage.getItem("smk_ro_session") ||
           localStorage.getItem("sensometrika_session_activa") ||
           "SESION_RO_DEFAULT";
-        return { rut, nombre, empresa, cleanRut, sessionId };
+        return {
+          rut, nombre, empresa, rutEmpresa, codigoCompra, correoApr,
+          latenciaParam, token, inviteId, blocks, maxMod, cleanRut, sessionId
+        };
       }
 
-      const { rut, nombre, empresa, cleanRut, sessionId } = obtenerDatosSesion();
+      const {
+        rut, nombre, empresa, rutEmpresa, codigoCompra, correoApr,
+        latenciaParam, token, inviteId, blocks, maxMod, cleanRut, sessionId
+      } = obtenerDatosSesion();
+
+      function construirQuerySesion() {
+        const q = new URLSearchParams({
+          session: sessionId,
+          cargo,
+          nombre,
+          rut,
+          empresa,
+          env: "riesgo_operacional"
+        });
+        if (rutEmpresa) q.set("rutEmpresa", rutEmpresa);
+        if (codigoCompra) q.set("codigoCompra", codigoCompra);
+        if (correoApr) q.set("correo_apr", correoApr);
+        if (latenciaParam) q.set("latenciaMs", latenciaParam);
+        if (token) q.set("token", token);
+        if (modeParam) q.set("mode", modeParam);
+        if (inviteId) q.set("invite_id", inviteId);
+        if (blocks) q.set("blocks", blocks);
+        if (maxMod) q.set("max_mod", maxMod);
+        return `?${q.toString()}`;
+      }
+
+      const qsSesion = construirQuerySesion();
 
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -635,6 +683,9 @@
             modality_code: esFlujoDemo ? "DEMO_RO" : (isB2C ? "B2C_RO" : "RIESGO_OPERACIONAL_B2B"),
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
+              rut_empresa: rutEmpresa || null,
+              codigo_compra: codigoCompra || null,
               cargo,
               distancia_cm: distanciaMedidaCm,
               ...metrics
@@ -651,7 +702,7 @@
           if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") {
             return true;
           }
-          const modSesion = JSON.parse(localStorage.getItem(`smk_ro_${sessionId}_modulo_reactimetro`) || "null");
+          const modSesion = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_reactimetro`));
           return Boolean(modSesion && (modSesion.completado === true || modSesion.estado === "completado"));
         } catch (_e) {
           return false;
@@ -659,12 +710,8 @@
       }
 
       function obtenerRegistroSesionPrevia() {
-        try {
-          return JSON.parse(localStorage.getItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`) || "null")
-            || JSON.parse(localStorage.getItem(`smk_ro_${sessionId}_modulo_reactimetro`) || "null");
-        } catch (_e) {
-          return null;
-        }
+        return parseJsonSafe(localStorage.getItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`))
+          || parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_reactimetro`));
       }
 
       const videoEl = document.getElementById("webcamVideo");
@@ -748,6 +795,7 @@
 
       function navegarConLimpieza(urlDestino) {
         estadoRonda = "IDLE";
+        pausadoPorDistancia = false;
         setAvanzar(false);
         limpiarTimers();
         detenerCamara();
@@ -755,11 +803,11 @@
       }
 
       window.ejecutarRetornoMenu = function () {
-        navegarConLimpieza(`../ro_menu.html${qsStr}`);
+        navegarConLimpieza(`../ro_menu.html${qsSesion}`);
       };
 
       window.irAlInformeRama = function () {
-        navegarConLimpieza(`../ro_informe.html${qsStr}`);
+        navegarConLimpieza(`../ro_informe.html${qsSesion}`);
       };
 
       function aplicarEstadoSesionEjecutada() {
@@ -767,6 +815,7 @@
         const mPrev = previa && previa.metricas ? previa.metricas : previa;
         fase = "BLOQUEADO_SESION";
         estadoRonda = "IDLE";
+        pausadoPorDistancia = false;
         limpiarTimers();
         limpiarLuces();
         setAvanzar(false);
@@ -826,7 +875,7 @@
         esperaInicioMs = performance.now();
         esperaDuracionRestanteMs = Math.max(50, demoraMs);
         timerEspera = setTimeout(() => {
-          if (estadoRonda !== "VERDE_ESPERA" || bloqueadoDistancia || pausadoPorDistancia) return;
+          if (estadoRonda !== "VERDE_ESPERA" || bloqueadoDistancia || pausadoPorDistancia || fase === "BLOQUEADO_SESION") return;
           const esRojo = Math.random() < 0.62;
           limpiarLuces();
           inicioEstimuloMs = performance.now();
@@ -850,7 +899,7 @@
         clearTimeout(timerVentana);
         ventanaRestanteMs = Math.max(50, restanteMs);
         timerVentana = setTimeout(() => {
-          if (bloqueadoDistancia || pausadoPorDistancia) return;
+          if (bloqueadoDistancia || pausadoPorDistancia || fase === "BLOQUEADO_SESION") return;
           if (estadoRonda === "ROJO_ACTIVO") {
             estadoRonda = "PAUSA";
             omisiones++;
@@ -873,7 +922,7 @@
         esperaInicioMs = performance.now();
         esperaDuracionRestanteMs = Math.max(50, msPausa);
         timerEspera = setTimeout(() => {
-          if (estadoRonda !== "PAUSA" || bloqueadoDistancia || pausadoPorDistancia) return;
+          if (estadoRonda !== "PAUSA" || bloqueadoDistancia || pausadoPorDistancia || fase === "BLOQUEADO_SESION") return;
           lanzarCicloVerde();
         }, esperaDuracionRestanteMs);
       }
@@ -893,7 +942,7 @@
       }
 
       function reanudarPorDistancia() {
-        if (!pausadoPorDistancia) return;
+        if (!pausadoPorDistancia || fase === "BLOQUEADO_SESION") return;
         const ahora = performance.now();
         const delta = Math.max(0, ahora - pausaInicioMs);
         pausadoPorDistancia = false;
@@ -1020,6 +1069,7 @@
       }
 
       async function registrarTelemetriaEstandar(payloadModulo, efectividadPct) {
+        const metricaResumen = `Latencia: ${payloadModulo.promedioLatenciaMs} ms · Omisiones: ${payloadModulo.omisiones} · Err. Amar.: ${payloadModulo.erroresAmarillo}`;
         const registroEstandar = {
           modulo: claveModulo,
           rama: "riesgo_operacional",
@@ -1030,6 +1080,8 @@
           modo: esFlujoDemo ? "demo" : (isB2C ? "b2c" : "b2b"),
           aprobado: efectividadPct >= 70,
           efectividad: efectividadPct,
+          puntaje: efectividadPct,
+          metrica: metricaResumen,
           distanciaCm: distanciaMedidaCm,
           normaDistanciaCm: "45-65",
           biometria: payloadModulo.biometria,
@@ -1053,6 +1105,15 @@
         localStorage.setItem("smk_ro_reactimetro", JSON.stringify(payloadModulo));
         localStorage.setItem(`smk_ro_reactimetro_${cargo}`, JSON.stringify(payloadModulo));
         localStorage.setItem(`smk_ro_${sessionId}_modulo_reactimetro`, JSON.stringify(payloadModulo));
+
+        const resMapKey = `smk_ro_resultados_${sessionId}`;
+        const resMapActual = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
+        resMapActual.reactimetro = {
+          ...payloadModulo,
+          puntaje: efectividadPct,
+          metrica: metricaResumen
+        };
+        localStorage.setItem(resMapKey, JSON.stringify(resMapActual));
 
         await enviarTelemetriaSupabase("RO_REACTIMETRO_COMPLETADO", {
           promedio_latencia_ms: payloadModulo.promedioLatenciaMs,
@@ -1171,10 +1232,11 @@
           if (camPipBox) camPipBox.classList.remove("fuera-rango");
           if (camPipTag) camPipTag.textContent = "Biometría";
           if (boxBlockDistancia) boxBlockDistancia.classList.remove("visible");
-          btnStart.disabled = fase === "BLOQUEADO_SESION";
-          btnAvanzar.disabled = fase === "BLOQUEADO_SESION";
-          btnFrenar.disabled = fase === "BLOQUEADO_SESION";
-          if (estabaBloqueado) reanudarPorDistancia();
+          const bloqueadoSesion = fase === "BLOQUEADO_SESION";
+          btnStart.disabled = bloqueadoSesion;
+          btnAvanzar.disabled = bloqueadoSesion;
+          btnFrenar.disabled = bloqueadoSesion;
+          if (estabaBloqueado && !bloqueadoSesion) reanudarPorDistancia();
         } else {
           bloqueadoDistancia = true;
           if (mDist) mDist.style.color = "var(--accent-red)";

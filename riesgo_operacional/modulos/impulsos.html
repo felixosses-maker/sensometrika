@@ -6,7 +6,6 @@
   <title>SENSOMETRIKA | Estabilidad Emocional & Control de Impulsos (Go/No-Go)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="../../invite-demo-guard.js" defer></script>
   <script src="../../supabase-telemetry.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
@@ -384,9 +383,14 @@
         || trabGuardado.empresa
         || "Empresa Mandante";
 
+      const rutEmpresa = (urlParams.get("rutEmpresa") || trabGuardado.rutEmpresa || "").trim();
+      const codigoCompra = (urlParams.get("codigoCompra") || trabGuardado.codigoCompra || "").trim();
+      const latenciaMs = urlParams.get("latenciaMs") || (trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
+
       const correoApr = (
         urlParams.get("correo_apr")
         || trabGuardado.correoEncargado
+        || trabGuardado.correoApr
         || localStorage.getItem("smk_ro_correo_encargado")
         || ""
       ).trim();
@@ -404,6 +408,8 @@
         nombre,
         rut,
         empresa,
+        rutEmpresa: rutEmpresa || trabGuardado.rutEmpresa || "",
+        codigoCompra: codigoCompra || trabGuardado.codigoCompra || "",
         cargo: cargoSlug,
         sessionId,
         token: token || trabGuardado.token || "",
@@ -620,6 +626,7 @@
           ? Math.round(estado.tiemposReaccionMs.reduce((a, b) => a + b, 0) / estado.tiemposReaccionMs.length)
           : 0;
         const precisionPct = Math.round((estado.aciertos / TOTAL_ENSAYOS) * 100);
+        const puntajeFinal = Math.max(0, Math.min(100, precisionPct - estado.impulsos * 8));
         const nivelControl = estado.impulsos === 0
           ? "Óptimo"
           : (estado.impulsos <= 2 ? "Moderado" : "Requiere atención");
@@ -627,7 +634,10 @@
         const payloadModulo = {
           completado: true,
           estado: "completado",
+          sessionId,
+          rut,
           modulo_id: "impulsos",
+          puntaje: puntajeFinal,
           ensayos_totales: TOTAL_ENSAYOS,
           aciertos: estado.aciertos,
           impulsos: estado.impulsos,
@@ -635,16 +645,21 @@
           rt_promedio_ms: rtPromedioMs,
           precision_pct: precisionPct,
           nivel_control_impulsos: nivelControl,
+          metrica: `${estado.impulsos} impulso(s) · Precisión ${precisionPct}%${rtPromedioMs ? ` · RT ${rtPromedioMs} ms` : ""} (${nivelControl})`,
           distancia_cm: estado.distanciaCm,
           timestamp: new Date().toISOString()
         };
 
         localStorage.setItem(`smk_ro_${sessionId}_modulo_impulsos`, JSON.stringify(payloadModulo));
+        const resMapKey = `smk_ro_resultados_${sessionId}`;
+        const resMapActual = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
+        resMapActual.impulsos = payloadModulo;
+        localStorage.setItem(resMapKey, JSON.stringify(resMapActual));
 
         const resBox = document.getElementById("boxResultadoFinal");
         resBox.innerHTML = `
           <strong style="color:var(--accent-green);">Resultado registrado en sesión RO</strong><br>
-          Aciertos/Inhibiciones: <b>${estado.aciertos}/${TOTAL_ENSAYOS}</b> (${precisionPct}%) ·
+          Puntaje: <b>${puntajeFinal}/100</b> · Aciertos/Inhibiciones: <b>${estado.aciertos}/${TOTAL_ENSAYOS}</b> (${precisionPct}%) ·
           Impulsos (falsas alarmas): <b style="color:${estado.impulsos > 0 ? "var(--accent-red)" : "var(--accent-green)"};">${estado.impulsos}</b> ·
           RT promedio GO: <b>${rtPromedioMs || "--"} ms</b> · Control: <b>${nivelControl}</b>
         `;
@@ -665,6 +680,9 @@
             modality_code: "RIESGO_OPERACIONAL_B2B",
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
+              rut_empresa: rutEmpresa || null,
+              codigo_compra: codigoCompra || null,
               cargo_slug: cargoSlug,
               token_trabajador: token || null,
               invite_id: inviteIdParam || null,
@@ -708,13 +726,19 @@
           env: "riesgo_operacional"
         });
 
-        const correoFinal = correoApr || actualGuardado.correoEncargado || "";
+        const rutEmpFinal = rutEmpresa || actualGuardado.rutEmpresa || "";
+        const codCompFinal = codigoCompra || actualGuardado.codigoCompra || "";
+        const latFinal = latenciaMs || (actualGuardado.latenciaEquipoMs ? String(actualGuardado.latenciaEquipoMs) : "");
+        const correoFinal = correoApr || actualGuardado.correoEncargado || actualGuardado.correoApr || "";
         const tokenFinal = token || actualGuardado.token || "";
         const modeFinal = modeParam || actualGuardado.mode || "";
         const inviteFinal = inviteIdParam || actualGuardado.invite_id || "";
         const blocksFinal = blocksParam || actualGuardado.blocks || "";
         const maxModFinal = maxModParam || actualGuardado.max_mod || "";
 
+        if (rutEmpFinal) q.set("rutEmpresa", rutEmpFinal);
+        if (codCompFinal) q.set("codigoCompra", codCompFinal);
+        if (latFinal) q.set("latenciaMs", latFinal);
         if (correoFinal) q.set("correo_apr", correoFinal);
         if (tokenFinal) q.set("token", tokenFinal);
         if (modeFinal) q.set("mode", modeFinal);

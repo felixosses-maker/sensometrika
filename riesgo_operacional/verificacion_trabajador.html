@@ -533,21 +533,21 @@
       <div class="section-title">1. Datos del Trabajador Evaluado</div>
       <div class="field">
         <label for="inpNombre">Nombre Completo</label>
-        <input id="inpNombre" type="text" placeholder="Ej: Juan Pérez González">
+        <input id="inpNombre" type="text" placeholder="Nombre y apellido del trabajador">
       </div>
       <div class="row-2">
         <div class="field">
           <label for="inpRut">RUT</label>
-          <input id="inpRut" type="text" placeholder="Ej: 12.876.344-1">
+          <input id="inpRut" type="text" placeholder="Ej: 16.543.210-K">
         </div>
         <div class="field">
           <label for="inpCargo">Cargo / Función</label>
-          <input id="inpCargo" type="text" placeholder="Ej: Conductor Forestal">
+          <input id="inpCargo" type="text" placeholder="Cargo operacional asignado">
         </div>
       </div>
       <div class="field">
         <label for="inpEmpresa">Empresa / Faena</label>
-        <input id="inpEmpresa" type="text" placeholder="Ej: Empresa Mandante">
+        <input id="inpEmpresa" type="text" placeholder="Razón social o empresa mandante">
       </div>
     </section>
 
@@ -640,18 +640,27 @@
         try { return JSON.parse(raw); } catch (_e) { return null; }
       }
 
-      const empresaGuardada = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || {};
+      function limpiarRut(r) {
+        return String(r || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
+      const alcanceGuardado = parseJsonSafe(localStorage.getItem("smk_ro_alcance_empresa")) || {};
+      const empresaGuardada = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || alcanceGuardado;
       const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
       const bioGuardada = parseJsonSafe(localStorage.getItem("smk_ro_biometria")) || {};
 
       const tokenParam = urlParams.get("token") || "";
+      const esNuevaEvaluacion = urlParams.get("nueva_evaluacion") === "1";
       const cargoParam = urlParams.get("cargo")
         || localStorage.getItem("smk_ro_cargo")
         || empresaGuardada.cargo
-        || "Conductor Camión Forestal / Hauling";
+        || "Cargo Operacional";
 
       const rutParam = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
-      const cleanRutParam = rutParam.replace(/[^0-9Kk]/g, "").toUpperCase();
+      const cleanRutParam = limpiarRut(rutParam);
+      const rutEmpresaParam = urlParams.get("rutEmpresa") || empresaGuardada.rutEmpresa || alcanceGuardado.rutEmpresa || "";
+      const codigoCompraParam = urlParams.get("codigoCompra") || "";
+      const correoAprParam = urlParams.get("correo_apr") || urlParams.get("correo") || empresaGuardada.correoApr || alcanceGuardado.correoApr || "";
 
       const sessionId = urlParams.get("session")
         || localStorage.getItem("smk_ro_session")
@@ -659,11 +668,12 @@
         || `SESION_RO_${cleanRutParam || "EVAL"}_${Date.now()}`;
 
       function coincideConSesionActual(registro) {
+        if (esNuevaEvaluacion) return false;
         if (!registro || (!registro.registroCompletado && !registro.consentimiento && !registro.timestamp)) {
           return false;
         }
         const regSession = registro.sessionId || "";
-        const regRut = (registro.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+        const regRut = limpiarRut(registro.rut || "");
         const regToken = registro.token || "";
 
         if (tokenParam && regToken && regToken === tokenParam) return true;
@@ -696,7 +706,10 @@
             modality_code: "RIESGO_OPERACIONAL_B2B",
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
               token_trabajador: tokenParam || null,
+              rut_empresa: limpiarRut(rutEmpresaParam),
+              codigo_compra: codigoCompraParam || null,
               reingreso_sesion_iniciada: evaluacionYaIniciada,
               ...metrics
             },
@@ -1099,7 +1112,7 @@
       });
 
       function actualizarEnlaceEnEjecucion(nombre, rut, cargoValor) {
-        const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
+        const cleanRut = limpiarRut(rut);
         const claves = ["smk_ro_nomina_enlaces_v1", `smk_ro_nomina_${sessionId}`];
 
         claves.forEach((clave) => {
@@ -1108,8 +1121,9 @@
           let tocado = false;
           lista.forEach((item) => {
             const sameToken = tokenParam && item.token === tokenParam;
-            const sameRut = cleanRut && (item.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() === cleanRut;
-            if (sameToken || sameRut) {
+            const sameSession = item.sessionId && item.sessionId === sessionId;
+            const sameRut = cleanRut && limpiarRut(item.rut) === cleanRut;
+            if (sameToken || sameSession || sameRut) {
               if (!evaluacionYaIniciada) {
                 if (nombre) item.nombre = nombre;
                 if (rut) item.rut = rut;
@@ -1174,8 +1188,8 @@
           : (tieneFirma ? canvasFirma.toDataURL("image/png") : "");
 
         const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
-        const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
-        const cargoValor = cargoTexto || cargoParam || "Conductor Camión Forestal / Hauling";
+        const cleanRut = limpiarRut(rut);
+        const cargoValor = cargoTexto || cargoParam || "Cargo Operacional";
 
         const payloadTrabajador = {
           nombre,
@@ -1183,6 +1197,9 @@
           cargo: cargoValor,
           cargoEtiqueta: cargoValor,
           empresa,
+          rutEmpresa: rutEmpresaParam,
+          codigoCompra: codigoCompraParam,
+          correoApr: correoAprParam,
           token: tokenParam,
           sessionId,
           latenciaEquipoMs,
@@ -1215,8 +1232,13 @@
         localStorage.setItem("smk_ro_biometria", JSON.stringify(payloadBiometria));
         localStorage.setItem(`smk_ro_biometria_${cargoValor}`, JSON.stringify(payloadBiometria));
         localStorage.setItem(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_latencia_ms`, String(latenciaEquipoMs));
+        localStorage.setItem(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_verificado`, "true");
 
+        if (firmaUrl) {
+          localStorage.setItem(`sensometrika_ro_firma_${cleanRut || "SINRUT"}_${sessionId}`, firmaUrl);
+        }
         if (fotoFinalInforme) {
+          localStorage.setItem(`sensometrika_ro_foto_${cleanRut || "SINRUT"}_${sessionId}`, fotoFinalInforme);
           const cp1Payload = {
             imagen: fotoFinalInforme,
             timestamp: payloadBiometria.timestamp,
@@ -1259,6 +1281,9 @@
           empresa,
           latenciaMs: String(latenciaEquipoMs)
         });
+        if (rutEmpresaParam) qs.set("rutEmpresa", rutEmpresaParam);
+        if (codigoCompraParam) qs.set("codigoCompra", codigoCompraParam);
+        if (correoAprParam) qs.set("correo_apr", correoAprParam);
         if (urlParams.get("mode")) qs.set("mode", urlParams.get("mode"));
         if (urlParams.get("reeval")) qs.set("reeval", urlParams.get("reeval"));
         if (tokenParam) qs.set("token", tokenParam);

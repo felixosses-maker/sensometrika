@@ -7,7 +7,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
-  <script src="../supabase-telemetry.js" defer></script>
+  <script src="../../supabase-telemetry.js" defer></script>
   <style>
     :root {
       --bg-principal: #040810;
@@ -391,7 +391,7 @@
   <main class="app-container">
     <header class="brand-header">
       <div class="logo-container">
-        <img id="logoSensometrikaImg" src="../sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
+        <img id="logoSensometrikaImg" src="../../sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
       </div>
       <h1>RIESGO OPERACIONAL</h1>
       <span>Palancas Bimanuales · Avance y Control</span>
@@ -399,7 +399,7 @@
 
     <section class="modulo-card">
       <div class="top-bar">
-        <a id="linkMenuRama" href="../index.html" class="link-menu">← Menú Rama</a>
+        <button type="button" class="link-menu" onclick="ejecutarRetornoMenu()">← Menú RO</button>
 
         <div class="cam-preview-pip-header" id="camPipBox" title="Telemetría facial y distancia (45–65 cm)">
           <video id="webcamVideo" autoplay playsinline muted></video>
@@ -434,8 +434,8 @@
         Iniciar Calibración Demo (20 s)
       </button>
 
-      <a id="linkInformeRama" href="../informe.html" class="btn-informe">
-        Ver Informe Riesgo Operacional →
+      <a id="linkInformeRama" href="../ro_menu.html" class="btn-informe">
+        Volver al Menú RO →
       </a>
 
       <div class="telemetry-row">
@@ -502,10 +502,9 @@
     (function () {
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
-        "../sensometrika.jpg",
         "../../sensometrika.jpg",
-        "sensometrika.jpg",
-        "sensometrica.jpg",
+        "../sensometrika.jpg",
+        "../../sensometrica.jpg",
         "../sensometrica.jpg"
       ];
       let idxLogo = 0;
@@ -519,7 +518,6 @@
       });
 
       const urlParams = new URLSearchParams(window.location.search);
-      const qsStr = window.location.search || "";
       const claveModulo = urlParams.get("modulo") || "palancas";
       const cargo = urlParams.get("cargo") || localStorage.getItem("smk_ro_cargo") || localStorage.getItem("sensometrika_cargo") || "camion_forestal";
       const modeParam = urlParams.get("mode") || "";
@@ -529,32 +527,81 @@
         modeParam === "demo" ||
         localStorage.getItem("sensometrika_flujo_demo_activo") === "true";
 
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
+
       function obtenerDatosSesion() {
         const rut =
           urlParams.get("rut") ||
+          trabGuardado.rut ||
           localStorage.getItem("smk_ro_rut") ||
           localStorage.getItem("sensometrika_rut") ||
           "S/RUT";
         const nombre =
           (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "") ||
+          trabGuardado.nombre ||
           localStorage.getItem("smk_ro_nombre") ||
           "Evaluado RO";
         const empresa =
           (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "") ||
+          trabGuardado.empresa ||
           localStorage.getItem("smk_ro_empresa_nombre") ||
           "EMPRESA_RO_B2B";
+        const rutEmpresa = (urlParams.get("rutEmpresa") || trabGuardado.rutEmpresa || "").trim();
+        const codigoCompra = (urlParams.get("codigoCompra") || trabGuardado.codigoCompra || "").trim();
+        const correoApr = (urlParams.get("correo_apr") || trabGuardado.correoEncargado || trabGuardado.correoApr || "").trim();
+        const latenciaParam = urlParams.get("latenciaMs") || (trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
+        const token = urlParams.get("token") || trabGuardado.token || "";
+        const inviteId = urlParams.get("invite_id") || trabGuardado.invite_id || "";
+        const blocks = urlParams.get("blocks") || trabGuardado.blocks || "";
+        const maxMod = urlParams.get("max_mod") || trabGuardado.max_mod || "";
         const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
         const sessionId =
           urlParams.get("session") ||
+          inviteId ||
+          trabGuardado.sessionId ||
           localStorage.getItem("smk_ro_session") ||
           localStorage.getItem("sensometrika_session_activa") ||
-          `SESION_${Date.now()}`;
-        return { rut, nombre, empresa, cleanRut, sessionId };
+          "SESION_RO_DEFAULT";
+        return {
+          rut, nombre, empresa, rutEmpresa, codigoCompra, correoApr,
+          latenciaParam, token, inviteId, blocks, maxMod, cleanRut, sessionId
+        };
       }
 
-      const { rut, nombre, empresa, cleanRut, sessionId } = obtenerDatosSesion();
-      document.getElementById("linkMenuRama").href = `../index.html${qsStr}`;
-      document.getElementById("linkInformeRama").href = `../informe.html${qsStr}`;
+      const {
+        rut, nombre, empresa, rutEmpresa, codigoCompra, correoApr,
+        latenciaParam, token, inviteId, blocks, maxMod, cleanRut, sessionId
+      } = obtenerDatosSesion();
+
+      function construirQueryMenu() {
+        const q = new URLSearchParams({
+          session: sessionId,
+          cargo,
+          nombre,
+          rut,
+          empresa,
+          env: "riesgo_operacional"
+        });
+        if (rutEmpresa) q.set("rutEmpresa", rutEmpresa);
+        if (codigoCompra) q.set("codigoCompra", codigoCompra);
+        if (correoApr) q.set("correo_apr", correoApr);
+        if (latenciaParam) q.set("latenciaMs", latenciaParam);
+        if (token) q.set("token", token);
+        if (modeParam) q.set("mode", modeParam);
+        if (inviteId) q.set("invite_id", inviteId);
+        if (blocks) q.set("blocks", blocks);
+        if (maxMod) q.set("max_mod", maxMod);
+        return `?${q.toString()}`;
+      }
+
+      const qsMenu = construirQueryMenu();
+      const linkInforme = document.getElementById("linkInformeRama");
+      linkInforme.href = `../ro_menu.html${qsMenu}`;
 
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -567,6 +614,9 @@
             modality_code: esFlujoDemo ? "DEMO_RO" : (isB2C ? "B2C_RO" : "RIESGO_OPERACIONAL_B2B"),
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
+              rut_empresa: rutEmpresa || null,
+              codigo_compra: codigoCompra || null,
               cargo,
               distancia_cm: distanciaMedidaCm,
               ...metrics
@@ -575,6 +625,24 @@
             is_valid_test: isValid
           });
         }
+      }
+
+      function yaEjecutadoEnEstaSesion() {
+        if (urlParams.has("reeval")) return false;
+        try {
+          if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") {
+            return true;
+          }
+          const modSesion = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_palancas`));
+          return Boolean(modSesion && (modSesion.completado === true || modSesion.estado === "completado"));
+        } catch (_e) {
+          return false;
+        }
+      }
+
+      function obtenerRegistroSesionPrevia() {
+        return parseJsonSafe(localStorage.getItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`))
+          || parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_palancas`));
       }
 
       const videoEl = document.getElementById("webcamVideo");
@@ -592,6 +660,21 @@
       let rostroDetectado = false;
       let camaraLista = false;
       let mpCamera = null;
+      let streamActivo = null;
+
+      function detenerCamara() {
+        if (mpCamera && typeof mpCamera.stop === "function") {
+          try { mpCamera.stop(); } catch (_e) {}
+        }
+        if (videoEl && videoEl.srcObject) {
+          try { videoEl.srcObject.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          videoEl.srcObject = null;
+        }
+        if (streamActivo) {
+          try { streamActivo.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          streamActivo = null;
+        }
+      }
 
       function actualizarDistanciaUI(motivoSinRostro) {
         if (!rostroDetectado) {
@@ -617,7 +700,7 @@
           camPipTag.textContent = "Biometría";
           boxBlockDistancia.classList.remove("visible");
           btnIniciar.disabled = false;
-          if (!activo) {
+          if (!activo && faseActual !== "BLOQUEADO_SESION") {
             textoEstado.style.color = "var(--texto-gris)";
             textoEstado.textContent = faseActual === "OFICIAL"
               ? `Distancia correcta (${distanciaMedidaCm} cm). Listo para la Evaluación Oficial (45 s).`
@@ -635,8 +718,10 @@
           lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--rojo-error);">${distanciaMedidaCm} cm</b>`;
           boxBlockDistancia.classList.add("visible");
           btnIniciar.disabled = true;
-          textoEstado.style.color = "#fca5a5";
-          textoEstado.textContent = `Fuera de distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
+          if (faseActual !== "BLOQUEADO_SESION") {
+            textoEstado.style.color = "#fca5a5";
+            textoEstado.textContent = `Fuera de distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
+          }
           if (typeof pausarPorBloqueo === "function") pausarPorBloqueo();
         }
       }
@@ -689,6 +774,7 @@
           mpCamera.start()
             .then(() => {
               camaraLista = true;
+              streamActivo = videoEl.srcObject || null;
             })
             .catch(() => {
               camaraLista = false;
@@ -714,6 +800,7 @@
             imagen: dataUrl,
             timestamp: ts,
             modulo: `ro_${claveModulo}`,
+            sessionId,
             distanciaCm: distanciaMedidaCm
           };
           localStorage.setItem(`smk_ro_bio_${claveModulo}_${sessionId}`, JSON.stringify(reg));
@@ -725,6 +812,7 @@
       }
 
       async function registrarTelemetriaEstandar(payloadModulo) {
+        const metricaResumen = `Efectividad: ${payloadModulo.efectividad}% · Contactos: ${payloadModulo.contactos} · Error: ${payloadModulo.tiempoError} s · Atraso: ${payloadModulo.porcentajeAtrasoSeguidor}%`;
         const registroEstandar = {
           modulo: claveModulo,
           rama: "riesgo_operacional",
@@ -735,6 +823,8 @@
           modo: esFlujoDemo ? "demo" : (isB2C ? "b2c" : "b2b"),
           aprobado: payloadModulo.efectividad >= 70,
           efectividad: payloadModulo.efectividad,
+          puntaje: payloadModulo.efectividad,
+          metrica: metricaResumen,
           distanciaCm: distanciaMedidaCm,
           normaDistanciaCm: "45-65",
           biometria: payloadModulo.biometria,
@@ -756,6 +846,16 @@
 
         localStorage.setItem("smk_ro_palancas", JSON.stringify(payloadModulo));
         localStorage.setItem(`smk_ro_palancas_${cargo}`, JSON.stringify(payloadModulo));
+        localStorage.setItem(`smk_ro_${sessionId}_modulo_palancas`, JSON.stringify(payloadModulo));
+
+        const resMapKey = `smk_ro_resultados_${sessionId}`;
+        const resMapActual = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
+        resMapActual.palancas = {
+          ...payloadModulo,
+          puntaje: payloadModulo.efectividad,
+          metrica: metricaResumen
+        };
+        localStorage.setItem(resMapKey, JSON.stringify(resMapActual));
 
         await enviarTelemetriaSupabase("RO_PALANCAS_COMPLETADA", {
           llego_meta: payloadModulo.llegoMeta,
@@ -775,7 +875,6 @@
 
       const badgeFase = document.getElementById("badgeFase");
       const badgePatron = document.getElementById("badgePatron");
-      const linkInforme = document.getElementById("linkInformeRama");
 
       const mTiempo = document.getElementById("mTiempo");
       const mContactos = document.getElementById("mContactos");
@@ -829,6 +928,36 @@
         framesAtraso: 0,
         framesTotal: 0
       };
+
+      window.ejecutarRetornoMenu = function () {
+        activo = false;
+        pausadoPorDistancia = false;
+        clearInterval(intervaloSeg);
+        cancelAnimationFrame(rafId);
+        detenerCamara();
+        window.location.href = `../ro_menu.html${qsMenu}`;
+      };
+
+      function aplicarEstadoSesionEjecutada() {
+        const previa = obtenerRegistroSesionPrevia();
+        const mPrev = previa && previa.metricas ? previa.metricas : previa;
+        faseActual = "BLOQUEADO_SESION";
+        badgeFase.textContent = "Ejecutado en esta sesión 🔒";
+        badgeFase.className = "badge-fase oficial";
+        btnIniciar.style.display = "none";
+        linkInforme.style.display = "block";
+        textoEstado.style.color = "var(--texto-gris)";
+        textoEstado.textContent = "Este módulo ya fue completado en la sesión activa. Nueva sesión o vencimiento habilitarán una nueva ronda.";
+
+        if (mPrev) {
+          if (typeof mPrev.toques === "number") mContactos.textContent = String(mPrev.toques);
+          if (typeof mPrev.tiempoError === "number") mError.textContent = `${Number(mPrev.tiempoError).toFixed(1)} s`;
+          if (typeof mPrev.porcentajeAtrasoSeguidor === "number") {
+            mRitmo.textContent = `${mPrev.porcentajeAtrasoSeguidor}% atraso`;
+          }
+        }
+        dibujar();
+      }
 
       function pausarPorBloqueo() {
         if (!activo) return;
@@ -945,6 +1074,7 @@
       }
 
       function configurarRonda() {
+        if (faseActual === "BLOQUEADO_SESION") return;
         const esOficial = faseActual === "OFICIAL";
         duracionRonda = esOficial ? 45 : 20;
         tiempoRestante = duracionRonda;
@@ -990,7 +1120,7 @@
       }
 
       btnIniciar.addEventListener("click", () => {
-        if (activo || estaBloqueado) return;
+        if (activo || estaBloqueado || faseActual === "BLOQUEADO_SESION") return;
         activo = true;
         pausadoPorDistancia = false;
         btnIniciar.style.display = "none";
@@ -1118,6 +1248,8 @@
 
         const payload = {
           modulo: "ro_palancas",
+          completado: true,
+          estado: "completado",
           cargo,
           rut: rut || null,
           sessionId,
@@ -1263,7 +1395,12 @@
         if (["ArrowRight", "d", "D"].includes(e.key)) teclas.der = false;
       });
 
-      configurarRonda();
+      if (yaEjecutadoEnEstaSesion()) {
+        aplicarEstadoSesionEjecutada();
+      } else {
+        configurarRonda();
+      }
+
       document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
     })();
   </script>

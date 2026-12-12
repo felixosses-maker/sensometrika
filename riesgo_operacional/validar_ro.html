@@ -293,9 +293,12 @@
 
       const trabObj = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
       const empresaObj = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || {};
+      const listaInformes = parseJsonSafe(localStorage.getItem("smk_ro_informes_empresa")) || [];
 
       const sessionId = params.get("session") || localStorage.getItem("smk_ro_session") || trabObj.sessionId || "SESION-RO-SIN-FOLIO";
-      const infGuardado = parseJsonSafe(localStorage.getItem(`smk_ro_informe_${sessionId}`)) || {};
+      const infGuardado = parseJsonSafe(localStorage.getItem(`smk_ro_informe_${sessionId}`))
+        || (Array.isArray(listaInformes) ? listaInformes.find((i) => i && i.sessionId === sessionId) : null)
+        || {};
 
       const nombre = (params.get("nombre") ? decodeURIComponent(params.get("nombre")) : "")
         || infGuardado.nombre
@@ -319,6 +322,11 @@
         || trabObj.empresa
         || empresaObj.empresa
         || "Empresa Mandante";
+      const rutEmpresa = params.get("rutEmpresa") || infGuardado.rutEmpresa || trabObj.rutEmpresa || empresaObj.rutEmpresa || "";
+      const codigoCompra = params.get("codigoCompra") || infGuardado.codigoCompra || trabObj.codigoCompra || "";
+      const correoApr = params.get("correo_apr") || infGuardado.correoEncargado || trabObj.correoEncargado || "";
+      const latenciaMs = params.get("latenciaMs") || (infGuardado.latenciaMs ? String(infGuardado.latenciaMs) : "");
+
       const indiceParam = params.get("ind")
         || (infGuardado.indiceIntegrado !== undefined && infGuardado.indiceIntegrado !== null ? `${infGuardado.indiceIntegrado}pts` : "--");
       const bioParam = params.get("bio") || infGuardado.biometriaEtapas || "--";
@@ -326,16 +334,24 @@
       const estadoParam = (params.get("estado") || infGuardado.veredicto || "").toUpperCase();
       const vigenciaDias = Math.max(1, parseInt(params.get("vigenciaDias") || String(infGuardado.vigenciaDias || "365"), 10) || 365);
 
-      const ahora = new Date();
-      const vencimiento = new Date(ahora.getTime() + vigenciaDias * 24 * 60 * 60 * 1000);
-      const diasRestantes = Math.max(0, Math.ceil((vencimiento.getTime() - ahora.getTime()) / (24 * 60 * 60 * 1000)));
-
       function fmtFecha(d) {
         const dd = String(d.getDate()).padStart(2, "0");
         const mm = String(d.getMonth() + 1).padStart(2, "0");
         const yyyy = d.getFullYear();
         return `${dd}-${mm}-${yyyy}`;
       }
+
+      const fechaEmisionDate = infGuardado.fechaEmisionISO && !Number.isNaN(Date.parse(infGuardado.fechaEmisionISO))
+        ? new Date(infGuardado.fechaEmisionISO)
+        : new Date();
+      const vencimiento = new Date(fechaEmisionDate.getTime() + vigenciaDias * 24 * 60 * 60 * 1000);
+      const ahora = new Date();
+      const diasRestantes = Math.max(0, Math.ceil((vencimiento.getTime() - ahora.getTime()) / (24 * 60 * 60 * 1000)));
+
+      const fechaEmisionTexto = infGuardado.fechaVencimientoTexto
+        ? fmtFecha(fechaEmisionDate)
+        : fmtFecha(fechaEmisionDate);
+      const fechaVencimientoTexto = infGuardado.fechaVencimientoTexto || fmtFecha(vencimiento);
 
       const numMatch = String(indiceParam).match(/(\d+)/);
       const puntajeNum = numMatch ? Number(numMatch[1]) : null;
@@ -392,8 +408,8 @@
       document.getElementById("valCargo").textContent = cargoLabel.toUpperCase();
       document.getElementById("valEmpresa").textContent = empresa.toUpperCase();
       document.getElementById("valFolio").textContent = sessionId;
-      document.getElementById("valFechaEmision").textContent = fmtFecha(ahora);
-      document.getElementById("valVencimiento").textContent = fmtFecha(vencimiento);
+      document.getElementById("valFechaEmision").textContent = fechaEmisionTexto;
+      document.getElementById("valVencimiento").textContent = fechaVencimientoTexto;
       document.getElementById("valHashLine").textContent = `Resultado: ${veredicto} · Vigencia: ${vigenciaDias} días (${diasRestantes}d) · Código: ${hashParam}`;
 
       const qsInf = new URLSearchParams({
@@ -403,6 +419,10 @@
         rut,
         empresa
       });
+      if (rutEmpresa) qsInf.set("rutEmpresa", rutEmpresa);
+      if (codigoCompra) qsInf.set("codigoCompra", codigoCompra);
+      if (correoApr) qsInf.set("correo_apr", correoApr);
+      if (latenciaMs) qsInf.set("latenciaMs", latenciaMs);
       document.getElementById("lnkInforme").href = `ro_informe.html?${qsInf.toString()}`;
 
       const logoImg = document.getElementById("logoSensometrika");
@@ -425,6 +445,9 @@
           modality_code: "RIESGO_OPERACIONAL_B2B",
           metrics: {
             session_id: sessionId,
+            session_trabajador: sessionId,
+            rut_empresa: rutEmpresa || null,
+            codigo_compra: codigoCompra || null,
             cargo_slug: cargoSlug,
             cargo_label: cargoLabel,
             veredicto,
