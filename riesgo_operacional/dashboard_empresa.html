@@ -538,6 +538,11 @@
       color: var(--accent-sky);
     }
 
+    .resumen-alerta {
+      color: #fbbf24;
+      font-weight: 700;
+    }
+
     .badge-estado {
       display: inline-block;
       padding: 3px 8px;
@@ -1307,7 +1312,7 @@
         return `${base}verificacion_trabajador.html?${params.toString()}`;
       }
 
-      function construirLinkInformeRO(item) {
+      function construirLinkInformeRO(item, det) {
         const base = obtenerBaseUrlCarpeta();
         const params = new URLSearchParams({
           mode: "b2b",
@@ -1323,6 +1328,9 @@
           codigoCompra: item.codigoCompra || "",
           correo_apr: empresaDataRO.correoApr || ""
         });
+        if (det && (det.sesionCerrada || det.informeListo)) {
+          params.set("cerrada", "1");
+        }
         return `${base}ro_informe.html?${params.toString()}`;
       }
 
@@ -1395,13 +1403,19 @@
         const modulosDetectadosSet = new Set();
 
         if (sId) {
-          const prefijoSes = `smk_ro_${sId}_modulo_`;
+          const prefijosSes = [
+            `smk_ro_${sId}_modulo_`,
+            cRut ? `smk_ro_${cRut}_${sId}_modulo_` : null
+          ].filter(Boolean);
+
           for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
-            if (!k || k.indexOf(prefijoSes) !== 0) continue;
+            if (!k) continue;
+            const matchedPref = prefijosSes.find(function (p) { return k.indexOf(p) === 0; });
+            if (!matchedPref) continue;
             const objMod = parseSafe(localStorage.getItem(k), null);
             if (objMod && (objMod.completado === true || objMod.estado === "completado" || objMod.estado === "EJECUTADO")) {
-              modulosDetectadosSet.add(k.slice(prefijoSes.length));
+              modulosDetectadosSet.add(k.slice(matchedPref.length));
             }
           }
 
@@ -1416,6 +1430,11 @@
                 }
               }
             });
+          }
+
+          const cuestSes = parseSafe(localStorage.getItem(`smk_ro_${sId}_cuestionario`), null);
+          if (cuestSes && (cuestSes.completado === true || cuestSes.estado === "completado" || cuestSes.estado === "EJECUTADO")) {
+            modulosDetectadosSet.add("test_operacional");
           }
         }
 
@@ -1493,13 +1512,28 @@
             ? infReg.indiceIntegrado
             : (remoto && typeof remoto.indicePct === "number" ? remoto.indicePct : null);
 
+        const alertaConsistencia = Boolean(
+          (remoto && remoto.alertaConsistencia) ||
+          (resumenSes && resumenSes.alertaConsistencia)
+        );
+
+        const roSubescalas = (remoto && remoto.roSubescalas) || (resumenSes && resumenSes.roSubescalas) || null;
+        const sesionCerrada = Boolean(
+          (sId && localStorage.getItem(`smk_ro_${sId}_cerrada`) === "true") ||
+          (sId && cRut && localStorage.getItem(`smk_ro_${cRut}_${sId}_cerrada`) === "true") ||
+          (remoto && remoto.sesionCerrada)
+        );
+
         return {
           estado: estado,
           modulosCount: modulosCount,
           dictamen: dictamen,
           folio: folio,
           indicePct: indicePct,
-          informeListo: informeListo
+          informeListo: informeListo,
+          alertaConsistencia: alertaConsistencia,
+          roSubescalas: roSubescalas,
+          sesionCerrada: sesionCerrada
         };
       }
 
@@ -1510,8 +1544,11 @@
             return window.SmkSupabaseTelemetry.client;
           }
           if (window.supabaseClient) return window.supabaseClient;
-          if (window.supabase && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
-            return window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+          if (window.supabase && typeof window.supabase.createClient === "function") {
+            return window.supabase.createClient(
+              window.SUPABASE_URL || "https://kytuewhkhshrjddzoknv.supabase.co",
+              window.SUPABASE_ANON_KEY || "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711"
+            );
           }
           await new Promise(function (r) { setTimeout(r, 120); });
         }
@@ -1625,10 +1662,26 @@
               let folio = null;
               let indicePct = null;
               let verificadoRemoto = false;
+              let alertaConsistencia = false;
+              let roSubescalas = null;
+              let sesionCerrada = false;
 
               coinciden.forEach(function (f) {
                 const modCode = String(f.module_code || "").toUpperCase();
                 const m = f.metrics || {};
+                if (f.is_valid_test === false || m.alerta_consistencia === true) {
+                  alertaConsistencia = true;
+                }
+                if (modCode === "RO_SESION_CERRADA" || m.sesion_cerrada === true) {
+                  sesionCerrada = true;
+                }
+                if (m.ro_presion_pct != null || m.ro_entorno_pct != null || m.ro_fatiga_pct != null) {
+                  roSubescalas = {
+                    presionPct: m.ro_presion_pct,
+                    entornoPct: m.ro_entorno_pct,
+                    fatigaPct: m.ro_fatiga_pct
+                  };
+                }
                 if (modCode.indexOf("VERIFIC") !== -1 || modCode.indexOf("BIOMETR") !== -1) {
                   verificadoRemoto = true;
                 }
@@ -1642,9 +1695,11 @@
                 if (modCode.indexOf("ANTICIP") !== -1) modulosDetectados.add("anticipacion");
                 if (modCode.indexOf("ESTEREO") !== -1) modulosDetectados.add("estereopsis");
                 if (modCode.indexOf("IMPULS") !== -1) modulosDetectados.add("impulsos");
-                if (modCode.indexOf("TEST") !== -1 || modCode.indexOf("INFORME_RO") !== -1 || modCode.indexOf("ENCARGADO") !== -1) {
-                  if (modCode.indexOf("INFORME") !== -1) modulosDetectados.add("informe");
-                  else if (modCode.indexOf("TEST") !== -1) modulosDetectados.add("test_operacional");
+                if (modCode.indexOf("TEST") !== -1 || modCode.indexOf("OPERACIONAL") !== -1) {
+                  modulosDetectados.add("test_operacional");
+                }
+                if (modCode.indexOf("INFORME_RO") !== -1 || modCode.indexOf("ENCARGADO") !== -1) {
+                  modulosDetectados.add("informe");
                   if (m.veredicto || m.dictamen) dictamen = m.veredicto || m.dictamen;
                   if (m.folio) folio = m.folio;
                   if (typeof m.indice_integrado === "number") indicePct = m.indice_integrado;
@@ -1657,7 +1712,10 @@
                 folio: folio,
                 indicePct: indicePct,
                 verificadoRemoto: verificadoRemoto,
-                eventosCount: coinciden.length
+                eventosCount: coinciden.length,
+                alertaConsistencia: alertaConsistencia,
+                roSubescalas: roSubescalas,
+                sesionCerrada: sesionCerrada
               };
             }
           });
@@ -1758,12 +1816,12 @@
         return data.id || data.messageId || "OK";
       }
 
-      async function dispararInformeAutomaticoROSiCorresponde(item) {
+      async function dispararInformeAutomaticoROSiCorresponde(item, det) {
         const flagKey = `smk_ro_auto_informe_enviado_${item.sessionId}`;
         if (localStorage.getItem(flagKey) === "true") return;
 
         localStorage.setItem(flagKey, "true");
-        const urlInforme = construirLinkInformeRO(item);
+        const urlInforme = construirLinkInformeRO(item, det);
 
         try {
           const resp = await fetch(ENDPOINT_CORREO, {
@@ -1846,8 +1904,10 @@
         const nominaEmp = obtenerNominaEmpresaRO();
         let ejecutadasCount = 0;
         const detallesPorToken = {};
+        const recienEjecutados = [];
 
         nominaEmp.forEach(function (item) {
+          const estadoPrevio = item.estado;
           const det = obtenerDetalleProgresoTrabajadorRO(item);
           item.estado = det.estado;
           item.informeListo = det.informeListo;
@@ -1857,7 +1917,9 @@
 
           if (det.estado === "EJECUTADO" && det.informeListo) {
             ejecutadasCount++;
-            dispararInformeAutomaticoROSiCorresponde(item);
+            if (estadoPrevio !== "EJECUTADO") {
+              recienEjecutados.push(item);
+            }
           }
         });
 
@@ -1882,6 +1944,10 @@
         }
         ultimoSnapshotRender = snapshotActual;
         guardarNominaRO();
+
+        recienEjecutados.forEach(function (item) {
+          dispararInformeAutomaticoROSiCorresponde(item, detallesPorToken[item.token]);
+        });
 
         renderizarSelectorCodigosCompraRO();
         renderizarChipsCargosComprados();
@@ -1935,7 +2001,7 @@
         lista.forEach(function (item) {
           const det = detallesPorToken[item.token] || { estado: item.estado, modulosCount: 0, dictamen: null, folio: null, indicePct: null, informeListo: false };
           const urlAcceso = construirLinkTrabajadorRO(item);
-          const urlInforme = construirLinkInformeRO(item);
+          const urlInforme = construirLinkInformeRO(item, det);
           const urlValidar = construirLinkValidacionRO(item, det);
           const urlWa = armarUrlWhatsappRO(item);
           const urlSms = armarUrlSmsRO(item);
@@ -1948,7 +2014,7 @@
             etiquetaEstado = "EN EJECUCIÓN";
           } else if (item.estado === "EJECUTADO") {
             badgeClass = "badge-estado ejecutado";
-            etiquetaEstado = "EJECUTADO";
+            etiquetaEstado = det.sesionCerrada ? "EJECUTADO · CERRADO" : "EJECUTADO";
           }
 
           const correoOk = item.correoEstado === "ENVIADO";
@@ -1956,11 +2022,22 @@
             ? `<div class="mail-status-ok">✓ Enviado (sensometrika.com)</div>`
             : `<div class="mail-status-pend">⚠ Pendiente / Reintentar</div>`;
 
+          const subs = det.roSubescalas;
+          const subTexto = (subs && subs.presionPct != null && subs.entornoPct != null && subs.fatigaPct != null)
+            ? `<span>RO: <strong>P:${subs.presionPct}% · E:${subs.entornoPct}% · F:${subs.fatigaPct}%</strong></span>`
+            : "";
+
+          const alertaTexto = det.alertaConsistencia
+            ? `<span class="resumen-alerta">⚠ Revisar consistencia cuestionario</span>`
+            : "";
+
           const progresoHtml = `
             <div class="resumen-progreso">
               <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.indicePct === "number" ? " · Índice: <strong>" + det.indicePct + "%</strong>" : ""}</span>
+              ${subTexto}
               ${det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
               ${det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.informeListo ? "Informe disponible" : "En seguimiento") + "</span>"}
+              ${alertaTexto}
             </div>
           `;
 

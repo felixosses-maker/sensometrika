@@ -328,6 +328,29 @@
       background: rgba(56, 189, 248, 0.24);
     }
 
+    .btn-cerrar-sesion {
+      width: 100%;
+      min-height: 44px;
+      background: rgba(16, 185, 129, 0.14);
+      color: #a7f3d0;
+      border: 1px solid rgba(16, 185, 129, 0.5);
+      border-radius: 12px;
+      font-size: 0.8rem;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+
+    .btn-cerrar-sesion:hover:not(:disabled) {
+      background: rgba(16, 185, 129, 0.24);
+    }
+
+    .btn-cerrar-sesion:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
     .footer-contact {
       text-align: center;
       font-size: 0.72rem;
@@ -492,7 +515,7 @@
         </div>
         <div class="guia-paso">
           <span class="guia-paso-tit">3. Continuidad y registro de sesión</span>
-          <span class="guia-paso-txt">Al completar las pruebas asignadas podrá revisar su resumen del trabajador.</span>
+          <span class="guia-paso-txt">Al completar las pruebas asignadas podrá revisar su resumen del trabajador o cerrar la sesión operativa.</span>
         </div>
       </div>
 
@@ -539,6 +562,7 @@
     <section class="mod-list" id="listaModulos"></section>
 
     <div class="bottom-actions">
+      <button type="button" id="btnCerrarSesionRO" class="btn-cerrar-sesion" disabled>✓ Cerrar Sesión Operativa RO</button>
       <button type="button" id="btnResumenTrabajador" class="btn-trabajador">👤 Resumen del Trabajador →</button>
     </div>
 
@@ -837,7 +861,6 @@
       const inviteIdParam = params.get("invite_id") || (trabValido ? trabGuardado.invite_id : "") || "";
       const blocksParam = params.get("blocks") || (trabValido ? trabGuardado.blocks : "") || "";
       const maxModParam = params.get("max_mod") || (trabValido ? trabGuardado.max_mod : "") || "";
-      const latenciaMsParam = params.get("latenciaMs") || (trabGuardido.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
 
       const rawCargoEntrada = params.get("cargo")
         || (trabValido ? trabGuardado.cargo : "")
@@ -855,7 +878,14 @@
         || (cleanRut ? `SESION_RO_${cleanRut}_${cargoSlug}` : "SESION_RO_DEFAULT")
       ).trim();
 
-      const sesionCerrada = leerStorage(`smk_ro_${sessionId}_cerrada`) === "true"
+      const latenciaMsParam = params.get("latenciaMs")
+        || (trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "")
+        || leerStorage(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_latencia_ms`)
+        || "";
+      const latenciaEquipoMsNum = parseInt(latenciaMsParam, 10) || 0;
+
+      let sesionCerrada = params.get("cerrada") === "1"
+        || leerStorage(`smk_ro_${sessionId}_cerrada`) === "true"
         || (cleanRut ? leerStorage(`smk_ro_${cleanRut}_${sessionId}_cerrada`) === "true" : false);
 
       const fotoCruda = (trabValido && trabGuardado.foto)
@@ -881,6 +911,7 @@
         codigoCompra,
         cargo: cargoSlug,
         sessionId,
+        latenciaEquipoMs: latenciaEquipoMsNum || (trabValido ? trabGuardado.latenciaEquipoMs : 0) || 0,
         foto: fotoSesion,
         token: token || (trabValido ? trabGuardado.token : "") || "",
         mode: modeParam || (trabValido ? trabGuardado.mode : "") || "",
@@ -909,6 +940,7 @@
         if (blocksParam) q.set("blocks", blocksParam);
         if (maxModParam) q.set("max_mod", maxModParam);
         if (latenciaMsParam) q.set("latenciaMs", latenciaMsParam);
+        if (sesionCerrada) q.set("cerrada", "1");
         return q;
       }
 
@@ -968,9 +1000,10 @@
       };
 
       function obtenerBiometriaResumenLocal() {
-        const cp1 = leerStorage(`smk_ro_${sessionId}_cp1`) || null;
-        const cp2 = leerStorage(`smk_ro_${sessionId}_cp2`) || null;
-        const cp3 = leerStorage(`smk_ro_${sessionId}_cp3`) || null;
+        const etapas = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
+        const cp1 = leerStorage(`smk_ro_${sessionId}_cp1`) || etapas.cp1 || null;
+        const cp2 = leerStorage(`smk_ro_${sessionId}_cp2`) || etapas.cp2 || null;
+        const cp3 = leerStorage(`smk_ro_${sessionId}_cp3`) || etapas.cp3 || null;
         const firma = leerStorage(`smk_ro_${sessionId}_firma`) || null;
         return {
           cp1: parseJsonSafe(cp1) || cp1,
@@ -980,10 +1013,41 @@
         };
       }
 
-      function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
+      async function capturarFotoCamaraSilenciosa() {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          return { imagen: null, estadoCamara: "NO_SOPORTADA" };
+        }
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+            audio: false
+          });
+          const video = document.createElement("video");
+          video.muted = true;
+          video.playsInline = true;
+          video.srcObject = stream;
+          await video.play();
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          const canvas = document.createElement("canvas");
+          canvas.width = video.videoWidth || 320;
+          canvas.height = video.videoHeight || 240;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          return { imagen: canvas.toDataURL("image/jpeg", 0.72), estadoCamara: "OK" };
+        } catch (_e) {
+          return { imagen: null, estadoCamara: "SIN_PERMISO_O_CAMARA" };
+        } finally {
+          if (stream) {
+            try { stream.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          }
+        }
+      }
+
+      async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         try {
           if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-            const p = window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
               company_id: empresa,
               evaluator_id: "MENU_RIESGO_OPERACIONAL",
               evaluated_rut: rut,
@@ -1001,12 +1065,12 @@
                 cargo_slug: cargoSlug,
                 cargo_titulo: cfgCargo.titulo,
                 encargado_correo: correoApr || null,
+                latencia_equipo_ms: latenciaEquipoMsNum || null,
                 ...metrics
               },
               integrity_hash: "SHA256_MENU_RO_OK",
               is_valid_test: isValid
             });
-            if (p && typeof p.catch === "function") p.catch(() => {});
           }
         } catch (_e) {}
       }
@@ -1067,6 +1131,7 @@
         const clavesBusqueda = [
           `smk_ro_${sessionId}_modulo_${modId}`,
           cleanRut ? `smk_ro_${cleanRut}_${sessionId}_modulo_${modId}` : null,
+          cleanRut ? `smk_ro_${cleanRut}_modulo_${modId}` : null,
           cleanRut ? `smk_ro_persist_${modId}_${cleanRut}_${cargoSlug}` : null,
           cleanRut ? `smk_ro_persist_${modId}_${cleanRut}` : null
         ];
@@ -1098,6 +1163,16 @@
         return null;
       }
 
+      function guardarRegistroModuloPersistente(modId, reg) {
+        guardarStorage(`smk_ro_${sessionId}_modulo_${modId}`, reg);
+        if (cleanRut) {
+          guardarStorage(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`, reg);
+          guardarStorage(`smk_ro_${cleanRut}_modulo_${modId}`, reg);
+          guardarStorage(`smk_ro_persist_${modId}_${cleanRut}_${cargoSlug}`, reg);
+          guardarStorage(`smk_ro_persist_${modId}_${cleanRut}`, reg);
+        }
+      }
+
       function estaCompletado(modId) {
         return Boolean(obtenerRegistroModulo(modId));
       }
@@ -1123,7 +1198,7 @@
       function sincronizarDashboardYEnviarEncargado(completadosIds) {
         const total = cfgCargo.modulos.length;
         const completadosOrdenados = [...completadosIds].sort();
-        const bateriaCompleta = total > 0 && completadosOrdenados.length >= total;
+        const bateriaCompleta = sesionCerrada || (total > 0 && completadosOrdenados.length >= total);
         const detalleModulos = {};
         completadosOrdenados.forEach((id) => {
           detalleModulos[id] = obtenerRegistroModulo(id);
@@ -1140,10 +1215,11 @@
           correoEncargado: correoApr || null,
           cargo: cargoSlug,
           cargoTitulo: cfgCargo.titulo,
+          latenciaEquipoMs: latenciaEquipoMsNum || null,
           modulosAsignados: cfgCargo.modulos.map((m) => m.id),
           modulosCompletados: completadosOrdenados,
           totalModulos: total,
-          progresoPct: total > 0 ? Math.round((completadosOrdenados.length / total) * 100) : 0,
+          progresoPct: total > 0 ? Math.min(100, Math.round((completadosOrdenados.length / total) * 100)) : 0,
           bateriaCompleta,
           estado: bateriaCompleta ? "COMPLETADO" : (completadosOrdenados.length > 0 ? "EN_PROGRESO" : "PENDIENTE"),
           resultados: detalleModulos,
@@ -1241,15 +1317,6 @@
         return null;
       }
 
-      function guardarRegistroModuloPersistente(modId, reg) {
-        guardarStorage(`smk_ro_${sessionId}_modulo_${modId}`, reg);
-        if (cleanRut) {
-          guardarStorage(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`, reg);
-          guardarStorage(`smk_ro_persist_${modId}_${cleanRut}_${cargoSlug}`, reg);
-          guardarStorage(`smk_ro_persist_${modId}_${cleanRut}`, reg);
-        }
-      }
-
       async function hidratarSesionDesdeSupabase() {
         try {
           const client = (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client)
@@ -1279,6 +1346,7 @@
 
           const resMapKey = `smk_ro_resultados_${sessionId}`;
           const resMap = parseJsonSafe(leerStorage(resMapKey)) || {};
+          const etapas3 = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
           let huboCambios = false;
 
           for (const row of data) {
@@ -1287,20 +1355,35 @@
             const coincideSesion = !rSes || rSes === sessionId;
             if (!coincideSesion) continue;
 
-            if (m.cp1 && !leerStorage(`smk_ro_${sessionId}_cp1`)) {
-              guardarStorage(`smk_ro_${sessionId}_cp1`, m.cp1);
+            if (String(row.module_code || "").toUpperCase() === "RO_SESION_CERRADA" || m.sesion_cerrada === true) {
+              sesionCerrada = true;
+              guardarStorage(`smk_ro_${sessionId}_cerrada`, "true");
+              if (cleanRut) guardarStorage(`smk_ro_${cleanRut}_${sessionId}_cerrada`, "true");
               huboCambios = true;
             }
-            if (m.cp2 && !leerStorage(`smk_ro_${sessionId}_cp2`)) {
-              guardarStorage(`smk_ro_${sessionId}_cp2`, m.cp2);
+
+            const cp1Cand = m.cp1 || m.cp1_img || m.cp1_foto || null;
+            const cp2Cand = m.cp2 || m.cp2_img || m.cp2_foto || null;
+            const cp3Cand = m.cp3 || m.cp3_img || m.cp3_foto || null;
+            const firmaCand = m.firma || m.firma_img || m.firmaDataUrl || null;
+
+            if (cp1Cand && !leerStorage(`smk_ro_${sessionId}_cp1`)) {
+              guardarStorage(`smk_ro_${sessionId}_cp1`, cp1Cand);
+              etapas3.cp1 = parseJsonSafe(cp1Cand) || cp1Cand;
               huboCambios = true;
             }
-            if (m.cp3 && !leerStorage(`smk_ro_${sessionId}_cp3`)) {
-              guardarStorage(`smk_ro_${sessionId}_cp3`, m.cp3);
+            if (cp2Cand && !leerStorage(`smk_ro_${sessionId}_cp2`)) {
+              guardarStorage(`smk_ro_${sessionId}_cp2`, cp2Cand);
+              etapas3.cp2 = parseJsonSafe(cp2Cand) || cp2Cand;
               huboCambios = true;
             }
-            if (m.firma && !leerStorage(`smk_ro_${sessionId}_firma`)) {
-              guardarStorage(`smk_ro_${sessionId}_firma`, m.firma);
+            if (cp3Cand && !leerStorage(`smk_ro_${sessionId}_cp3`)) {
+              guardarStorage(`smk_ro_${sessionId}_cp3`, cp3Cand);
+              etapas3.cp3 = parseJsonSafe(cp3Cand) || cp3Cand;
+              huboCambios = true;
+            }
+            if (firmaCand && !leerStorage(`smk_ro_${sessionId}_firma`)) {
+              guardarStorage(`smk_ro_${sessionId}_firma`, firmaCand);
               huboCambios = true;
             }
 
@@ -1354,6 +1437,7 @@
           }
 
           if (huboCambios) {
+            guardarStorage(`smk_ro_biometria_3etapas_${sessionId}`, etapas3);
             guardarStorage(resMapKey, resMap);
             if (cleanRut) guardarStorage(`smk_ro_resultados_${cleanRut}`, resMap);
             renderModulos();
@@ -1398,6 +1482,10 @@
           } catch (_e) {}
         }
 
+        const fallbackBase = new URL(candidatos[0], window.location.href);
+        if (!esRutaPericialBloqueada(fallbackBase.href)) {
+          return `${fallbackBase.href}${query}`;
+        }
         return null;
       }
 
@@ -1450,8 +1538,22 @@
 
         const completados = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
         const total = cfgCargo.modulos.length;
-        const firmaActual = `${sessionId}|${cargoSlug}|${completados.join(",")}`;
+        const bateriaListaParaCerrar = total > 0 && completados.length >= total;
+        const btnCerrar = document.getElementById("btnCerrarSesionRO");
 
+        if (btnCerrar) {
+          if (sesionCerrada) {
+            btnCerrar.disabled = true;
+            btnCerrar.textContent = "✓ Sesión Operativa Cerrada";
+          } else {
+            btnCerrar.disabled = !bateriaListaParaCerrar;
+            btnCerrar.textContent = bateriaListaParaCerrar
+              ? "✓ Cerrar Sesión Operativa RO"
+              : `✓ Cerrar Sesión (${completados.length}/${total} módulos)`;
+          }
+        }
+
+        const firmaActual = `${sessionId}|${cargoSlug}|${completados.join(",")}|cerrada:${sesionCerrada ? "1" : "0"}`;
         if (completados.length > 0 && firmaActual !== ultimaFirmaRender) {
           ultimaFirmaRender = firmaActual;
           sincronizarDashboardYEnviarEncargado(completados);
@@ -1486,13 +1588,13 @@
             banner.appendChild(strongMail);
             banner.appendChild(document.createTextNode(
               completados.length >= total
-                ? ", dashboard actualizado y acceso disponible en Resumen del Trabajador."
+                ? ", dashboard actualizado y listo para cerrar sesión o ver Resumen del Trabajador."
                 : " y actualizado en Dashboard Empresa."
             ));
           } else {
             banner.appendChild(document.createTextNode(
               completados.length >= total
-                ? "Registro consolidado para la empresa, dashboard actualizado y acceso disponible en Resumen del Trabajador."
+                ? "Registro consolidado para la empresa, dashboard actualizado y listo para cerrar sesión o ver Resumen del Trabajador."
                 : "Avance consolidado para la empresa y actualizado en Dashboard Empresa."
             ));
           }
@@ -1501,6 +1603,55 @@
           banner.textContent = `Progreso actual: 0 de ${total} módulos completados.`;
         }
       }
+
+      document.getElementById("btnCerrarSesionRO").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        const completados = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
+        if (btn.disabled || completados.length < cfgCargo.modulos.length || sesionCerrada) return;
+
+        btn.disabled = true;
+        btn.textContent = "Cerrando sesión...";
+
+        try {
+          const etapas3 = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
+          if (!etapas3.cp3) {
+            const capturaCp3 = await capturarFotoCamaraSilenciosa();
+            const payloadCp3 = {
+              imagen: capturaCp3.imagen,
+              timestamp: new Date().toLocaleString("es-CL", { hour12: false }),
+              checkpoint: "cp3",
+              estadoCamara: capturaCp3.estadoCamara,
+              completado: Boolean(capturaCp3.imagen)
+            };
+            etapas3.cp3 = payloadCp3;
+            guardarStorage(`smk_ro_biometria_3etapas_${sessionId}`, etapas3);
+            guardarStorage(`smk_ro_${sessionId}_cp3`, payloadCp3);
+          }
+
+          sesionCerrada = true;
+          guardarStorage(`smk_ro_${sessionId}_cerrada`, "true");
+          if (cleanRut) guardarStorage(`smk_ro_${cleanRut}_${sessionId}_cerrada`, "true");
+
+          sincronizarDashboardYEnviarEncargado(completados);
+          await Promise.race([
+            enviarTelemetriaSupabase("RO_SESION_CERRADA", {
+              modulos_completados: completados,
+              total_modulos_cargo: cfgCargo.modulos.length,
+              bateria_completa: true,
+              sesion_cerrada: true
+            }, true),
+            new Promise((resolve) => setTimeout(resolve, 600))
+          ]);
+
+          renderModulos();
+          irAResumenTrabajador();
+        } finally {
+          if (!sesionCerrada) {
+            btn.disabled = false;
+            btn.textContent = "✓ Cerrar Sesión Operativa RO";
+          }
+        }
+      });
 
       document.getElementById("btnSyncMenuRO").addEventListener("click", async (e) => {
         const btn = e.currentTarget;
@@ -1525,25 +1676,9 @@
         e.preventDefault();
         const modId = card.dataset.modId;
         const modTitulo = card.dataset.modTitulo || modId;
-        const banner = document.getElementById("bannerEstadoBateria");
 
         const destino = await resolverUrlExistenteModulo(modId, false);
-        if (!destino) {
-          const rutasProbadas = obtenerCandidatosModulo(modId).join(", ");
-          if (banner) {
-            banner.className = "status-banner aviso";
-            banner.innerHTML = "";
-            const st = document.createElement("strong");
-            st.textContent = `⚠ Archivo de módulo no encontrado (${modTitulo}): `;
-            banner.appendChild(st);
-            banner.appendChild(document.createTextNode("se verificaron las rutas "));
-            const code = document.createElement("code");
-            code.textContent = rutasProbadas;
-            banner.appendChild(code);
-            banner.appendChild(document.createTextNode(". Ubica el archivo HTML del módulo en riesgo_operacional/modulos/."));
-          }
-          return;
-        }
+        if (!destino) return;
 
         if (modId) {
           enviarTelemetriaSupabase("RO_MODULO_INICIADO", {

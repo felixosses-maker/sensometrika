@@ -28,7 +28,7 @@
 
     .top-bar {
       width: 100%;
-      max-width: 440px;
+      max-width: 460px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -54,7 +54,7 @@
 
     .cert-card {
       width: 100%;
-      max-width: 440px;
+      max-width: 460px;
       background: #ffffff;
       border-radius: 22px;
       padding: 24px 20px 22px;
@@ -89,8 +89,8 @@
       padding: 13px 14px;
       text-align: center;
       font-weight: 900;
-      font-size: 0.88rem;
-      letter-spacing: 0.6px;
+      font-size: 0.86rem;
+      letter-spacing: 0.5px;
       text-transform: uppercase;
       line-height: 1.35;
       border: 1.5px solid #10b981;
@@ -114,8 +114,8 @@
       display: block;
       font-size: 0.68rem;
       font-weight: 700;
-      margin-top: 3px;
-      letter-spacing: 0.4px;
+      margin-top: 4px;
+      letter-spacing: 0.3px;
     }
 
     .data-table {
@@ -139,17 +139,17 @@
       color: #64748b;
       text-transform: uppercase;
       letter-spacing: 0.5px;
-      padding: 10px 6px 10px 0;
+      padding: 9px 6px 9px 0;
       vertical-align: top;
-      width: 44%;
+      width: 43%;
     }
 
     .data-table td {
       text-align: right;
-      font-size: 0.78rem;
+      font-size: 0.77rem;
       font-weight: 800;
       color: #0f172a;
-      padding: 10px 0 10px 6px;
+      padding: 9px 0 9px 6px;
       word-break: break-word;
     }
 
@@ -165,11 +165,12 @@
       background: #dcfce7;
       border: 1px solid #86efac;
       color: #15803d;
-      font-size: 0.68rem;
+      font-size: 0.66rem;
       font-weight: 900;
       padding: 4px 10px;
       border-radius: 999px;
       text-transform: uppercase;
+      text-align: right;
     }
 
     .verdict-pill.reprobado {
@@ -203,13 +204,28 @@
       font-size: 0.62rem;
       font-weight: 700;
       color: #475569;
+      word-break: break-all;
+    }
+
+    @media print {
+      body {
+        background: #ffffff;
+        padding: 0;
+      }
+      .top-bar {
+        display: none;
+      }
+      .cert-card {
+        box-shadow: none;
+        border: 1px solid #cbd5e1;
+      }
     }
   </style>
 </head>
 <body>
   <div class="top-bar">
     <a href="ro_informe.html" id="lnkInforme" class="btn-top">← Volver al Informe</a>
-    <button type="button" class="btn-top" onclick="window.print()">Imprimir / Guardar</button>
+    <button type="button" class="btn-top" id="btnPrint">Imprimir / Guardar</button>
   </div>
 
   <main class="cert-card">
@@ -219,14 +235,22 @@
 
     <div class="status-box pendiente" id="statusBox">
       <span id="statusTitulo">● EVALUACIÓN PENDIENTE / INCOMPLETA</span>
-      <span class="status-sub" id="statusSubtitulo">ÍNDICE INTEGRADO: -- · BIOMETRÍA: --</span>
+      <span class="status-sub" id="statusSubtitulo">CONTROL: --% · RIESGO: --% · COBERTURA: --%</span>
     </div>
 
     <table class="data-table">
       <tbody>
         <tr>
-          <th>Resultado Evaluación:</th>
+          <th>Dictamen RO:</th>
           <td><span class="verdict-pill pendiente" id="valVerdictPill">● PENDIENTE</span></td>
+        </tr>
+        <tr>
+          <th>Control / Riesgo:</th>
+          <td id="valControlRiesgo">--</td>
+        </tr>
+        <tr>
+          <th>Cobertura Cargo:</th>
+          <td id="valCobertura">--</td>
         </tr>
         <tr>
           <th>Trabajador:</th>
@@ -245,7 +269,7 @@
           <td id="valEmpresa">--</td>
         </tr>
         <tr>
-          <th>Folio Verificación:</th>
+          <th>Folio / Sesión:</th>
           <td id="valFolio">--</td>
         </tr>
         <tr>
@@ -272,11 +296,25 @@
 
   <script>
     (function () {
-      const params = new URLSearchParams(window.location.search);
+      const params = new URLSearchParams(window.location.search || "");
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
+        if (typeof raw === "object") return raw;
         try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      function leerStorage(key) {
+        if (!key) return null;
+        try {
+          const l = localStorage.getItem(key);
+          if (l !== null && l !== "") return l;
+        } catch (_e) {}
+        try {
+          const s = sessionStorage.getItem(key);
+          if (s !== null && s !== "") return s;
+        } catch (_e) {}
+        return null;
       }
 
       const CARGOS_TITULOS = {
@@ -291,48 +329,57 @@
         motosierrista: "Motosierrista de Incendio"
       };
 
-      const trabObj = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
-      const empresaObj = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || {};
-      const listaInformes = parseJsonSafe(localStorage.getItem("smk_ro_informes_empresa")) || [];
+      const trabObj = parseJsonSafe(leerStorage("smk_ro_trabajador")) || {};
+      const empresaObj = parseJsonSafe(leerStorage("smk_ro_empresa")) || {};
+      const ultimoInforme = parseJsonSafe(leerStorage("smk_ro_ultimo_informe")) || {};
 
-      const sessionId = params.get("session") || localStorage.getItem("smk_ro_session") || trabObj.sessionId || "SESION-RO-SIN-FOLIO";
-      const infGuardado = parseJsonSafe(localStorage.getItem(`smk_ro_informe_${sessionId}`))
-        || (Array.isArray(listaInformes) ? listaInformes.find((i) => i && i.sessionId === sessionId) : null)
+      const sessionId = (params.get("session") || leerStorage("smk_ro_session") || trabObj.sessionId || "SESION-RO").trim();
+      const folioParam = (params.get("folio") || "").trim();
+      const infGuardado = parseJsonSafe(leerStorage(`smk_ro_${sessionId}_informe`))
+        || (folioParam ? parseJsonSafe(leerStorage(`smk_ro_informe_${folioParam}`)) : null)
+        || (ultimoInforme.sessionId === sessionId ? ultimoInforme : null)
         || {};
 
-      const nombre = (params.get("nombre") ? decodeURIComponent(params.get("nombre")) : "")
-        || infGuardado.nombre
-        || trabObj.nombre
-        || "Trabajador Evaluado";
-      const rut = (params.get("rut") ? decodeURIComponent(params.get("rut")) : "")
-        || infGuardado.rut
-        || trabObj.rut
-        || "--";
-      const cargoSlug = params.get("cargo")
+      const folio = folioParam || infGuardado.folio || sessionId;
+      const nombre = (params.get("nombre") || "").trim() || infGuardado.nombre || trabObj.nombre || "Trabajador Evaluado";
+      const rut = (params.get("rut") || "").trim() || infGuardado.rut || trabObj.rut || "--";
+      const cargoSlug = (params.get("perfilCargo") || params.get("cargo") || "").trim()
         || infGuardado.cargoSlug
         || trabObj.cargo
-        || localStorage.getItem("smk_ro_cargo")
+        || leerStorage("smk_ro_cargo")
         || "conductor_forestal";
-      const cargoLabel = (params.get("cargoLabel") ? decodeURIComponent(params.get("cargoLabel")) : "")
-        || infGuardado.cargoLabel
+      const cargoLabel = (params.get("cargo") || params.get("cargoLabel") || "").trim()
+        || infGuardado.cargo
         || CARGOS_TITULOS[cargoSlug]
         || cargoSlug;
-      const empresa = (params.get("empresa") ? decodeURIComponent(params.get("empresa")) : "")
+      const empresa = (params.get("empresa") || "").trim()
         || infGuardado.empresa
         || trabObj.empresa
         || empresaObj.empresa
         || "Empresa Mandante";
-      const rutEmpresa = params.get("rutEmpresa") || infGuardado.rutEmpresa || trabObj.rutEmpresa || empresaObj.rutEmpresa || "";
-      const codigoCompra = params.get("codigoCompra") || infGuardado.codigoCompra || trabObj.codigoCompra || "";
-      const correoApr = params.get("correo_apr") || infGuardado.correoEncargado || trabObj.correoEncargado || "";
-      const latenciaMs = params.get("latenciaMs") || (infGuardado.latenciaMs ? String(infGuardado.latenciaMs) : "");
+      const rutEmpresa = (params.get("rutEmpresa") || infGuardado.rutEmpresa || trabObj.rutEmpresa || empresaObj.rutEmpresa || "").trim();
+      const codigoCompra = (params.get("codigoCompra") || infGuardado.codigoCompra || trabObj.codigoCompra || "").trim();
+      const correoApr = (params.get("correo_apr") || infGuardado.correoEncargado || trabObj.correoEncargado || "").trim();
+      const latenciaMs = (params.get("latenciaMs") || (infGuardado.latenciaEquipoMs ? String(infGuardado.latenciaEquipoMs) : "")).trim();
 
-      const indiceParam = params.get("ind")
-        || (infGuardado.indiceIntegrado !== undefined && infGuardado.indiceIntegrado !== null ? `${infGuardado.indiceIntegrado}pts` : "--");
-      const bioParam = params.get("bio") || infGuardado.biometriaEtapas || "--";
-      const hashParam = params.get("hash") || infGuardado.hash || "--";
-      const estadoParam = (params.get("estado") || infGuardado.veredicto || "").toUpperCase();
-      const vigenciaDias = Math.max(1, parseInt(params.get("vigenciaDias") || String(infGuardado.vigenciaDias || "365"), 10) || 365);
+      const aptitudRaw = params.get("aptitudPct") ?? params.get("ind") ?? infGuardado.pctAptitudFinal ?? null;
+      const riesgoRaw = params.get("riesgoPct") ?? infGuardado.pctRiesgoFinal ?? null;
+      const coberturaRaw = params.get("coberturaPct") ?? infGuardado.pctCobertura ?? null;
+
+      const aptitudNum = aptitudRaw !== null && aptitudRaw !== "" && !Number.isNaN(Number(String(aptitudRaw).replace(/[^0-9.-]/g, "")))
+        ? Math.max(0, Math.min(100, Math.round(Number(String(aptitudRaw).replace(/[^0-9.-]/g, "")))))
+        : null;
+      const riesgoNum = riesgoRaw !== null && riesgoRaw !== "" && !Number.isNaN(Number(String(riesgoRaw).replace(/[^0-9.-]/g, "")))
+        ? Math.max(0, Math.min(100, Math.round(Number(String(riesgoRaw).replace(/[^0-9.-]/g, "")))))
+        : (aptitudNum !== null ? 100 - aptitudNum : null);
+      const coberturaNum = coberturaRaw !== null && coberturaRaw !== "" && !Number.isNaN(Number(String(coberturaRaw).replace(/[^0-9.-]/g, "")))
+        ? Math.max(0, Math.min(100, Math.round(Number(String(coberturaRaw).replace(/[^0-9.-]/g, "")))))
+        : null;
+
+      const hashParam = (params.get("hash") || infGuardado.hash || "--").trim();
+      const estadoParam = (params.get("estado") || params.get("veredicto") || infGuardado.estado || infGuardado.categoriaDictamen || "").trim();
+      const vigenciaMeses = Math.max(1, parseInt(params.get("vigenciaMeses") || String(infGuardado.vigenciaMeses || "6"), 10) || 6);
+      const vigenciaDias = Math.max(1, parseInt(params.get("vigenciaDias") || String(infGuardado.vigenciaDias || (vigenciaMeses === 12 ? "365" : "180")), 10) || (vigenciaMeses === 12 ? 365 : 180));
 
       function fmtFecha(d) {
         const dd = String(d.getDate()).padStart(2, "0");
@@ -341,26 +388,59 @@
         return `${dd}-${mm}-${yyyy}`;
       }
 
-      const fechaEmisionDate = infGuardado.fechaEmisionISO && !Number.isNaN(Date.parse(infGuardado.fechaEmisionISO))
-        ? new Date(infGuardado.fechaEmisionISO)
-        : new Date();
-      const vencimiento = new Date(fechaEmisionDate.getTime() + vigenciaDias * 24 * 60 * 60 * 1000);
-      const ahora = new Date();
-      const diasRestantes = Math.max(0, Math.ceil((vencimiento.getTime() - ahora.getTime()) / (24 * 60 * 60 * 1000)));
+      function parsearFechaLocal(str) {
+        if (!str || typeof str !== "string") return null;
+        const limpio = str.trim().split(",")[0].trim();
+        const m = limpio.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+        if (m) {
+          const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+          if (!Number.isNaN(d.getTime())) return d;
+        }
+        const parsed = Date.parse(limpio);
+        if (!Number.isNaN(parsed)) return new Date(parsed);
+        return null;
+      }
 
-      const fechaEmisionTexto = infGuardado.fechaVencimientoTexto
-        ? fmtFecha(fechaEmisionDate)
-        : fmtFecha(fechaEmisionDate);
-      const fechaVencimientoTexto = infGuardado.fechaVencimientoTexto || fmtFecha(vencimiento);
+      const fechaEmisionDate = parsearFechaLocal(infGuardado.fechaEmision) || new Date();
+      const venceParamStr = (params.get("vence") || infGuardado.fechaVencimiento || "").trim();
+      const vencimientoDate = parsearFechaLocal(venceParamStr) || (() => {
+        const d = new Date(fechaEmisionDate.getTime());
+        const diaOrig = d.getDate();
+        d.setMonth(d.getMonth() + vigenciaMeses);
+        if (d.getDate() !== diaOrig) d.setDate(0);
+        return d;
+      })();
 
-      const numMatch = String(indiceParam).match(/(\d+)/);
-      const puntajeNum = numMatch ? Number(numMatch[1]) : null;
+      const hoySinHora = new Date();
+      hoySinHora.setHours(0, 0, 0, 0);
+      const venceSinHora = new Date(vencimientoDate.getFullYear(), vencimientoDate.getMonth(), vencimientoDate.getDate());
+      const diasRestantes = Math.max(0, Math.ceil((venceSinHora.getTime() - hoySinHora.getTime()) / (24 * 60 * 60 * 1000)));
+      const estaVigente = venceSinHora.getTime() >= hoySinHora.getTime();
 
-      let veredicto = "PENDIENTE";
-      if (estadoParam === "APROBADO" || estadoParam === "REPROBADO") {
-        veredicto = estadoParam;
-      } else if (puntajeNum !== null && !Number.isNaN(puntajeNum)) {
-        veredicto = puntajeNum >= 60 ? "APROBADO" : "REPROBADO";
+      const fechaEmisionTexto = fmtFecha(fechaEmisionDate);
+      const fechaVencimientoTexto = venceParamStr || fmtFecha(vencimientoDate);
+
+      let estadoClasificacion = "PENDIENTE";
+      const estadoUpper = estadoParam.toUpperCase();
+
+      if (!estadoUpper || estadoUpper.includes("SIN EVALU") || estadoUpper.startsWith("PARCIAL") || estadoUpper === "PENDIENTE") {
+        if (aptitudNum === null) {
+          estadoClasificacion = "PENDIENTE";
+        } else if (estadoUpper.startsWith("PARCIAL")) {
+          estadoClasificacion = "PARCIAL";
+        } else if (aptitudNum >= 70) {
+          estadoClasificacion = "APTO";
+        } else if (aptitudNum >= 50) {
+          estadoClasificacion = "OBSERVADO";
+        } else {
+          estadoClasificacion = "NO_APTO";
+        }
+      } else if (estadoUpper.includes("NO APTO") || estadoUpper.includes("CRÍTICO") || estadoUpper.includes("CRITICO") || estadoUpper.includes("REPROB")) {
+        estadoClasificacion = "NO_APTO";
+      } else if (estadoUpper.includes("MODERADO") || estadoUpper.includes("OBSERV")) {
+        estadoClasificacion = "OBSERVADO";
+      } else if (estadoUpper.includes("CONTROLADO") || estadoUpper.includes("APTO") || estadoUpper.includes("BAJO") || estadoUpper.includes("APROB")) {
+        estadoClasificacion = "APTO";
       }
 
       const statusBox = document.getElementById("statusBox");
@@ -369,61 +449,83 @@
       const pill = document.getElementById("valVerdictPill");
       const vigPill = document.getElementById("valVigenciaPill");
 
-      if (veredicto === "APROBADO") {
-        statusBox.className = "status-box";
-        statusTitulo.textContent = "✓ EVALUACIÓN APROBADA";
-        statusSub.textContent = `ÍNDICE: ${indiceParam} · VIGENCIA: ${diasRestantes} DÍAS · BIO: ${bioParam}`;
-        pill.className = "verdict-pill";
-        pill.textContent = "✓ APROBADO";
+      const textoAptitud = aptitudNum !== null ? `${aptitudNum}%` : "--%";
+      const textoRiesgo = riesgoNum !== null ? `${riesgoNum}%` : "--%";
+      const textoCobertura = coberturaNum !== null ? `${coberturaNum}%` : "--%";
 
-        if (diasRestantes > 0) {
+      if (estadoClasificacion === "APTO") {
+        statusBox.className = "status-box";
+        statusTitulo.textContent = estadoParam && !estadoParam.toUpperCase().startsWith("APROB")
+          ? `✓ ${estadoParam}`
+          : "✓ RIESGO CONTROLADO / HABILITADO";
+        statusSub.textContent = `CONTROL: ${textoAptitud} · RIESGO: ${textoRiesgo} · COBERTURA: ${textoCobertura}`;
+        pill.className = "verdict-pill";
+        pill.textContent = `✓ ${estadoParam || "APTO"}`;
+
+        if (estaVigente) {
           vigPill.className = "verdict-pill";
           vigPill.textContent = `◷ ${diasRestantes} DÍAS RESTANTES`;
         } else {
           vigPill.className = "verdict-pill reprobado";
           vigPill.textContent = "VENCIDA";
         }
-      } else if (veredicto === "REPROBADO") {
+      } else if (estadoClasificacion === "OBSERVADO") {
+        statusBox.className = "status-box pendiente";
+        statusTitulo.textContent = estadoParam ? `⚠ ${estadoParam}` : "⚠ RIESGO MODERADO (OBSERVADO)";
+        statusSub.textContent = `CONTROL: ${textoAptitud} · RIESGO: ${textoRiesgo} · COBERTURA: ${textoCobertura}`;
+        pill.className = "verdict-pill pendiente";
+        pill.textContent = `⚠ ${estadoParam || "OBSERVADO"}`;
+
+        vigPill.className = estaVigente ? "verdict-pill pendiente" : "verdict-pill reprobado";
+        vigPill.textContent = estaVigente ? `◷ ${diasRestantes} DÍAS (SEGUIMIENTO)` : "VENCIDA";
+      } else if (estadoClasificacion === "NO_APTO") {
         statusBox.className = "status-box reprobado";
-        statusTitulo.textContent = "✕ EVALUACIÓN REPROBADA";
-        statusSub.textContent = `ÍNDICE: ${indiceParam} · NO HABILITADO · BIO: ${bioParam}`;
+        statusTitulo.textContent = estadoParam ? `✕ ${estadoParam}` : "✕ RIESGO CRÍTICO (NO APTO)";
+        statusSub.textContent = `CONTROL: ${textoAptitud} · RIESGO: ${textoRiesgo} · COBERTURA: ${textoCobertura}`;
         pill.className = "verdict-pill reprobado";
-        pill.textContent = "✕ REPROBADO";
+        pill.textContent = `✕ ${estadoParam || "NO APTO"}`;
 
         vigPill.className = "verdict-pill reprobado";
-        vigPill.textContent = "NO VIGENTE";
+        vigPill.textContent = "NO HABILITADO";
       } else {
         statusBox.className = "status-box pendiente";
-        statusTitulo.textContent = "● EVALUACIÓN PENDIENTE / INCOMPLETA";
-        statusSub.textContent = `ÍNDICE: ${indiceParam} · VIGENCIA BASE: ${vigenciaDias} DÍAS · BIO: ${bioParam}`;
+        statusTitulo.textContent = estadoClasificacion === "PARCIAL"
+          ? `● EVALUACIÓN EN CURSO (${textoCobertura})`
+          : "● EVALUACIÓN PENDIENTE / INCOMPLETA";
+        statusSub.textContent = `CONTROL: ${textoAptitud} · RIESGO: ${textoRiesgo} · COBERTURA: ${textoCobertura}`;
         pill.className = "verdict-pill pendiente";
-        pill.textContent = "● PENDIENTE";
+        pill.textContent = `● ${estadoParam || "PENDIENTE"}`;
 
         vigPill.className = "verdict-pill pendiente";
         vigPill.textContent = "SUJETO A CIERRE";
       }
 
+      document.getElementById("valControlRiesgo").textContent = `${textoAptitud} Control / ${textoRiesgo} Riesgo`;
+      document.getElementById("valCobertura").textContent = textoCobertura;
       document.getElementById("valTrabajador").textContent = nombre.toUpperCase();
       document.getElementById("valRut").textContent = rut;
       document.getElementById("valCargo").textContent = cargoLabel.toUpperCase();
       document.getElementById("valEmpresa").textContent = empresa.toUpperCase();
-      document.getElementById("valFolio").textContent = sessionId;
+      document.getElementById("valFolio").textContent = folio === sessionId ? folio : `${folio} (${sessionId})`;
       document.getElementById("valFechaEmision").textContent = fechaEmisionTexto;
       document.getElementById("valVencimiento").textContent = fechaVencimientoTexto;
-      document.getElementById("valHashLine").textContent = `Resultado: ${veredicto} · Vigencia: ${vigenciaDias} días (${diasRestantes}d) · Código: ${hashParam}`;
+      document.getElementById("valHashLine").textContent = `Dictamen: ${estadoClasificacion} · Vigencia: ${vigenciaMeses}m (${vigenciaDias}d) · Hash: ${hashParam}`;
 
       const qsInf = new URLSearchParams({
         session: sessionId,
         cargo: cargoSlug,
         nombre,
         rut,
-        empresa
+        empresa,
+        env: "riesgo_operacional"
       });
       if (rutEmpresa) qsInf.set("rutEmpresa", rutEmpresa);
       if (codigoCompra) qsInf.set("codigoCompra", codigoCompra);
       if (correoApr) qsInf.set("correo_apr", correoApr);
       if (latenciaMs) qsInf.set("latenciaMs", latenciaMs);
       document.getElementById("lnkInforme").href = `ro_informe.html?${qsInf.toString()}`;
+
+      document.getElementById("btnPrint").addEventListener("click", () => window.print());
 
       const logoImg = document.getElementById("logoSensometrika");
       const logos = ["../sensometrika.jpg", "../sensometrica.jpg", "sensometrika.jpg", "sensometrica.jpg"];
@@ -444,21 +546,25 @@
           module_code: "RO_VALIDACION_OFICIAL",
           modality_code: "RIESGO_OPERACIONAL_B2B",
           metrics: {
+            folio,
             session_id: sessionId,
             session_trabajador: sessionId,
             rut_empresa: rutEmpresa || null,
             codigo_compra: codigoCompra || null,
             cargo_slug: cargoSlug,
             cargo_label: cargoLabel,
-            veredicto,
-            indice_param: indiceParam,
-            biometria_param: bioParam,
+            estado_clasificacion: estadoClasificacion,
+            veredicto: estadoParam || estadoClasificacion,
+            pct_aptitud_final: aptitudNum,
+            pct_riesgo_final: riesgoNum,
+            pct_cobertura: coberturaNum,
+            vigencia_meses: vigenciaMeses,
             vigencia_dias: vigenciaDias,
             dias_restantes: diasRestantes,
             hash: hashParam
           },
           integrity_hash: hashParam !== "--" ? hashParam : "SHA256_RO_VALIDAR_OK",
-          is_valid_test: veredicto !== "PENDIENTE"
+          is_valid_test: estadoClasificacion !== "PENDIENTE"
         });
       }
     })();

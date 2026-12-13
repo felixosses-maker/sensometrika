@@ -708,7 +708,7 @@
       const modalBtnClose = document.getElementById("modalBtnClose");
 
       let distanciaMedidaCm = 55;
-      let bypassBiometriaActivo = true;
+      let bypassBiometriaActivo = false;
       let rostroDetectado = false;
       let camaraLista = false;
       let mpCamera = null;
@@ -729,9 +729,11 @@
       let tCruceIdealMs = 0;
       let erroresAbsMs = [];
       let erroresConSignoMs = [];
+      let registrosEnsayo = [];
       let precipitaciones = 0;
 
       function detenerCamara() {
+        bypassBiometriaActivo = true;
         if (mpCamera && typeof mpCamera.stop === "function") {
           try { mpCamera.stop(); } catch (_e) {}
         }
@@ -757,11 +759,21 @@
       document.getElementById("btnTopMenu").addEventListener("click", ejecutarRetornoMenu);
 
       function actualizarDistanciaUI(motivoSinRostro) {
-        if (bypassBiometriaActivo || !rostroDetectado) {
-          mDist.textContent = rostroDetectado ? `${distanciaMedidaCm} cm` : "55 cm";
+        if (bypassBiometriaActivo) {
+          mDist.textContent = rostroDetectado ? `${distanciaMedidaCm} cm` : "S/CAM";
           mDist.style.color = "var(--accent-cyan)";
           camPipBox.classList.remove("fuera-rango");
-          camPipTag.textContent = rostroDetectado ? "Biometría" : "Táctil";
+          camPipTag.textContent = "Táctil";
+          boxBlockDistancia.classList.remove("visible");
+          btnStart.disabled = false;
+          return;
+        }
+
+        if (!rostroDetectado) {
+          mDist.textContent = "-- cm";
+          mDist.style.color = "var(--accent-cyan)";
+          camPipBox.classList.remove("fuera-rango");
+          camPipTag.textContent = "Biometría";
           boxBlockDistancia.classList.remove("visible");
           btnStart.disabled = false;
           return;
@@ -828,7 +840,7 @@
 
           mpCamera = new Camera(videoEl, {
             onFrame: async () => {
-              if (!activo) {
+              if (!activo && !bypassBiometriaActivo) {
                 await fm.send({ image: videoEl });
               }
             },
@@ -897,7 +909,8 @@
             sigmaMs: payloadModulo.sigmaMs,
             precisionPct: payloadModulo.precisionPct,
             precipitaciones: payloadModulo.precipitaciones,
-            erroresConSignoMs: payloadModulo.erroresConSignoMs
+            erroresConSignoMs: payloadModulo.erroresConSignoMs,
+            registrosEnsayo: payloadModulo.registrosEnsayo
           },
           timestamp: new Date().toISOString()
         };
@@ -937,6 +950,7 @@
           sigma_ms: payloadModulo.sigmaMs,
           precision_pct: payloadModulo.precisionPct,
           errores_con_signo_ms: payloadModulo.erroresConSignoMs,
+          registros_ensayo: payloadModulo.registrosEnsayo,
           aprobado: registroEstandar.aprobado,
           biometria_capturada: Boolean(payloadModulo.biometria && payloadModulo.biometria.checkpointCapturado),
           metrica: registroEstandar.metrica
@@ -987,7 +1001,7 @@
         vehicle.style.left = `${Math.min(98, currentPct)}%`;
 
         if (elapsed > duracionTotalMsActual + 1500) {
-          registrarRespuesta(elapsed - duracionTotalMsActual);
+          registrarRespuesta(elapsed - duracionTotalMsActual, true);
           return;
         }
         animFrame = requestAnimationFrame(step);
@@ -1026,7 +1040,7 @@
         animFrame = requestAnimationFrame(step);
       }
 
-      function registrarRespuesta(diffConSigno) {
+      function registrarRespuesta(diffConSigno, esTimeoutSinRespuesta = false) {
         if (!activo) return;
         activo = false;
         cancelAnimationFrame(animFrame);
@@ -1036,12 +1050,21 @@
         const signedErr = Math.round(diffConSigno);
         erroresAbsMs.push(absErr);
         erroresConSignoMs.push(signedErr);
+        registrosEnsayo.push({
+          ensayo: ensayoActual,
+          fase,
+          errorConSignoMs: signedErr,
+          errorAbsMs: absErr,
+          estado: esTimeoutSinRespuesta ? "timeout_sin_respuesta" : "respondido"
+        });
 
-        if (signedErr < -140) {
+        if (!esTimeoutSinRespuesta && signedErr < -140) {
           precipitaciones++;
         }
 
-        const estadoTxt = signedErr < -140
+        const estadoTxt = esTimeoutSinRespuesta
+          ? `<span style="color:#ef4444;">Sin marca a tiempo (${signedErr >= 0 ? "+" : ""}${signedErr} ms)</span>`
+          : signedErr < -140
           ? `<span style="color:#f59e0b;">Anticipado (${signedErr} ms)</span>`
           : signedErr > 180
           ? `<span style="color:#ef4444;">Tardío (+${signedErr} ms)</span>`
@@ -1062,7 +1085,7 @@
         ultimoToqueTs = ahora;
 
         const elapsed = ahora - tInicio;
-        registrarRespuesta(elapsed - tCruceIdealMs);
+        registrarRespuesta(elapsed - tCruceIdealMs, false);
       }
 
       btnMarcar.addEventListener("pointerdown", procesarToqueMeta, { passive: false });
@@ -1080,6 +1103,7 @@
         ensayoActual = 0;
         erroresAbsMs = [];
         erroresConSignoMs = [];
+        registrosEnsayo = [];
         precipitaciones = 0;
 
         actualizarMetricas();
@@ -1111,7 +1135,8 @@
             sigma_ms: s.sigma,
             precision_pct: s.precision,
             precipitaciones,
-            errores_con_signo_ms: erroresConSignoMs
+            errores_con_signo_ms: erroresConSignoMs,
+            registros_ensayo: registrosEnsayo
           }, true);
 
           mostrarModal(
@@ -1143,6 +1168,7 @@
           precisionPct: s.precision,
           precipitaciones,
           erroresConSignoMs,
+          registrosEnsayo,
           distanciaCm: distanciaMedidaCm,
           biometria: {
             camaraActiva: camaraLista,

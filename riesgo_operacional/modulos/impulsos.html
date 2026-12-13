@@ -283,6 +283,34 @@
     .resultado-box.visible {
       display: block;
     }
+
+    .modal-ayuda {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 8, 16, 0.88);
+      backdrop-filter: blur(4px);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      z-index: 100;
+      padding: 16px;
+    }
+
+    .modal-ayuda.visible {
+      display: flex;
+    }
+
+    .modal-ayuda-card {
+      background: var(--card-bg);
+      border: 1px solid #1e3a6d;
+      border-radius: 14px;
+      padding: 18px;
+      max-width: 400px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
   </style>
 </head>
 <body>
@@ -337,6 +365,18 @@
       </div>
 
       <div id="boxResultadoFinal" class="resultado-box"></div>
+    </div>
+  </div>
+
+  <div id="modalAyuda" class="modal-ayuda" role="dialog" aria-modal="true" aria-labelledby="tituloAyuda">
+    <div class="modal-ayuda-card">
+      <div id="tituloAyuda" style="color: var(--accent-cyan); font-weight: 800; font-size: 0.92rem;">Instrucciones Go / No-Go (Cadencia Ágil)</div>
+      <div style="font-size: 0.78rem; color: #cbd5e1; line-height: 1.5;">
+        1. Toque la caja central (o pulse <b>ESPACIO</b>) lo más rápido posible cuando aparezca <b>VERDE (GO)</b>.<br>
+        2. <b>NO</b> toque ni pulse nada cuando aparezca <b>ROJO (NO-GO)</b>, incluso en la segunda etapa más rápida.<br>
+        3. Mantenga su rostro a una distancia aproximada de <b>45 a 65 cm</b> de la cámara.
+      </div>
+      <button type="button" class="btn-action-main" onclick="cerrarAyuda()">Entendido</button>
     </div>
   </div>
 
@@ -436,6 +476,7 @@
 
       let estado = {
         enCurso: false,
+        pausadoPorDistancia: false,
         ensayoActual: 0,
         tipoEstimulo: null,
         respondidoEnsayo: false,
@@ -449,6 +490,32 @@
         timerEspera: null,
         timerVentana: null
       };
+
+      let camaraInstancia = null;
+      let streamCamara = null;
+
+      function detenerCamaraDistancia() {
+        try {
+          if (camaraInstancia && typeof camaraInstancia.stop === "function") {
+            camaraInstancia.stop();
+          }
+        } catch (_e) {}
+        camaraInstancia = null;
+
+        const videoEl = document.getElementById("webcamVideo");
+        if (videoEl && videoEl.srcObject) {
+          try {
+            videoEl.srcObject.getTracks().forEach((t) => t.stop());
+          } catch (_e) {}
+          videoEl.srcObject = null;
+        }
+        if (streamCamara) {
+          try {
+            streamCamara.getTracks().forEach((t) => t.stop());
+          } catch (_e) {}
+          streamCamara = null;
+        }
+      }
 
       function esEtapaRapida(proximoNumeroEnsayo) {
         return proximoNumeroEnsayo > Math.floor(TOTAL_ENSAYOS / 2);
@@ -491,9 +558,27 @@
         estado.timerVentana = null;
       }
 
+      function aplicarCambioDistancia(distCm) {
+        estado.distanciaCm = distCm;
+        const fueraRango = (distCm < DIST_MIN_CM || distCm > DIST_MAX_CM);
+        const cambioBloqueo = (fueraRango !== estado.bloqueadoPorDistancia);
+        estado.bloqueadoPorDistancia = fueraRango;
+
+        if (estado.enCurso && cambioBloqueo) {
+          if (fueraRango) {
+            estado.pausadoPorDistancia = true;
+            limpiarTimers();
+          } else if (estado.pausadoPorDistancia) {
+            estado.pausadoPorDistancia = false;
+            programarSiguienteEnsayo();
+          }
+        }
+        actualizarUI();
+      }
+
       function programarSiguienteEnsayo() {
         limpiarTimers();
-        if (!estado.enCurso) return;
+        if (!estado.enCurso || estado.bloqueadoPorDistancia) return;
 
         if (estado.ensayoActual >= TOTAL_ENSAYOS) {
           finalizarTestGoNoGo();
@@ -522,11 +607,7 @@
         const ventanaMs = rapida ? VENTANA_RAPIDA_MS : VENTANA_BASE_MS;
 
         estado.timerEspera = setTimeout(() => {
-          if (!estado.enCurso) return;
-          if (estado.bloqueadoPorDistancia) {
-            programarSiguienteEnsayo();
-            return;
-          }
+          if (!estado.enCurso || estado.bloqueadoPorDistancia) return;
 
           estado.ensayoActual++;
           const tipo = secuencia[estado.ensayoActual - 1] || "GO";
@@ -546,7 +627,7 @@
           actualizarUI();
 
           estado.timerVentana = setTimeout(() => {
-            if (!estado.enCurso) return;
+            if (!estado.enCurso || estado.bloqueadoPorDistancia) return;
             if (!estado.respondidoEnsayo) {
               if (estado.tipoEstimulo === "GO") {
                 estado.omisiones++;
@@ -561,10 +642,12 @@
       }
 
       window.iniciarTestGoNoGo = function () {
+        if (estado.bloqueadoPorDistancia) return;
         limpiarTimers();
         secuencia = generarSecuenciaEstimulos(TOTAL_ENSAYOS);
         estado = {
           enCurso: true,
+          pausadoPorDistancia: false,
           ensayoActual: 0,
           tipoEstimulo: null,
           respondidoEnsayo: false,
@@ -612,6 +695,7 @@
       async function finalizarTestGoNoGo() {
         limpiarTimers();
         estado.enCurso = false;
+        estado.pausadoPorDistancia = false;
 
         const caja = document.getElementById("cajaAccion");
         const txt = document.getElementById("txtIndicador");
@@ -695,17 +779,18 @@
       }
 
       window.mostrarAyuda = function () {
-        alert(
-          "Instrucciones Go / No-Go (Cadencia Ágil):\n" +
-          "1. Toque la caja central (o pulse ESPACIO) lo más rápido posible cuando aparezca VERDE (GO).\n" +
-          "2. NO toque ni pulse nada cuando aparezca ROJO (NO-GO), incluso en la segunda etapa más rápida.\n" +
-          "3. Mantenga su rostro a una distancia aproximada de 45 a 65 cm de la cámara."
-        );
+        document.getElementById("modalAyuda").classList.add("visible");
+      };
+
+      window.cerrarAyuda = function () {
+        document.getElementById("modalAyuda").classList.remove("visible");
       };
 
       window.volverMenu = function () {
         limpiarTimers();
         estado.enCurso = false;
+        estado.pausadoPorDistancia = false;
+        detenerCamaraDistancia();
 
         const actualGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
         const sesionFinal = sessionId || actualGuardado.sessionId || localStorage.getItem("smk_ro_session") || "";
@@ -767,15 +852,13 @@
 
           faceMesh.onResults((results) => {
             const lm = results.multiFaceLandmarks && results.multiFaceLandmarks[0];
-            if (!lm || !lm[234] || !lm[454]) return;
-            const dx = lm[454].x - lm[234].x;
-            const dy = lm[454].y - lm[234].y;
-            const faceWidthNorm = Math.hypot(dx, dy);
-            if (faceWidthNorm > 0.02) {
-              const distCm = Math.max(20, Math.min(120, Math.round(14.3 / faceWidthNorm)));
-              estado.distanciaCm = distCm;
-              estado.bloqueadoPorDistancia = (distCm < DIST_MIN_CM || distCm > DIST_MAX_CM);
-              actualizarUI();
+            if (!lm || !lm[33] || !lm[263]) return;
+            const dx = lm[33].x - lm[263].x;
+            const dy = lm[33].y - lm[263].y;
+            const eyeDistNorm = Math.hypot(dx, dy);
+            if (eyeDistNorm > 0.01) {
+              const distCm = Math.max(20, Math.min(120, Math.round(9.5 / eyeDistNorm)));
+              aplicarCambioDistancia(distCm);
             }
           });
 
@@ -786,7 +869,9 @@
             width: 320,
             height: 240
           });
+          camaraInstancia = cam;
           await cam.start();
+          streamCamara = videoEl.srcObject || null;
         } catch (_err) {
           // Sin cámara no se bloquea la prueba
         }

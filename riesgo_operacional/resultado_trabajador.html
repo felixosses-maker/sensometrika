@@ -586,6 +586,26 @@
         return `${cuerpo}-${limpio.slice(-1)}`;
       }
 
+      function leerStorage(key) {
+        if (!key) return null;
+        try {
+          const l = localStorage.getItem(key);
+          if (l !== null && l !== "") return l;
+        } catch (_e) {}
+        try {
+          const s = sessionStorage.getItem(key);
+          if (s !== null && s !== "") return s;
+        } catch (_e) {}
+        return null;
+      }
+
+      function guardarStorage(key, val) {
+        if (!key) return;
+        const str = typeof val === "string" ? val : JSON.stringify(val);
+        try { localStorage.setItem(key, str); } catch (_e) {}
+        try { sessionStorage.setItem(key, str); } catch (_e) {}
+      }
+
       function parseJsonSafe(raw, fallback) {
         try {
           return raw ? JSON.parse(raw) : fallback;
@@ -645,17 +665,17 @@
         }
       });
 
-      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador"), {});
-      const empGuardada = parseJsonSafe(localStorage.getItem("smk_ro_empresa"), {})
-        || parseJsonSafe(localStorage.getItem("smk_ro_alcance_empresa"), {});
+      const trabGuardado = parseJsonSafe(leerStorage("smk_ro_trabajador"), {});
+      const empGuardada = parseJsonSafe(leerStorage("smk_ro_empresa"), {})
+        || parseJsonSafe(leerStorage("smk_ro_alcance_empresa"), {});
 
-      const rutParam = urlParams.get("rut") || trabGuardado.rut || localStorage.getItem("smk_ro_rut") || "";
+      const rutParam = urlParams.get("rut") || trabGuardado.rut || leerStorage("smk_ro_rut") || "";
       const cRut = limpiarRut(rutParam);
       const sessionId =
         urlParams.get("session") ||
         urlParams.get("invite_id") ||
         trabGuardado.sessionId ||
-        localStorage.getItem("smk_ro_session") ||
+        leerStorage("smk_ro_session") ||
         "SESION_RO_DEFAULT";
 
       const modeEfectivo = (urlParams.get("mode") || trabGuardado.mode || "b2b").trim();
@@ -668,13 +688,13 @@
       const maxModEfectivo = (urlParams.get("max_mod") || trabGuardado.max_mod || "").trim();
 
       const claveResultado = `smk_ro_resultado_trabajador_${sessionId}`;
-      let resumenSesion = parseJsonSafe(localStorage.getItem(claveResultado), null);
+      let resumenSesion = parseJsonSafe(leerStorage(claveResultado), null);
       if (resumenSesion && sessionId && resumenSesion.sessionId && resumenSesion.sessionId !== sessionId) {
         resumenSesion = null;
       }
 
-      const informeConsolidado = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_informe`), null)
-        || parseJsonSafe(localStorage.getItem("smk_ro_ultimo_informe"), null);
+      const informeConsolidado = parseJsonSafe(leerStorage(`smk_ro_${sessionId}_informe`), null)
+        || parseJsonSafe(leerStorage("smk_ro_ultimo_informe"), null);
       const tieneInformeListo = Boolean(
         (informeConsolidado && informeConsolidado.sessionId === sessionId && informeConsolidado.informeListo) ||
         (resumenSesion && resumenSesion.informeListo)
@@ -684,7 +704,7 @@
         (resumenSesion && resumenSesion.nombre) ||
         (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "") ||
         trabGuardado.nombre ||
-        localStorage.getItem("smk_ro_nombre") ||
+        leerStorage("smk_ro_nombre") ||
         "Trabajador Evaluado";
 
       const rutFormateado = formatearRut((resumenSesion && resumenSesion.rut) || rutParam);
@@ -693,7 +713,7 @@
         (resumenSesion && resumenSesion.cargo) ||
         urlParams.get("cargo") ||
         trabGuardado.cargo ||
-        localStorage.getItem("smk_ro_cargo") ||
+        leerStorage("smk_ro_cargo") ||
         "Perfil Operacional";
 
       const cargoSlug = resolverSlugCargo(cargoTrabajador);
@@ -704,7 +724,7 @@
         (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "") ||
         trabGuardado.empresa ||
         empGuardada.empresa ||
-        localStorage.getItem("smk_ro_empresa_nombre") ||
+        leerStorage("smk_ro_empresa_nombre") ||
         "Empresa Mandante";
 
       const correoApr = (
@@ -713,17 +733,17 @@
         trabGuardado.correoEncargado ||
         trabGuardado.correoApr ||
         empGuardada.correo ||
-        localStorage.getItem("smk_ro_correo_encargado") ||
+        leerStorage("smk_ro_correo_encargado") ||
         ""
       ).trim();
 
-      const resMap = parseJsonSafe(localStorage.getItem(`smk_ro_resultados_${sessionId}`), {});
+      const resMap = parseJsonSafe(leerStorage(`smk_ro_resultados_${sessionId}`), {});
 
       function leerModuloRO(id, clavesAlternas) {
         if (resMap && resMap[id] && typeof resMap[id] === "object") return resMap[id];
         const candidatos = [`smk_ro_${sessionId}_modulo_${id}`, ...(clavesAlternas || [])];
         for (const k of candidatos) {
-          const obj = parseJsonSafe(localStorage.getItem(k), null);
+          const obj = parseJsonSafe(leerStorage(k), null);
           if (obj && typeof obj === "object") return obj;
         }
         return null;
@@ -750,6 +770,28 @@
         return modulosAsignados.includes(modId);
       }
 
+      function resumirCuestionarioRO(obj) {
+        if (!obj) return "Cuestionario del cargo registrado.";
+        const prec = obj.puntaje ?? obj.efectividad;
+        const subs = obj.roSubescalas || (obj.dimensiones && obj.dimensiones.RO && obj.dimensiones.RO.subescalas) || null;
+        const partes = [];
+        if (prec != null && Number.isFinite(Number(prec))) {
+          partes.push(`Control / criterio: ${Math.round(Number(prec))} / 100 pts`);
+        }
+        if (subs && subs.presionPct != null && subs.entornoPct != null && subs.fatigaPct != null) {
+          partes.push(`RO (P:${subs.presionPct}% · E:${subs.entornoPct}% · F:${subs.fatigaPct}%)`);
+        }
+        if (obj.alertaConsistencia) {
+          const det = obj.detalleConsistencia || {};
+          const motivos = [];
+          if (det.respuestaPlana) motivos.push("respuesta plana");
+          if (det.falloControlLectura) motivos.push("control VC_03");
+          if (det.vc01Extremo || det.vc02Bajo) motivos.push("consistencia VC");
+          partes.push(motivos.length ? `Alerta: ${motivos.join(", ")}` : "Alerta de consistencia");
+        }
+        return partes.length ? partes.join(" · ") : (obj.metrica || "Cuestionario del cargo registrado.");
+      }
+
       function construirModulosRO() {
         const latReact = mReact && (mReact.promedioLatenciaMs ?? (mReact.metricas && mReact.metricas.promedioLatenciaMs));
         const omisReact = mReact && (mReact.omisiones ?? (mReact.metricas && mReact.metricas.omisiones) ?? 0);
@@ -764,13 +806,12 @@
         const precAnt = mAnt && (mAnt.puntaje ?? mAnt.efectividad ?? mAnt.precisionPct);
         const precEst = mEst && (mEst.puntaje ?? mEst.efectividad ?? mEst.precisionPct);
         const precImp = mImp && (mImp.puntaje ?? mImp.efectividad ?? mImp.precisionPct);
-        const precCuest = mCuest && (mCuest.puntaje ?? mCuest.efectividad);
 
         const items = [
           {
             codigo: "REACTIMETRO",
             nombre: "Reactímetro e Inhibición Operacional",
-            ejecutado: estaCompletado(mReact) || Boolean(cRut && localStorage.getItem(`sensometrika_reactimetro_${cRut}_${sessionId}`) === "true"),
+            ejecutado: estaCompletado(mReact) || Boolean(cRut && leerStorage(`sensometrika_reactimetro_${cRut}_${sessionId}`) === "true"),
             solicitado: estaSolicitado("reactimetro"),
             resumenEjecutado: latReact != null
               ? `Latencia promedio: ${Math.round(Number(latReact))} ms · Omisiones: ${omisReact} · Err. Amarillo: ${errAmarReact}`
@@ -782,7 +823,7 @@
           {
             codigo: "ANTICIPACION",
             nombre: "Anticipación de Trayectoria",
-            ejecutado: estaCompletado(mAnt) || Boolean(cRut && localStorage.getItem(`sensometrika_anticipacion_${cRut}_${sessionId}`) === "true"),
+            ejecutado: estaCompletado(mAnt) || Boolean(cRut && leerStorage(`sensometrika_anticipacion_${cRut}_${sessionId}`) === "true"),
             solicitado: estaSolicitado("anticipacion"),
             resumenEjecutado: (mAnt && mAnt.metrica) || (precAnt != null ? `Efectividad: ${Math.round(Number(precAnt))}%` : "Módulo de anticipación registrado."),
             focoSugerido: "Evaluar velocidad, distancia y márgenes de seguridad antes de cerrar maniobras."
@@ -790,7 +831,7 @@
           {
             codigo: "VIGILANCIA",
             nombre: "Vigilancia Sostenida y Fatiga (PVT)",
-            ejecutado: estaCompletado(mVig) || Boolean(cRut && localStorage.getItem(`sensometrika_vigilancia_${cRut}_${sessionId}`) === "true"),
+            ejecutado: estaCompletado(mVig) || Boolean(cRut && leerStorage(`sensometrika_vigilancia_${cRut}_${sessionId}`) === "true"),
             solicitado: estaSolicitado("vigilancia"),
             resumenEjecutado: latVig != null
               ? `RT medio: ${Math.round(Number(latVig))} ms · Lapsos (≥500 ms): ${lapsVig} · Anticip.: ${antVig}`
@@ -802,7 +843,7 @@
           {
             codigo: "PALANCAS",
             nombre: "Coordinación Bimanual / Palancas",
-            ejecutado: estaCompletado(mPal) || Boolean(cRut && localStorage.getItem(`sensometrika_palancas_${cRut}_${sessionId}`) === "true"),
+            ejecutado: estaCompletado(mPal) || Boolean(cRut && leerStorage(`sensometrika_palancas_${cRut}_${sessionId}`) === "true"),
             solicitado: estaSolicitado("palancas"),
             resumenEjecutado: (mPal && mPal.metrica) || (precPal != null ? `Efectividad: ${Math.round(Number(precPal))}%` : "Módulo bimanual registrado."),
             focoSugerido: "Sostener movimientos coordinados y progresivos en ambas manos."
@@ -810,7 +851,7 @@
           {
             codigo: "PUNTEO",
             nombre: "Precisión y Control Motriz (Punteo)",
-            ejecutado: estaCompletado(mPun) || Boolean(cRut && localStorage.getItem(`sensometrika_punteo_${cRut}_${sessionId}`) === "true"),
+            ejecutado: estaCompletado(mPun) || Boolean(cRut && leerStorage(`sensometrika_punteo_${cRut}_${sessionId}`) === "true"),
             solicitado: estaSolicitado("punteo"),
             resumenEjecutado: (mPun && mPun.metrica) || (precPun != null ? `Efectividad: ${Math.round(Number(precPun))}%` : "Módulo de precisión motriz registrado."),
             focoSugerido: "Priorizar precisión y estabilidad motriz sobre la velocidad."
@@ -818,7 +859,7 @@
           {
             codigo: "ESTEREOPSIS",
             nombre: "Estereopsis 3D y Profundidad",
-            ejecutado: estaCompletado(mEst) || Boolean(cRut && localStorage.getItem(`sensometrika_estereopsis_${cRut}_${sessionId}`) === "true"),
+            ejecutado: estaCompletado(mEst) || Boolean(cRut && leerStorage(`sensometrika_estereopsis_${cRut}_${sessionId}`) === "true"),
             solicitado: estaSolicitado("estereopsis"),
             resumenEjecutado: (mEst && mEst.metrica) || (precEst != null ? `Efectividad: ${Math.round(Number(precEst))}%` : "Módulo de percepción de profundidad registrado."),
             focoSugerido: "Verificar desniveles, alturas y distancias reales antes de operar."
@@ -826,7 +867,7 @@
           {
             codigo: "IMPULSOS",
             nombre: "Control de Impulsos (Go/No-Go)",
-            ejecutado: estaCompletado(mImp) || Boolean(cRut && localStorage.getItem(`sensometrika_impulsos_${cRut}_${sessionId}`) === "true"),
+            ejecutado: estaCompletado(mImp) || Boolean(cRut && leerStorage(`sensometrika_impulsos_${cRut}_${sessionId}`) === "true"),
             solicitado: estaSolicitado("impulsos"),
             resumenEjecutado: (mImp && mImp.metrica) || (precImp != null ? `Efectividad: ${Math.round(Number(precImp))}%` : "Módulo de control de impulsos registrado."),
             focoSugerido: "Contener respuestas precipitadas ante estímulos de no acción."
@@ -836,10 +877,10 @@
             nombre: "Cuestionario Factores Humanos y RO",
             ejecutado: estaCompletado(mCuest),
             solicitado: estaSolicitado("test_operacional"),
-            resumenEjecutado: precCuest != null
-              ? `Puntaje de criterio / control: ${Math.round(Number(precCuest))} / 100 pts${mCuest.alertaConsistencia ? " · Revisar consistencia" : ""}`
-              : (mCuest && mCuest.metrica) || "Cuestionario del cargo registrado.",
-            focoSugerido: "Mantener coherencia entre el criterio preventivo declarado y la ejecución en faena."
+            resumenEjecutado: resumirCuestionarioRO(mCuest),
+            focoSugerido: (mCuest && mCuest.alertaConsistencia)
+              ? "Leer con calma cada enunciado y evitar respuestas uniformes o apresuradas."
+              : "Mantener coherencia entre el criterio preventivo declarado y la ejecución en faena."
           }
         ];
 
@@ -953,10 +994,8 @@
         }
       };
 
-      try {
-        localStorage.setItem(claveResultado, JSON.stringify(payloadTrabajadorRO));
-        localStorage.setItem(`smk_ro_${sessionId}_resultado_trabajador`, JSON.stringify(payloadTrabajadorRO));
-      } catch (_e) {}
+      guardarStorage(claveResultado, payloadTrabajadorRO);
+      guardarStorage(`smk_ro_${sessionId}_resultado_trabajador`, payloadTrabajadorRO);
 
       document.getElementById("lblNombre").textContent = nombreTrabajador;
       document.getElementById("lblRut").textContent = rutFormateado;
@@ -1050,9 +1089,9 @@
       const modalSalida = document.getElementById("modalSalida");
       document.getElementById("btnSalirTurno").addEventListener("click", () => {
         try {
-          localStorage.setItem(`smk_ro_${sessionId}_cerrada`, "true");
+          guardarStorage(`smk_ro_${sessionId}_cerrada`, "true");
           if (cRut) {
-            localStorage.setItem(`smk_ro_${cRut}_${sessionId}_cerrada`, "true");
+            guardarStorage(`smk_ro_${cRut}_${sessionId}_cerrada`, "true");
           }
           if (localStorage.getItem("smk_ro_session") === sessionId) {
             localStorage.removeItem("smk_ro_session");
@@ -1071,26 +1110,31 @@
         }
       });
 
+      const tieneAlertaCuest = Boolean(mCuest && mCuest.alertaConsistencia);
       const claveVistaTelemetria = `smk_ro_resumen_visto_${sessionId}_${ejecutadosList.length}_${estadoBateria}`;
-      if (!localStorage.getItem(claveVistaTelemetria) && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-        localStorage.setItem(claveVistaTelemetria, new Date().toISOString());
-        window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
-          company_id: empresaTrabajador,
-          evaluator_id: correoApr || "RESUMEN_TRABAJADOR_RO",
-          evaluated_rut: rutFormateado,
-          evaluated_name: nombreTrabajador,
-          module_code: "RO_RESUMEN_TRABAJADOR_VISTO",
-          modality_code: "RIESGO_OPERACIONAL_B2B",
-          metrics: {
-            session_id: sessionId,
-            cargo: cargoTrabajador,
-            estado_bateria: estadoBateria,
-            modulos_completados: ejecutadosList.length,
-            promedio_consolidado_pct: efectividadGlobal
-          },
-          integrity_hash: "SHA256_RO_RESUMEN_TRABAJADOR_OK",
-          is_valid_test: true
-        }).catch(() => {});
+      if (!leerStorage(claveVistaTelemetria) && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+        guardarStorage(claveVistaTelemetria, new Date().toISOString());
+        try {
+          const p = window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresaTrabajador,
+            evaluator_id: correoApr || "RESUMEN_TRABAJADOR_RO",
+            evaluated_rut: rutFormateado,
+            evaluated_name: nombreTrabajador,
+            module_code: "RO_RESUMEN_TRABAJADOR_VISTO",
+            modality_code: "RIESGO_OPERACIONAL_B2B",
+            metrics: {
+              session_id: sessionId,
+              cargo: cargoTrabajador,
+              estado_bateria: estadoBateria,
+              modulos_completados: ejecutadosList.length,
+              promedio_consolidado_pct: efectividadGlobal,
+              alerta_consistencia_cuestionario: tieneAlertaCuest
+            },
+            integrity_hash: "SHA256_RO_RESUMEN_TRABAJADOR_OK",
+            is_valid_test: !tieneAlertaCuest
+          });
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } catch (_e) {}
       }
     })();
   </script>

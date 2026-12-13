@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>SENSOMETRIKA | Factores Humanos y Riesgo Operacional (RO)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../supabase-telemetry.js" defer></script>
   <style>
@@ -126,6 +127,24 @@
       font-size: 0.78rem;
       color: var(--text-secondary);
       line-height: 1.45;
+    }
+
+    .cp-status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: #070d17;
+      border: 1px solid #1e2d44;
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 0.68rem;
+      color: var(--text-secondary);
+    }
+
+    .cp-status-bar strong {
+      color: var(--accent-cyan);
     }
 
     .audio-toolbar {
@@ -381,6 +400,11 @@
         Instrumento estandarizado de factores humanos y control de riesgo operacional. Responda con honestidad según su desempeño habitual.
       </p>
 
+      <div class="cp-status-bar">
+        <span>Biometría de continuidad: <strong id="lblEstadoCp">Verificando CP2 / CP3...</strong></span>
+        <button type="button" id="btnCapturarCp2Manual" class="btn-detener-voz">📷 Registrar CP2</button>
+      </div>
+
       <div class="audio-toolbar">
         <label class="audio-toggle-label">
           <input type="checkbox" id="chkIncluirEscalaVoz" checked>
@@ -484,60 +508,164 @@
       const inviteIdParam = (params.get("invite_id") || trab.invite_id || "").trim();
       const sessionId = (params.get("session") || inviteIdParam || trab.sessionId || leerStorage("smk_ro_session") || "SESION_RO_DEFAULT").trim();
 
+      async function capturarFotoCamaraSilenciosa() {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          return { imagenDataUrl: null, estadoCamara: "NO_SOPORTADA" };
+        }
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+            audio: false
+          });
+          const video = document.createElement("video");
+          video.muted = true;
+          video.playsInline = true;
+          video.srcObject = stream;
+          await video.play();
+          await new Promise(resolve => setTimeout(resolve, 220));
+          const w = video.videoWidth || 320;
+          const h = video.videoHeight || 240;
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(video, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+          return { imagenDataUrl: dataUrl, estadoCamara: "OK" };
+        } catch (_err) {
+          return { imagenDataUrl: null, estadoCamara: "SIN_PERMISO_O_CAMARA" };
+        } finally {
+          if (stream) {
+            try { stream.getTracks().forEach(t => t.stop()); } catch (_e) {}
+          }
+        }
+      }
+
+      function guardarCheckpointRO(etapa, { imagenDataUrl = null, estadoCamara = "OK" } = {}) {
+        const keyEtapa = etapa === "cp2" ? "cp2" : "cp3";
+        const ahora = new Date().toLocaleString("es-CL", { hour12: false });
+        const payloadCp = {
+          imagen: imagenDataUrl || null,
+          timestamp: ahora,
+          checkpoint: keyEtapa,
+          estadoCamara,
+          completado: Boolean(imagenDataUrl)
+        };
+
+        const etapasKey = `smk_ro_biometria_3etapas_${sessionId}`;
+        const etapas = parseJsonSafe(leerStorage(etapasKey)) || {};
+        etapas[keyEtapa] = payloadCp;
+        guardarStorage(etapasKey, etapas);
+
+        guardarStorage(`smk_ro_${sessionId}_${keyEtapa}`, payloadCp);
+        if (cleanRut) {
+          guardarStorage(`sensometrika_${keyEtapa}_${cleanRut}_${sessionId}`, payloadCp);
+        }
+
+        const bioActual = parseJsonSafe(leerStorage("smk_ro_biometria")) || {};
+        bioActual[keyEtapa] = payloadCp;
+        bioActual.cp1 = bioActual.cp1 || etapas.cp1 || null;
+        bioActual.cp2 = etapas.cp2 || bioActual.cp2 || null;
+        bioActual.cp3 = etapas.cp3 || bioActual.cp3 || null;
+        bioActual.timestamp = ahora;
+        guardarStorage("smk_ro_biometria", bioActual);
+
+        actualizarEtiquetaCp();
+        return payloadCp;
+      }
+
+      function actualizarEtiquetaCp() {
+        const etapas = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
+        const bio = parseJsonSafe(leerStorage("smk_ro_biometria")) || {};
+        const cp2Ok = Boolean((etapas.cp2 && etapas.cp2.imagen) || (bio.cp2 && bio.cp2.imagen));
+        const cp3Ok = Boolean((etapas.cp3 && etapas.cp3.imagen) || (bio.cp3 && bio.cp3.imagen));
+        document.getElementById("lblEstadoCp").textContent =
+          `CP2: ${cp2Ok ? "Capturado ✓" : "Pendiente"} · CP3: ${cp3Ok ? "Capturado ✓" : "Al guardar"}`;
+      }
+
+      document.getElementById("btnCapturarCp2Manual").addEventListener("click", async () => {
+        const btn = document.getElementById("btnCapturarCp2Manual");
+        btn.disabled = true;
+        btn.textContent = "Capturando...";
+        const toma = await capturarFotoCamaraSilenciosa();
+        guardarCheckpointRO("cp2", toma);
+        btn.disabled = false;
+        btn.textContent = toma.imagenDataUrl ? "✓ CP2 Registrado" : "↻ Reintentar CP2";
+      });
+
       const PERFILES_RO = {
         conductor_forestal: { etiqueta: "Conductor Camión Forestal", items: [
-          { id: "RO_CF01", dim: "RO", rev: false, riesgo: true, texto: "En caminos ripiados o con polvo/curvas ciegas, mantengo velocidad alta si creo conocer bien el tramo." },
-          { id: "RO_CF02", dim: "RO", rev: true,  riesgo: false, texto: "En pendientes pronunciadas con carga pesada, priorizo el freno motor y un margen prudente antes que ganar minutos." },
-          { id: "RO_CF03", dim: "RO", rev: false, riesgo: true, texto: "Si pierdo ritmo por un vehículo lento o mal estado del camino, tiendo a forzar adelantamientos o frenadas." },
-          { id: "RO_CF04", dim: "RO", rev: true,  riesgo: false, texto: "Si percibo somnolencia o pesadez en ruta, aviso o detengo de forma segura antes de continuar." }
+          { id: "RO_CF01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "Cuando llevo atraso en la jornada o el turno, tiendo a conducir más rápido de lo recomendable." },
+          { id: "RO_CF02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "En pendientes pronunciadas con carga pesada, priorizo el freno motor y un margen prudente antes que ganar minutos." },
+          { id: "RO_CF03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "En caminos de ripio o polvo en suspensión, me cuesta bajar la velocidad si el tramo parece conocido." },
+          { id: "RO_CF04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Si la visibilidad en una curva ciega o zona de faena es baja, reduzco el ritmo y extremó la precaución." },
+          { id: "RO_CF05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Cuando un vehículo lento o una maniobra estrecha me hace perder ritmo, tiendo a forzar el paso." },
+          { id: "RO_CF06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Si siento pesadez o somnolencia al volante, busco detenerme en un lugar seguro antes de seguir." }
         ]},
         conductor_brigada: { etiqueta: "Conductor Camión Brigada", items: [
-          { id: "RO_CB01", dim: "RO", rev: false, riesgo: true, texto: "Ante una emergencia o alarma, la urgencia por llegar rápido me lleva a tomar curvas o desniveles más rápido de lo ideal." },
-          { id: "RO_CB02", dim: "RO", rev: true,  riesgo: false, texto: "Considero permanentemente el traslado de personal y el movimiento de carga/agua antes de maniobrar." },
-          { id: "RO_CB03", dim: "RO", rev: false, riesgo: true, texto: "Si el acceso o camino se estrecha o complica, puedo improvisar para no detener el avance." },
-          { id: "RO_CB04", dim: "RO", rev: true,  riesgo: false, texto: "Bajo humo, calor o turnos extensos, ajusto mi conducción para no comprometer la estabilidad de la unidad." }
+          { id: "RO_CB01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "Ante una emergencia o alarma, la urgencia por llegar rápido me lleva a tomar curvas más exigidas de lo ideal." },
+          { id: "RO_CB02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "Durante el traslado de brigadistas, mantengo una conducción controlada por sobre la rapidez del trayecto." },
+          { id: "RO_CB03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "Si el camino forestal es angosto o irregular, puedo arriesgarme a pasar antes de revisar bien el despeje." },
+          { id: "RO_CB04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Considero el peso y movimiento del agua y el equipo al frenar o girar en pendientes." },
+          { id: "RO_CB05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Cuando hay humo o poca visibilidad en ruta, tiendo a confiar en mi conocimiento del camino y avanzar igual." },
+          { id: "RO_CB06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Si el acceso se vuelve inseguro para la unidad, detengo o busco una vía alternativa antes de exponer al equipo." }
         ]},
         conductor_transporte: { etiqueta: "Conductor Transporte / Liviano", items: [
-          { id: "RO_TP01", dim: "RO", rev: false, riesgo: true, texto: "Cuando voy con retraso o llevo pasajeros a horario, siento presión por recuperar minutos acelerando." },
-          { id: "RO_TP02", dim: "RO", rev: true,  riesgo: false, texto: "Priorizo conducción suave, distancia prudente y respeto estricto de normas y prioridades en ruta." },
-          { id: "RO_TP03", dim: "RO", rev: false, riesgo: true, texto: "En tramos con neblina, lluvia, polvo o ripio, a veces me cuesta moderar el ritmo o esperar un punto seguro." },
-          { id: "RO_TP04", dim: "RO", rev: true,  riesgo: false, texto: "Si siento fatiga o desconcentración en trayecto, detengo o comunico antes de forzar el tramo." }
+          { id: "RO_TP01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "Cuando voy ajustado de horario, siento presión por recuperar tiempo acelerando más de la cuenta." },
+          { id: "RO_TP02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "Respeto siempre los límites de velocidad y distancias de seguridad, aun cuando haya apuro por llegar." },
+          { id: "RO_TP03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "Con lluvia, neblina o calzada resbaladiza, a veces me cuesta moderar lo suficiente la velocidad." },
+          { id: "RO_TP04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Cuando traslado pasajeros, evito maniobras bruscas y anticipo frenadas con mayor holgura." },
+          { id: "RO_TP05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Si la ruta presenta congestión o demoras, tiendo a impacientarme y tomar decisiones más apuradas." },
+          { id: "RO_TP06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Si noto cansancio o desconcentración en trayecto, hago una pausa o aviso antes de continuar." }
         ]},
         operador_cosecha: { etiqueta: "Operador Maquinaria Pesada / Cosecha", items: [
-          { id: "RO_OC01", dim: "RO", rev: false, riesgo: true, texto: "Para cumplir meta o ritmo de producción, acelero los ciclos de mandos aunque el terreno o visibilidad exijan calma." },
-          { id: "RO_OC02", dim: "RO", rev: true,  riesgo: false, texto: "Verifico perímetro, desniveles y estabilidad del equipo antes de girar o trabajar en zonas exigentes." },
-          { id: "RO_OC03", dim: "RO", rev: false, riesgo: true, texto: "Si cometo un error de cálculo o maniobra, tiendo a corregir rápido en vez de frenar y reordenar." },
-          { id: "RO_OC04", dim: "RO", rev: true,  riesgo: false, texto: "Ante vibración prolongada o cansancio, bajo el ritmo o pauso antes de perder precisión." }
+          { id: "RO_OC01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "Para cumplir la meta de producción, acelero los ciclos de trabajo aunque el entorno exija calma." },
+          { id: "RO_OC02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "Verifico la estabilidad del equipo y el desnivel del terreno antes de iniciar cada maniobra." },
+          { id: "RO_OC03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "En terrenos inclinados o irregulares, puedo descuidar la precisión por mantener el ritmo de avance." },
+          { id: "RO_OC04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Resguardo siempre el perímetro de seguridad y la visibilidad antes de girar o desplazar la máquina." },
+          { id: "RO_OC05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Si cometo un error de cálculo o enganche, tiendo a corregir rápido en vez de frenar y ordenar." },
+          { id: "RO_OC06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Ante vibración prolongada o fatiga acumulativa, bajo el ritmo o pauso antes de perder exactitud." }
         ]},
         operador_skidder: { etiqueta: "Operador Skidder / Maquinaria Incendio", items: [
-          { id: "RO_OS01", dim: "RO", rev: true,  riesgo: false, texto: "Mantengo resguardo estricto de zonas de seguridad, visibilidad y cercanía con personal durante la operación." },
-          { id: "RO_OS02", dim: "RO", rev: false, riesgo: true, texto: "Ante presión o avance rápido, puedo ingresar a zonas de mayor pendiente o riesgo para abrir paso." },
-          { id: "RO_OS03", dim: "RO", rev: false, riesgo: true, texto: "Si un enganche o maniobra no resulta a la primera, tiendo a forzar los mandos para sacarlo rápido." },
-          { id: "RO_OS04", dim: "RO", rev: true,  riesgo: false, texto: "Ante humo, calor o cansancio acumulado, repliego o solicito apoyo antes de perder control situacional." }
+          { id: "RO_OS01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "Ante la presión de abrir línea rápido, puedo forzar el equipo en zonas de mayor pendiente." },
+          { id: "RO_OS02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "Mantengo siempre distancia segura y contacto visual claro con el personal en tierra." },
+          { id: "RO_OS03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "Si una maniobra de arrastre o despeje se traba, tiendo a insistir con fuerza antes de replantearla." },
+          { id: "RO_OS04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Evalúo la inclinación y firmeza del suelo antes de ingresar a un sector complejo." },
+          { id: "RO_OS05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Con humo denso o cambio brusco del fuego, me cuesta frenar el avance si creo que falta poco." },
+          { id: "RO_OS06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Si siento calor extremo, fatiga o pérdida de referencia, repliego o pido apoyo a tiempo." }
         ]},
         supervisor_faena: { etiqueta: "Supervisor / Jefe de Faena", items: [
-          { id: "RO_SF01", dim: "RO", rev: true,  riesgo: false, texto: "Si detecto un riesgo real para el equipo, detengo o replanteo la maniobra sin ceder a la prisa." },
-          { id: "RO_SF02", dim: "RO", rev: false, riesgo: true, texto: "Ante presión por cumplir objetivos o tiempos, puedo sostener una operación aun cuando las condiciones se vuelven inciertas." },
-          { id: "RO_SF03", dim: "RO", rev: true,  riesgo: false, texto: "Exijo y aplico los protocolos de seguridad de forma pareja, sin excepciones por confianza o experiencia." },
-          { id: "RO_SF04", dim: "RO", rev: true,  riesgo: false, texto: "Observo activamente el cansancio del equipo y el mío para rotar o detener a tiempo." }
+          { id: "RO_SF01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "Ante presión por cumplir metas o plazos, puedo sostener una operación aunque el riesgo sea alto." },
+          { id: "RO_SF02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "Si detecto una condición insegura en terreno, detengo o modifico la faena sin dudar." },
+          { id: "RO_SF03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "Cuando el equipo va atrasado, tiendo a apurar transiciones o revisiones previas." },
+          { id: "RO_SF04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Aplico los controles de seguridad de forma pareja, sin excepciones por confianza o experiencia." },
+          { id: "RO_SF05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Si un problema operativo se repite, puedo normalizarlo para no frenar la continuidad de la faena." },
+          { id: "RO_SF06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Observo activamente el cansancio del equipo y el mío para rotar o detener antes de un incidente." }
         ]},
         jefe_brigada: { etiqueta: "Jefe de Brigada / Supervisión", items: [
-          { id: "RO_JB01", dim: "RO", rev: true,  riesgo: false, texto: "Aseguro que la cuadrilla tenga claridad de instrucción, EPP y vía de escape antes de actuar." },
-          { id: "RO_JB02", dim: "RO", rev: false, riesgo: true, texto: "En momentos de urgencia táctica, puedo adelantarme o empujar el avance sin revisar todos los riesgos." },
-          { id: "RO_JB03", dim: "RO", rev: false, riesgo: true, texto: "Si algo sale mal en la maniobra del grupo, me cuesta frenar un momento para reorganizar con calma." },
-          { id: "RO_JB04", dim: "RO", rev: true,  riesgo: false, texto: "Modero o detengo el ritmo cuando noto calor extremo, desorientación o fatiga en el equipo." }
+          { id: "RO_JB01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "En momentos de urgencia táctica, puedo adelantarme o empujar el avance sin revisar todos los riesgos." },
+          { id: "RO_JB02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "Verifico que la brigada tenga claro el plan, el EPP y la vía de escape antes de intervenir." },
+          { id: "RO_JB03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "Si el frente cambia rápidamente, me cuesta frenar un momento para reordenar a la cuadrilla." },
+          { id: "RO_JB04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Mantengo el control de la ubicación y seguridad del grupo durante todo el despliegue." },
+          { id: "RO_JB05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Ante la presión del incendio, puedo subestimar señales tempranas de cansancio en el grupo." },
+          { id: "RO_JB06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Ajusto o detengo el ritmo de trabajo cuando el calor, el humo o la fatiga comprometen al equipo." }
         ]},
         brigadista: { etiqueta: "Brigadista Forestal", items: [
-          { id: "RO_BR01", dim: "RO", rev: true,  riesgo: false, texto: "Sigo las instrucciones tácticas, uso el EPP completo y mantengo ubicadas rutas de escape y zonas seguras." },
-          { id: "RO_BR02", dim: "RO", rev: false, riesgo: true, texto: "En medio de una emergencia, a veces actúo por impulso o me adelanto sin confirmar la instrucción." },
-          { id: "RO_BR03", dim: "RO", rev: false, riesgo: true, texto: "Cuando siento agotamiento, mareo o golpe de calor, tiendo a seguir adelante para no quedar atrás." },
-          { id: "RO_BR04", dim: "RO", rev: true,  riesgo: false, texto: "Si cometo un fallo o pierdo referencia en terreno complejo, aviso de inmediato y mantengo la calma." }
+          { id: "RO_BR01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "En medio de una emergencia, a veces actúo por impulso sin esperar la instrucción completa." },
+          { id: "RO_BR02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "Mantengo siempre ubicadas las rutas de escape y zonas seguras durante la operación." },
+          { id: "RO_BR03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "En pendientes pronunciadas o terreno suelto, tiendo a apurar el paso para seguir el ritmo del grupo." },
+          { id: "RO_BR04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Uso el EPP completo y en buen estado en todo momento, sin omitir piezas por incomodidad." },
+          { id: "RO_BR05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Cuando siento agotamiento o mareo, tiendo a seguir adelante para no quedar atrás." },
+          { id: "RO_BR06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Si pierdo orientación o noto un riesgo nuevo, aviso de inmediato y mantengo la calma." }
         ]},
         motosierrista: { etiqueta: "Motosierrista de Incendio", items: [
-          { id: "RO_MS01", dim: "RO", rev: true,  riesgo: false, texto: "Respeto distancias de seguridad, postura firme y zonas libres antes de iniciar o rematar cualquier corte." },
-          { id: "RO_MS02", dim: "RO", rev: false, riesgo: true, texto: "Cuando necesito avanzar rápido o hay presión operativa, puedo forzar el corte o trabajar más apurado." },
-          { id: "RO_MS03", dim: "RO", rev: false, riesgo: true, texto: "Por la vibración, el ruido y el esfuerzo del corte, noto que pierdo pulso o concentración con las horas." },
-          { id: "RO_MS04", dim: "RO", rev: true,  riesgo: false, texto: "Ante tensión de madera, rebote o cambio brusco del entorno, detengo el corte y revalúo de inmediato." }
+          { id: "RO_MS01", dim: "RO", sub: "presion", rev: false, riesgo: true,  texto: "Cuando necesito avanzar rápido, puedo apurar los cortes más de lo recomendable." },
+          { id: "RO_MS02", dim: "RO", sub: "presion", rev: true,  riesgo: false, texto: "Reviso la postura, el apoyo de pies y la zona libre antes de iniciar cada corte." },
+          { id: "RO_MS03", dim: "RO", sub: "entorno", rev: false, riesgo: true,  texto: "En madera bajo tensión o ramas trabadas, tiendo a forzar el corte para liberarlo rápido." },
+          { id: "RO_MS04", dim: "RO", sub: "entorno", rev: true,  riesgo: false, texto: "Respeto estrictamente las distancias de seguridad respecto a otras personas y equipos." },
+          { id: "RO_MS05", dim: "RO", sub: "fatiga",  rev: false, riesgo: true,  texto: "Con el cansancio de las horas, noto que me cuesta mantener el mismo pulso y precisión." },
+          { id: "RO_MS06", dim: "RO", sub: "fatiga",  rev: true,  riesgo: false, texto: "Ante un rebote, cambio de viento o condición inestable, detengo la motosierra y revalúo." }
         ]}
       };
 
@@ -552,7 +680,8 @@
         { id: "D4_01", dim: "D4", rev: true,  riesgo: false, texto: "Respeto los procedimientos y medidas de seguridad incluso sin supervisión directa." },
         { id: "D4_02", dim: "D4", rev: false, riesgo: true,  texto: "Cuando una regla o paso previo parece lento o engorroso, a veces tomo atajos para avanzar más rápido." },
         { id: "VC_01", dim: "VC", rev: false, riesgo: false, texto: "Jamás siento cansancio, apuro ni distracción en ninguna jornada laboral bajo ninguna circunstancia." },
-        { id: "VC_02", dim: "VC", rev: true,  riesgo: false, texto: "Respondo a este cuestionario manteniendo atención en cada enunciado y no marcando al azar." }
+        { id: "VC_02", dim: "VC", rev: true,  riesgo: false, texto: "Respondo a este cuestionario manteniendo atención en cada enunciado y no marcando al azar." },
+        { id: "VC_03", dim: "VC", rev: false, riesgo: false, controlVal: 2, texto: "Control de lectura: para verificar su atención en esta fila, marque el número 2." }
       ];
 
       function resolverPerfilRO(raw) {
@@ -600,7 +729,10 @@
       const urlMenuDestino = `${new URL("../ro_menu.html", window.location.href).href}${qsComun}`;
       const urlResultadoDestino = `${new URL("../resultado_trabajador.html", window.location.href).href}${qsComun}`;
 
-      document.getElementById("btnVolverMenu").href = urlMenuDestino;
+      const btnVolverMenu = document.getElementById("btnVolverMenu");
+      btnVolverMenu.href = urlMenuDestino;
+      btnVolverMenu.addEventListener("click", () => detenerVoz());
+
       document.getElementById("btnIrResultadoTrabajador").href = urlResultadoDestino;
 
       const soportaVoz = typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
@@ -629,8 +761,8 @@
         { titulo: "Parte B · Regulación ante Estrés y Errores (D2)", filtro: i => i.dim === "D2" },
         { titulo: "Parte C · Fatiga y Distracción (D3)", filtro: i => i.dim === "D3" },
         { titulo: "Parte D · Disciplina y Apego a Normas (D4)", filtro: i => i.dim === "D4" },
-        { titulo: "Parte E · Consistencia de Respuesta (VC)", filtro: i => i.dim === "VC" },
-        { titulo: `Parte F · Riesgo Operacional del Cargo (${perfilCfg.etiqueta})`, filtro: i => i.dim === "RO" }
+        { titulo: "Parte E · Consistencia y Control de Respuesta (VC)", filtro: i => i.dim === "VC" },
+        { titulo: `Parte F · Riesgo Operacional del Cargo (${perfilCfg.etiqueta} · 6 Ítems)`, filtro: i => i.dim === "RO" }
       ];
 
       formEl.innerHTML = secciones.map(sec => `
@@ -693,11 +825,14 @@
         actualizarProgreso();
       });
 
-      function promDim(dim) {
-        const lista = todosItems.filter(i => i.dim === dim);
+      function promLista(lista) {
         if (!lista.length) return 0;
         const sum = lista.reduce((acc, it) => acc + (it.rev ? (6 - respuestas[it.id]) : respuestas[it.id]), 0);
         return Number((sum / lista.length).toFixed(2));
+      }
+
+      function promDim(dim) {
+        return promLista(todosItems.filter(i => i.dim === dim));
       }
 
       function aPctEscala5(prom) {
@@ -718,6 +853,9 @@
           return;
         }
 
+        const tomaCp3 = await capturarFotoCamaraSilenciosa();
+        guardarCheckpointRO("cp3", tomaCp3);
+
         const d1 = promDim("D1");
         const d2 = promDim("D2");
         const d3 = promDim("D3");
@@ -725,11 +863,28 @@
         const vc = promDim("VC");
         const ro = promDim("RO");
 
+        const itemsRoPerfil = perfilCfg.items;
+        const roPresionProm = promLista(itemsRoPerfil.filter(i => i.sub === "presion"));
+        const roEntornoProm = promLista(itemsRoPerfil.filter(i => i.sub === "entorno"));
+        const roFatigaProm = promLista(itemsRoPerfil.filter(i => i.sub === "fatiga"));
+
+        const roPresionPct = aPctEscala5(roPresionProm);
+        const roEntornoPct = aPctEscala5(roEntornoProm);
+        const roFatigaPct = aPctEscala5(roFatigaProm);
+
         const itemsRiesgo = todosItems.filter(i => i.riesgo || i.dim === "RO");
         const propProm = itemsRiesgo.reduce((acc, it) => acc + (it.rev ? (6 - respuestas[it.id]) : respuestas[it.id]), 0) / itemsRiesgo.length;
         const propensionPct = Math.round(((propProm - 1) / 4) * 100);
         const puntajeCriterioPct = Math.max(0, Math.min(100, 100 - propensionPct));
-        const alertaConsistencia = Number(respuestas["VC_01"] || 0) >= 4 || Number(respuestas["VC_02"] || 0) <= 2;
+
+        const valoresRespondidos = todosItems.map(it => Number(respuestas[it.id]));
+        const respuestaPlana = valoresRespondidos.every(v => v === valoresRespondidos[0]);
+        const falloControlLectura = Number(respuestas["VC_03"] || 0) !== 2;
+        const alertaConsistencia =
+          Number(respuestas["VC_01"] || 0) >= 4 ||
+          Number(respuestas["VC_02"] || 0) <= 2 ||
+          falloControlLectura ||
+          respuestaPlana;
 
         const dimensionesNormalizadas = {
           d1, d2, d3, d4, vc, ro,
@@ -738,7 +893,15 @@
           D3: { promedio: d3, score: aPctEscala5(d3) },
           D4: { promedio: d4, score: aPctEscala5(d4) },
           VC: { promedio: vc, score: aPctEscala5(vc) },
-          RO: { promedio: ro, score: aPctEscala5(ro) }
+          RO: {
+            promedio: ro,
+            score: aPctEscala5(ro),
+            subescalas: {
+              presionPct: roPresionPct,
+              entornoPct: roEntornoPct,
+              fatigaPct: roFatigaPct
+            }
+          }
         };
 
         const payload = {
@@ -754,10 +917,21 @@
           puntaje: puntajeCriterioPct,
           efectividad: puntajeCriterioPct,
           propensionRiesgoPct: propensionPct,
+          roSubescalas: {
+            presionPct: roPresionPct,
+            entornoPct: roEntornoPct,
+            fatigaPct: roFatigaPct
+          },
           alertaConsistencia,
+          detalleConsistencia: {
+            vc01Extremo: Number(respuestas["VC_01"] || 0) >= 4,
+            vc02Bajo: Number(respuestas["VC_02"] || 0) <= 2,
+            falloControlLectura,
+            respuestaPlana
+          },
           dimensiones: dimensionesNormalizadas,
           respuestas,
-          metrica: `Criterio: ${puntajeCriterioPct}% · Propensión: ${propensionPct}% · D1:${d1} D2:${d2} D3:${d3} D4:${d4} RO:${ro}`,
+          metrica: `Criterio: ${puntajeCriterioPct}% · Propensión: ${propensionPct}% · RO:${ro} (P:${roPresionPct}% E:${roEntornoPct}% F:${roFatigaPct}%)`,
           timestamp: Date.now()
         };
 
@@ -793,6 +967,9 @@
               efectividad: puntajeCriterioPct,
               puntaje_criterio_pct: puntajeCriterioPct,
               propension_riesgo_pct: propensionPct,
+              ro_presion_pct: roPresionPct,
+              ro_entorno_pct: roEntornoPct,
+              ro_fatiga_pct: roFatigaPct,
               alerta_consistencia: alertaConsistencia,
               dimensiones: dimensionesNormalizadas,
               metrica: payload.metrica
@@ -806,6 +983,17 @@
       });
 
       actualizarProgreso();
+      actualizarEtiquetaCp();
+
+      (async () => {
+        const etapasPrevias = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
+        const bioPrevia = parseJsonSafe(leerStorage("smk_ro_biometria")) || {};
+        const yaTieneCp2 = Boolean((etapasPrevias.cp2 && etapasPrevias.cp2.imagen) || (bioPrevia.cp2 && bioPrevia.cp2.imagen));
+        if (!yaTieneCp2) {
+          const tomaCp2 = await capturarFotoCamaraSilenciosa();
+          guardarCheckpointRO("cp2", tomaCp2);
+        }
+      })();
     })();
   </script>
 </body>

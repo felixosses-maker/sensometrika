@@ -883,14 +883,14 @@
 
   <script>
     (function () {
-      function escaparHtml(str) {
-        return String(str || "")
-          .replace(/&/g, "\u0026amp;")
-          .replace(/</g, "\u0026lt;")
-          .replace(/>/g, "\u0026gt;")
-          .replace(/"/g, "\u0026quot;")
-          .replace(/'/g, "\u0026#39;");
-      }
+ function escaparHtml(str) {
+  return String(str || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
 
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
@@ -915,6 +915,26 @@
         try { return JSON.parse(raw); } catch (_e) { return null; }
       }
 
+      function leerStorage(key) {
+        if (!key) return null;
+        try {
+          const l = localStorage.getItem(key);
+          if (l !== null && l !== "") return l;
+        } catch (_e) {}
+        try {
+          const s = sessionStorage.getItem(key);
+          if (s !== null && s !== "") return s;
+        } catch (_e) {}
+        return null;
+      }
+
+      function guardarStorage(key, val) {
+        if (!key) return;
+        const str = typeof val === "string" ? val : JSON.stringify(val);
+        try { localStorage.setItem(key, str); } catch (_e) {}
+        try { sessionStorage.setItem(key, str); } catch (_e) {}
+      }
+
       function normalizarTexto(str) {
         return String(str || "")
           .toLowerCase()
@@ -922,6 +942,10 @@
           .replace(/[\u0300-\u036f]/g, "")
           .replace(/^\d+\.\s*/, "")
           .trim();
+      }
+
+      function limpiarRut(val) {
+        return String(val || "").replace(/[^0-9Kk]/g, "").toUpperCase();
       }
 
       const CATALOGO_CARGOS = {
@@ -1053,31 +1077,31 @@
       const esModoInvite = (urlParams.get("mode") || "").toLowerCase() === "invite" || Boolean(urlParams.get("invite_id"));
       const inviteIdParam = urlParams.get("invite_id") || "";
 
-      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
-      const bioGuardada = parseJsonSafe(localStorage.getItem("smk_ro_biometria")) || {};
-      const empGuardada = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || {};
-      const alcanceGuardado = parseJsonSafe(localStorage.getItem("smk_ro_alcance_empresa")) || {};
+      const trabGuardado = parseJsonSafe(leerStorage("smk_ro_trabajador")) || {};
+      const bioGuardada = parseJsonSafe(leerStorage("smk_ro_biometria")) || {};
+      const empGuardada = parseJsonSafe(leerStorage("smk_ro_empresa")) || {};
+      const alcanceGuardado = parseJsonSafe(leerStorage("smk_ro_alcance_empresa")) || {};
 
       const nombre = decodeURIComponent(
         urlParams.get("nombre")
         || urlParams.get("trabajador")
         || trabGuardado.nombre
-        || localStorage.getItem("smk_ro_nombre")
+        || leerStorage("smk_ro_nombre")
         || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado Operacional")
       );
       const rut = decodeURIComponent(
         urlParams.get("rut")
         || trabGuardado.rut
-        || localStorage.getItem("smk_ro_rut")
+        || leerStorage("smk_ro_rut")
         || "No Informado"
       );
-      const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
+      const cleanRut = limpiarRut(rut);
       const empresa = decodeURIComponent(
         urlParams.get("empresa")
         || trabGuardado.empresa
         || empGuardada.empresa
         || alcanceGuardado.empresa
-        || localStorage.getItem("smk_ro_empresa_nombre")
+        || leerStorage("smk_ro_empresa_nombre")
         || "Empresa Mandante"
       );
       const rutEmpresa = (
@@ -1102,13 +1126,15 @@
         urlParams.get("session")
         || inviteIdParam
         || trabGuardado.sessionId
-        || localStorage.getItem("smk_ro_session")
+        || leerStorage("smk_ro_session")
         || `SESION_RO_${cleanRut || "GENERAL"}`
       ).trim();
 
+      const etapasGuardadas = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
+
       const rawCargo = urlParams.get("cargo")
         || trabGuardado.cargo
-        || localStorage.getItem("smk_ro_cargo")
+        || leerStorage("smk_ro_cargo")
         || "conductor_forestal";
       const cargoSlug = resolverCargoSlug(rawCargo);
       const cfgCargo = CATALOGO_CARGOS[cargoSlug] || CATALOGO_CARGOS.conductor_forestal;
@@ -1122,36 +1148,36 @@
         || empGuardada.correo
         || alcanceGuardado.correoApr
         || alcanceGuardado.correo
-        || localStorage.getItem("smk_ro_correo_encargado")
+        || leerStorage("smk_ro_correo_encargado")
         || ""
       ).trim();
 
       let latenciaEquipoMs = (() => {
         const qLat = parseInt(urlParams.get("latenciaMs") || "0", 10);
         if (qLat > 0) return qLat;
-        const sLat = parseInt(localStorage.getItem(`smk_ro_${sessionId}_latencia_ms`) || "0", 10);
+        const sLat = parseInt(leerStorage(`smk_ro_${sessionId}_latencia_ms`) || "0", 10);
         if (sLat > 0) return sLat;
         return parseInt(trabGuardado.latenciaEquipoMs || "0", 10) || 0;
       })();
 
       const folioKey = `smk_ro_folio_${cleanRut || "SINRUT"}_${sessionId}`;
-      let folio = localStorage.getItem(folioKey);
+      let folio = leerStorage(folioKey);
       if (!folio) {
         const baseNum = Math.abs(Array.from(`${cleanRut}|${sessionId}`).reduce((acc, ch) => ((acc << 5) - acc) + ch.charCodeAt(0), 0)) % 900000 + 100000;
         folio = `SMK-RO-${baseNum}`;
-        localStorage.setItem(folioKey, folio);
+        guardarStorage(folioKey, folio);
       }
 
       const fechaEmisionKey = `smk_ro_emision_${folio}`;
-      let fechaEmisionStr = localStorage.getItem(fechaEmisionKey);
+      let fechaEmisionStr = leerStorage(fechaEmisionKey);
       if (!fechaEmisionStr) {
         fechaEmisionStr = new Date().toLocaleString("es-CL", { hour12: false });
-        localStorage.setItem(fechaEmisionKey, fechaEmisionStr);
+        guardarStorage(fechaEmisionKey, fechaEmisionStr);
       }
 
       let sesionCerradaFlag = Boolean(
         urlParams.get("cerrada") === "1"
-        || localStorage.getItem(`smk_ro_${sessionId}_cerrada`) === "true"
+        || leerStorage(`smk_ro_${sessionId}_cerrada`) === "true"
       );
 
       let datosRemotosSupabase = {
@@ -1160,6 +1186,17 @@
         firma: null,
         latenciaMs: 0,
         cerrada: false
+      };
+
+      let estadoPublicacionActual = {
+        informeFinalizadoYListo: false,
+        folio,
+        estadoResumenCorto: "SIN EVALUACIÓN",
+        catFinalEtiqueta: "SIN EVALUACIÓN",
+        pctAptitudFinal: null,
+        pctRiesgoFinal: null,
+        vigenciaMeses: 6,
+        hashHex: "SHA256-PENDIENTE"
       };
 
       function normalizarImagenValida(val) {
@@ -1185,9 +1222,13 @@
         }
         if (typeof item === "object") {
           const img = normalizarImagenValida(item);
-          if (!img) return null;
           const horaReal = item.timestamp || item.fecha || item.ts || item.hora || item.created_at || "";
-          return { img, ts: horaReal || `CP${num} · Verificado` };
+          if (img) {
+            return { img, ts: horaReal || `CP${num} · Verificado` };
+          }
+          if (horaReal || item.estadoCamara || item.completado) {
+            return { img: "", ts: horaReal || `CP${num} · ${item.estadoCamara || "Registrado"}` };
+          }
         }
         return null;
       }
@@ -1196,11 +1237,14 @@
         const hito = `cp${num}`;
         const candidatos = [
           datosRemotosSupabase.checkpoints[hito],
-          parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_${hito}`)),
-          parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_checkpoint_${num}`)),
-          parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_cp_${num}`)),
-          cleanRut ? parseJsonSafe(localStorage.getItem(`smk_ro_${cleanRut}_${sessionId}_${hito}`)) : null,
-          cleanRut ? parseJsonSafe(localStorage.getItem(`smk_ro_${cleanRut}_${hito}`)) : null,
+          etapasGuardadas?.[hito],
+          etapasGuardadas?.[hito.toUpperCase()],
+          parseJsonSafe(leerStorage(`smk_ro_${sessionId}_${hito}`)),
+          parseJsonSafe(leerStorage(`smk_ro_${sessionId}_checkpoint_${num}`)),
+          parseJsonSafe(leerStorage(`smk_ro_${sessionId}_cp_${num}`)),
+          cleanRut ? parseJsonSafe(leerStorage(`sensometrika_${hito}_${cleanRut}_${sessionId}`)) : null,
+          cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_${sessionId}_${hito}`)) : null,
+          cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_${hito}`)) : null,
           bioGuardada?.[hito],
           bioGuardada?.[hito.toUpperCase()],
           bioGuardada?.checkpoints?.[hito],
@@ -1221,13 +1265,69 @@
         return null;
       }
 
+      async function capturarFotoCamaraSilenciosa() {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          return { imagenDataUrl: null, estadoCamara: "NO_SOPORTADA" };
+        }
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+            audio: false
+          });
+          const video = document.createElement("video");
+          video.muted = true;
+          video.playsInline = true;
+          video.srcObject = stream;
+          await video.play();
+          await new Promise(resolve => setTimeout(resolve, 220));
+          const w = video.videoWidth || 320;
+          const h = video.videoHeight || 240;
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(video, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+          return { imagenDataUrl: dataUrl, estadoCamara: "OK" };
+        } catch (_err) {
+          return { imagenDataUrl: null, estadoCamara: "SIN_PERMISO_O_CAMARA" };
+        } finally {
+          if (stream) {
+            try { stream.getTracks().forEach(t => t.stop()); } catch (_e) {}
+          }
+        }
+      }
+
+      function guardarCheckpointEnInforme(etapa, { imagenDataUrl = null, estadoCamara = "OK" } = {}) {
+        const keyEtapa = etapa === "cp2" ? "cp2" : "cp3";
+        const ahora = new Date().toLocaleString("es-CL", { hour12: false });
+        const payloadCp = {
+          imagen: imagenDataUrl || null,
+          timestamp: ahora,
+          checkpoint: keyEtapa,
+          estadoCamara,
+          completado: Boolean(imagenDataUrl)
+        };
+        etapasGuardadas[keyEtapa] = payloadCp;
+        guardarStorage(`smk_ro_biometria_3etapas_${sessionId}`, etapasGuardadas);
+        guardarStorage(`smk_ro_${sessionId}_${keyEtapa}`, payloadCp);
+        if (cleanRut) {
+          guardarStorage(`sensometrika_${keyEtapa}_${cleanRut}_${sessionId}`, payloadCp);
+        }
+        bioGuardada[keyEtapa] = payloadCp;
+        bioGuardada.timestamp = ahora;
+        guardarStorage("smk_ro_biometria", bioGuardada);
+        return payloadCp;
+      }
+
       function buscarFirmaRO() {
         const candidatos = [
           datosRemotosSupabase.firma,
-          localStorage.getItem(`smk_ro_${sessionId}_firma`),
-          parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_firma`)),
-          cleanRut ? localStorage.getItem(`smk_ro_${cleanRut}_${sessionId}_firma`) : null,
-          cleanRut ? localStorage.getItem(`smk_ro_${cleanRut}_firma`) : null,
+          leerStorage(`smk_ro_${sessionId}_firma`),
+          parseJsonSafe(leerStorage(`smk_ro_${sessionId}_firma`)),
+          cleanRut ? leerStorage(`smk_ro_${cleanRut}_${sessionId}_firma`) : null,
+          cleanRut ? leerStorage(`smk_ro_${cleanRut}_firma`) : null,
           bioGuardada?.firma,
           bioGuardada?.firmaDataUrl,
           trabGuardado?.firma
@@ -1278,37 +1378,35 @@
         }
 
         try {
-          const query = client
+          const resp = await client
             .from("evaluaciones_pro_b2b")
             .select("*")
-            .order("id", { ascending: true })
+            .order("id", { ascending: false })
             .limit(300);
-
-          const resp = cleanRut
-            ? await query.eq("evaluated_rut", cleanRut)
-            : await query;
 
           if (resp && resp.error) {
             if (syncEl) syncEl.textContent = "Error al consultar nube (usando caché local)";
             return { ok: false, huboCambios: false };
           }
 
-          const filas = resp && resp.data;
-          if (!Array.isArray(filas) || filas.length === 0) {
+          const allFilas = Array.isArray(resp && resp.data) ? resp.data.slice().reverse() : [];
+          const filas = allFilas.filter((f) => {
+            const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
+            const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
+            const rRutClean = limpiarRut(f.evaluated_rut || m.evaluated_rut || "");
+            const matchSes = Boolean(sessionId && rSes === sessionId);
+            const matchRut = Boolean(cleanRut && rRutClean === cleanRut);
+            return matchSes || matchRut;
+          });
+
+          if (!filas.length) {
             if (syncEl) syncEl.textContent = "Sin registros remotos adicionales";
             return { ok: true, huboCambios: false };
           }
 
-          const filasSesion = filas.filter((f) => {
-            const m = f.metrics || {};
-            const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
-            return !rSes || rSes === sessionId;
-          });
-
-          const fuente = filasSesion.length > 0 ? filasSesion : filas;
           let huboCambios = false;
 
-          fuente.forEach((f) => {
+          filas.forEach((f) => {
             const modCode = String(f.module_code || "").toUpperCase();
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
             const tsStr = f.created_at ? new Date(f.created_at).toLocaleTimeString("es-CL", { hour12: false }) : "";
@@ -1365,6 +1463,7 @@
             if (modSlug) {
               datosRemotosSupabase.modulos[modSlug] = {
                 ...m,
+                alertaConsistencia: m.alertaConsistencia ?? m.alerta_consistencia ?? (f.is_valid_test === false),
                 completado: true,
                 estado: "completado",
                 origen: "supabase"
@@ -1441,7 +1540,7 @@
 
         document.getElementById("metaBioResumen").textContent = `${cpsCapturados} / 3 Checkpoints${firmaImg ? " + Firma" : " (Sin firma)"}`;
 
-        const resMap = parseJsonSafe(localStorage.getItem(`smk_ro_resultados_${sessionId}`)) || {};
+        const resMap = parseJsonSafe(leerStorage(`smk_ro_resultados_${sessionId}`)) || {};
 
         function leerModuloRO(modId) {
           if (resMap && resMap[modId] && typeof resMap[modId] === "object") return resMap[modId];
@@ -1456,7 +1555,7 @@
           ].filter(Boolean);
 
           for (const k of claves) {
-            const obj = parseJsonSafe(localStorage.getItem(k));
+            const obj = parseJsonSafe(leerStorage(k));
             if (obj && typeof obj === "object") return obj;
           }
           return null;
@@ -1466,7 +1565,7 @@
           if (data && (data.completado === true || data.estado === "completado" || data.estado === "EJECUTADO" || data.origen === "supabase")) {
             return true;
           }
-          if (cleanRut && localStorage.getItem(`sensometrika_${modId}_${cleanRut}_${sessionId}`) === "true") {
+          if (cleanRut && leerStorage(`sensometrika_${modId}_${cleanRut}_${sessionId}`) === "true") {
             return true;
           }
           return false;
@@ -1610,9 +1709,6 @@
           const aportePonderado = typeof rendimientoPct === "number"
             ? Math.round(((rendimientoPct * pesoCargo) / 100) * 10) / 10
             : 0;
-          const aporteRiesgo = typeof rendimientoPct === "number"
-            ? Math.round((((100 - rendimientoPct) * pesoCargo) / 100) * 10) / 10
-            : 0;
 
           const aprobadoFlag = typeof m.aprobado === "boolean" ? m.aprobado : true;
           const alerta = Boolean(tieneRegistroReal) && (!aprobadoFlag || erroresNum > 3 || Boolean(m.alertaConsistencia) || (typeof rendimientoPct === "number" && rendimientoPct < 70));
@@ -1628,7 +1724,6 @@
             tieneRegistroReal,
             rendimientoPct,
             aportePonderado,
-            aporteRiesgo,
             principal,
             estabilidad: `${estabilidad} · Err: ${erroresTxt}`,
             errores: erroresTxt,
@@ -1747,6 +1842,7 @@
         const modTest = mapaModulos.test_operacional;
         const testRaw = modTest?.raw || null;
         const dimsObj = (testRaw && testRaw.dimensiones && typeof testRaw.dimensiones === "object") ? testRaw.dimensiones : null;
+        const roSubs = (testRaw && (testRaw.roSubescalas || (dimsObj && dimsObj.RO && dimsObj.RO.subescalas))) || null;
 
         function extraerScoreDimRO(dimKey) {
           if (!dimsObj || !dimsObj[dimKey]) return null;
@@ -1765,7 +1861,7 @@
         const vcScore = extraerScoreDimRO("VC");
 
         const gridDimsEl = document.getElementById("gridDimensiones");
-        if (dimsObj) {
+        if (dimsObj || roSubs) {
           const listaDimsDisplay = [
             { titulo: "D1 · Autocontrol e Impulsividad", sc: d1Score },
             { titulo: "D2 · Tolerancia a Presión y Error", sc: d2Score },
@@ -1775,7 +1871,22 @@
             { titulo: "VC · Validez y Consistencia", sc: vcScore }
           ].filter((d) => typeof d.sc === "number");
 
+          if (roSubs && roSubs.presionPct != null && roSubs.entornoPct != null && roSubs.fatigaPct != null) {
+            listaDimsDisplay.push({
+              titulo: "Sub-escalas RO (P · E · F)",
+              textoLibre: `P:${roSubs.presionPct}% · E:${roSubs.entornoPct}% · F:${roSubs.fatigaPct}%`
+            });
+          }
+
           gridDimsEl.innerHTML = listaDimsDisplay.map((d) => {
+            if (d.textoLibre) {
+              return `
+                <div class="meta-item">
+                  <span>${escaparHtml(d.titulo)}</span>
+                  <strong>${escaparHtml(d.textoLibre)}</strong>
+                </div>
+              `;
+            }
             const nivel = d.sc >= 70 ? "ADECUADO" : d.sc >= 45 ? "MODERADO" : "CRÍTICO";
             return `
               <div class="meta-item">
@@ -1887,10 +1998,10 @@
           let dic4 = "Sin datos suficientes para contrastar adherencia a protocolos del cargo.";
           if (typeof d4Score === "number" || typeof roScore === "number" || hayAlgunaEjecucion) {
             const d4Alto = ((d4Score ?? 65) >= 65) && ((roScore ?? 65) >= 65);
-            const vcBajo = typeof vcScore === "number" && vcScore < 55;
+            const vcBajo = (typeof vcScore === "number" && vcScore < 55) || Boolean(testRaw?.alertaConsistencia);
             if (vcBajo) {
               tag4 = '<span class="badge warn">REVISAR CONSISTENCIA</span>';
-              dic4 = `Índice de validez VC (${fmtPct(vcScore)}) sugiere deseabilidad social o inconsistencia en cuestionario; ponderar con telemetría objetiva.`;
+              dic4 = `Índice de validez VC (${fmtPct(vcScore)}) o alerta de consistencia en cuestionario; ponderar con telemetría objetiva.`;
             } else if (!d4Alto) {
               tag4 = '<span class="badge warn">BRECHA NORMATIVA</span>';
               dic4 = `Puntajes D4 (${fmtPct(d4Score)}) / RO (${fmtPct(roScore)}) sugieren reforzar adherencia estricta a protocolos de seguridad del cargo.`;
@@ -1993,7 +2104,7 @@
         if (alertaTest) {
           recomendacionesDetalle.push({
             lead: "Consistencia en Cuestionario RO:",
-            body: " se detectaron contradicciones en validez (VC); realizar entrevista breve de verificación con jefatura o APR."
+            body: " se detectó alerta de consistencia o validez en el cuestionario; realizar entrevista breve de verificación con jefatura o APR."
           });
         }
         if (recomendacionesDetalle.length === 0) {
@@ -2116,6 +2227,17 @@
           ? "HASH DE INTEGRIDAD: PENDIENTE DE FINALIZAR EVALUACIÓN DEL CARGO"
           : `HASH DE INTEGRIDAD: ${hashHex}`;
 
+        estadoPublicacionActual = {
+          informeFinalizadoYListo,
+          folio,
+          estadoResumenCorto,
+          catFinalEtiqueta: catFinal.etiqueta,
+          pctAptitudFinal,
+          pctRiesgoFinal,
+          vigenciaMeses: vigenciaAuto.meses,
+          hashHex
+        };
+
         const qrUrl = `${originBase}/validar.html?folio=${encodeURIComponent(folio)}&rut=${encodeURIComponent(rut)}&session=${encodeURIComponent(sessionId)}&nombre=${encodeURIComponent(nombre)}&cargo=${encodeURIComponent(cfgCargo.titulo)}&perfilCargo=${encodeURIComponent(cargoSlug)}&empresa=${encodeURIComponent(empresa)}&estado=${encodeURIComponent(estadoResumenCorto)}&vigenciaMeses=${vigenciaAuto.meses}&vigenciaDias=${vigenciaAuto.dias}&vence=${encodeURIComponent(fechaVencimientoStr)}&riesgoPct=${pctRiesgoFinal ?? 0}&aptitudPct=${pctAptitudFinal ?? 0}&coberturaPct=${pctCobertura}&hash=${encodeURIComponent(hashHex)}`;
         document.getElementById("lblUrlQr").textContent = !informeFinalizadoYListo
           ? "No emitido hasta finalizar todos los módulos del cargo"
@@ -2177,19 +2299,19 @@
             urlValidacion: qrUrl,
             fechaEmision: fechaEmisionStr
           };
-          localStorage.setItem(`smk_ro_informe_${folio}`, JSON.stringify(resumenInformeRO));
-          localStorage.setItem(`smk_ro_${sessionId}_informe`, JSON.stringify(resumenInformeRO));
-          localStorage.setItem("smk_ro_ultimo_informe", JSON.stringify(resumenInformeRO));
+          guardarStorage(`smk_ro_informe_${folio}`, resumenInformeRO);
+          guardarStorage(`smk_ro_${sessionId}_informe`, resumenInformeRO);
+          guardarStorage("smk_ro_ultimo_informe", resumenInformeRO);
 
           const claveEnvioInforme = `smk_ro_consolidado_enviado_${folio}_${hashHex}`;
-          if (!esModoInvite && !localStorage.getItem(claveEnvioInforme) && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-            localStorage.setItem(claveEnvioInforme, new Date().toISOString());
+          if (!esModoInvite && !leerStorage(claveEnvioInforme) && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+            guardarStorage(claveEnvioInforme, new Date().toISOString());
             const aprobadoConsolidado = hayAlgunaEjecucion
               && !tieneAlertasModulos
               && !alertaTest
               && (pctAptitudFinal ?? 0) >= 70;
 
-            window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            const pEnv = window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
               company_id: empresa,
               evaluator_id: "INFORME_PERICIAL_RO",
               evaluated_rut: rut,
@@ -2219,36 +2341,39 @@
               integrity_hash: hashHex,
               is_valid_test: aprobadoConsolidado
             });
+            if (pEnv && typeof pEnv.catch === "function") pEnv.catch(() => {});
           }
         }
-
-        btnImprimir.onclick = () => {
-          if (!informeFinalizadoYListo || btnImprimir.disabled) return;
-          if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-            window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
-              company_id: empresa,
-              evaluator_id: esModoInvite ? "INVITE_DEMO" : "INFORME_PERICIAL_RO",
-              evaluated_rut: rut,
-              evaluated_name: nombre,
-              module_code: "RO_INFORME_IMPRIMIR_PDF",
-              modality_code: esModoInvite ? "DEMO_INVITACION" : "RIESGO_OPERACIONAL_B2B",
-              metrics: {
-                folio,
-                session_id: sessionId,
-                cargo_slug: cargoSlug,
-                categoria_dictamen: catFinal.etiqueta,
-                estado_resumen: estadoResumenCorto,
-                pct_aptitud_final: pctAptitudFinal,
-                pct_riesgo_final: pctRiesgoFinal,
-                vigencia_meses: vigenciaAuto.meses
-              },
-              integrity_hash: hashHex,
-              is_valid_test: true
-            });
-          }
-          window.print();
-        };
       }
+
+      document.getElementById("btnImprimir").addEventListener("click", function () {
+        const btn = this;
+        if (!estadoPublicacionActual.informeFinalizadoYListo || btn.disabled) return;
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          const pImp = window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresa,
+            evaluator_id: esModoInvite ? "INVITE_DEMO" : "INFORME_PERICIAL_RO",
+            evaluated_rut: rut,
+            evaluated_name: nombre,
+            module_code: "RO_INFORME_IMPRIMIR_PDF",
+            modality_code: esModoInvite ? "DEMO_INVITACION" : "RIESGO_OPERACIONAL_B2B",
+            metrics: {
+              folio: estadoPublicacionActual.folio,
+              session_id: sessionId,
+              cargo_slug: cargoSlug,
+              categoria_dictamen: estadoPublicacionActual.catFinalEtiqueta,
+              estado_resumen: estadoPublicacionActual.estadoResumenCorto,
+              pct_aptitud_final: estadoPublicacionActual.pctAptitudFinal,
+              pct_riesgo_final: estadoPublicacionActual.pctRiesgoFinal,
+              vigencia_meses: estadoPublicacionActual.vigenciaMeses
+            },
+            integrity_hash: estadoPublicacionActual.hashHex,
+            is_valid_test: true
+          });
+          if (pImp && typeof pImp.catch === "function") pImp.catch(() => {});
+        }
+        window.print();
+      });
 
       function construirParamsNavegacionRO() {
         const q = new URLSearchParams({
@@ -2291,7 +2416,14 @@
       });
 
       renderizarInformeCompleto();
-      hidratarDesdeSupabaseRO().then(({ huboCambios }) => {
+      hidratarDesdeSupabaseRO().then(async ({ huboCambios }) => {
+        const cp3Actual = buscarCheckpointRO(3);
+        if (!cp3Actual && esModoInvite) {
+          const tomaCp3 = await capturarFotoCamaraSilenciosa();
+          guardarCheckpointEnInforme("cp3", tomaCp3);
+          renderizarInformeCompleto();
+          return;
+        }
         if (huboCambios) {
           renderizarInformeCompleto();
         }
