@@ -127,6 +127,11 @@
       color: var(--text-primary);
     }
 
+    .btn-mini:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
     .profile-card {
       background: var(--bg-card);
       border: 1.5px solid var(--border-subtle);
@@ -231,19 +236,26 @@
       color: inherit;
     }
 
-    .mod-card:hover:not(.quemado) {
+    .mod-card:hover:not(.quemado):not(.bloqueada) {
       border-color: var(--accent-cyan);
     }
 
-    .mod-card:active:not(.quemado) {
+    .mod-card:active:not(.quemado):not(.bloqueada) {
       transform: scale(0.99);
     }
 
     .mod-card.quemado {
-      opacity: 0.72;
+      opacity: 0.74;
       cursor: not-allowed;
       border-color: rgba(16, 185, 129, 0.35);
       background: #07101d;
+    }
+
+    .mod-card.bloqueada {
+      opacity: 0.55;
+      cursor: not-allowed;
+      border-color: rgba(245, 158, 11, 0.35);
+      background: #0d111a;
     }
 
     .mod-info {
@@ -283,6 +295,12 @@
       background: rgba(16, 185, 129, 0.16);
       color: #6ee7b7;
       border: 1px solid rgba(16, 185, 129, 0.45);
+    }
+
+    .mod-badge.locked {
+      background: rgba(245, 158, 11, 0.15);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.4);
     }
 
     .bottom-actions {
@@ -538,6 +556,46 @@
         return RUTAS_PERICIALES_BLOQUEADAS.some((tok) => lower.includes(tok));
       }
 
+      function escaparHtml(str) {
+        const div = document.createElement("div");
+        div.textContent = String(str || "");
+        return div.innerHTML;
+      }
+
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        if (typeof raw === "object") return raw;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      function leerStorage(key) {
+        if (!key) return null;
+        try {
+          const l = localStorage.getItem(key);
+          if (l !== null && l !== "") return l;
+        } catch (_e) {}
+        try {
+          const s = sessionStorage.getItem(key);
+          if (s !== null && s !== "") return s;
+        } catch (_e) {}
+        return null;
+      }
+
+      function guardarStorage(key, val) {
+        if (!key) return;
+        const str = typeof val === "string" ? val : JSON.stringify(val);
+        try { localStorage.setItem(key, str); } catch (_e) {}
+        try { sessionStorage.setItem(key, str); } catch (_e) {}
+      }
+
+      function leerJsonStorageMulti(keys) {
+        for (const k of keys) {
+          const parsed = parseJsonSafe(leerStorage(k));
+          if (parsed && typeof parsed === "object") return parsed;
+        }
+        return null;
+      }
+
       const CANDIDATOS_MODULOS_RO = {
         reactimetro: [
           "./modulos/ro_reactimetro.html",
@@ -722,17 +780,11 @@
         return null;
       }
 
-      function parseJsonSafe(raw) {
-        if (!raw) return null;
-        if (typeof raw === "object") return raw;
-        try { return JSON.parse(raw); } catch (_e) { return null; }
-      }
-
       const params = new URLSearchParams(window.location.search);
-      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
-      const bioGuardada = parseJsonSafe(localStorage.getItem("smk_ro_biometria")) || {};
-      const empresaGuardada = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || {};
-      const alcanceGuardado = parseJsonSafe(localStorage.getItem("smk_ro_alcance_empresa")) || {};
+      const trabGuardado = leerJsonStorageMulti(["smk_ro_trabajador"]) || {};
+      const bioGuardada = leerJsonStorageMulti(["smk_ro_biometria"]) || {};
+      const empresaGuardada = leerJsonStorageMulti(["smk_ro_empresa"]) || {};
+      const alcanceGuardado = leerJsonStorageMulti(["smk_ro_alcance_empresa"]) || {};
 
       const rutUrl = params.get("rut") ? decodeURIComponent(params.get("rut")) : "";
       const cleanRutUrl = rutUrl.replace(/[^0-9Kk]/g, "").toUpperCase();
@@ -746,15 +798,18 @@
 
       const nombre = (params.get("nombre") ? decodeURIComponent(params.get("nombre")) : "")
         || (trabValido ? trabGuardado.nombre : "")
+        || leerStorage("smk_ro_nombre")
         || "Evaluado Operacional";
       const rut = rutUrl
         || (trabValido ? trabGuardado.rut : "")
+        || leerStorage("smk_ro_rut")
         || "--";
       const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
       const empresa = (params.get("empresa") ? decodeURIComponent(params.get("empresa")) : "")
         || (trabValido ? trabGuardado.empresa : "")
         || empresaGuardada.empresa
         || alcanceGuardado.empresa
+        || leerStorage("smk_ro_empresa_nombre")
         || "Empresa Mandante";
       const rutEmpresa = (
         params.get("rutEmpresa")
@@ -774,7 +829,7 @@
         || (trabValido ? trabGuardado.correoApr : "")
         || alcanceGuardado.correoApr
         || alcanceGuardado.correo
-        || localStorage.getItem("smk_ro_correo_encargado")
+        || leerStorage("smk_ro_correo_encargado")
         || ""
       ).trim();
       const token = params.get("token") || (trabValido ? trabGuardado.token : "") || "";
@@ -782,30 +837,42 @@
       const inviteIdParam = params.get("invite_id") || (trabValido ? trabGuardado.invite_id : "") || "";
       const blocksParam = params.get("blocks") || (trabValido ? trabGuardado.blocks : "") || "";
       const maxModParam = params.get("max_mod") || (trabValido ? trabGuardado.max_mod : "") || "";
-      const latenciaMsParam = params.get("latenciaMs") || (trabValido && trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
-
-      const sessionId = sessionUrl
-        || inviteIdParam
-        || (trabValido ? trabGuardado.sessionId : "")
-        || localStorage.getItem("smk_ro_session")
-        || `SESION_RO_${cleanRut || Date.now()}`;
+      const latenciaMsParam = params.get("latenciaMs") || (trabGuardido.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "");
 
       const rawCargoEntrada = params.get("cargo")
         || (trabValido ? trabGuardado.cargo : "")
-        || localStorage.getItem("smk_ro_cargo")
+        || leerStorage("smk_ro_cargo")
         || "conductor_forestal";
 
       const cargoSlug = resolverCargoSlug(rawCargoEntrada) || "conductor_forestal";
       const cfgCargo = CATALOGO_CARGOS[cargoSlug] || CATALOGO_CARGOS.conductor_forestal;
 
-      const fotoSesion = (trabValido && trabGuardado.foto)
+      const sessionId = (
+        sessionUrl
+        || inviteIdParam
+        || (trabValido ? trabGuardado.sessionId : "")
+        || leerStorage("smk_ro_session")
+        || (cleanRut ? `SESION_RO_${cleanRut}_${cargoSlug}` : "SESION_RO_DEFAULT")
+      ).trim();
+
+      const sesionCerrada = leerStorage(`smk_ro_${sessionId}_cerrada`) === "true"
+        || (cleanRut ? leerStorage(`smk_ro_${cleanRut}_${sessionId}_cerrada`) === "true" : false);
+
+      const fotoCruda = (trabValido && trabGuardado.foto)
         || (trabValido && trabGuardado.fotoBase64)
         || ((bioGuardada && (!bioGuardada.sessionId || bioGuardada.sessionId === sessionId) && (!cleanRut || !(bioGuardada.rut || "").trim() || (bioGuardada.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() === cleanRut)) ? (bioGuardada.foto || "") : "");
+      const fotoSesion = /^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(String(fotoCruda || ""))
+        ? fotoCruda
+        : "";
 
-      localStorage.setItem("smk_ro_session", sessionId);
-      localStorage.setItem("smk_ro_cargo", cargoSlug);
-      if (correoApr) localStorage.setItem("smk_ro_correo_encargado", correoApr);
-      localStorage.setItem("smk_ro_trabajador", JSON.stringify({
+      guardarStorage("smk_ro_session", sessionId);
+      guardarStorage("smk_ro_cargo", cargoSlug);
+      guardarStorage("smk_ro_rut", rut);
+      guardarStorage("smk_ro_nombre", nombre);
+      guardarStorage("smk_ro_empresa_nombre", empresa);
+      if (correoApr) guardarStorage("smk_ro_correo_encargado", correoApr);
+
+      guardarStorage("smk_ro_trabajador", {
         ...(trabValido ? trabGuardado : {}),
         nombre,
         rut,
@@ -822,7 +889,7 @@
         max_mod: maxModParam || (trabValido ? trabGuardado.max_mod : "") || "",
         correoEncargado: correoApr || (trabValido ? trabGuardado.correoEncargado : "") || "",
         correoApr: correoApr || (trabValido ? trabGuardado.correoApr : "") || ""
-      }));
+      });
 
       function construirParamsBase() {
         const q = new URLSearchParams({
@@ -862,7 +929,14 @@
         return;
       }
 
-      const keyGuiaRO = `smk_ro_guia_${cleanRut || "SINRUT"}_${sessionId}`;
+      const clavesGuiaRO = [
+        `smk_ro_guia_${cleanRut || "SINRUT"}_${sessionId}`,
+        `smk_ro_guia_${cleanRut || "SINRUT"}_${cargoSlug}`
+      ];
+
+      function guiaYaAceptada() {
+        return clavesGuiaRO.some((k) => leerStorage(k) === "true");
+      }
 
       window.toggleBotonGuiaRO = function () {
         const chk = document.getElementById("chkConfirmaGuiaRO");
@@ -871,16 +945,16 @@
       };
 
       window.abrirGuiaRO = function (forzar = false) {
-        if (!forzar && localStorage.getItem(keyGuiaRO) === "true") return;
+        if (!forzar && (guiaYaAceptada() || sesionCerrada)) return;
         document.getElementById("guiaROKicker").textContent = `${String(empresa).toUpperCase()} • ${cfgCargo.corto.toUpperCase()}`;
         document.getElementById("guiaROTitulo").textContent = `Hola ${String(nombre).toUpperCase()}, guía para su cargo`;
         document.getElementById("guiaROSub").textContent =
           `Su perfil (${cfgCargo.titulo}) contempla ${cfgCargo.modulos.length} módulos enfocados en la prevención de riesgos operacionales.`;
         document.getElementById("guiaROModulos").textContent =
-          `Módulos asignados: ${cfgCargo.modulos.map(m => `${m.num}. ${m.titulo}`).join(" · ")}.`;
+          `Módulos asignados: ${cfgCargo.modulos.map((m) => `${m.num}. ${m.titulo}`).join(" · ")}.`;
         const chk = document.getElementById("chkConfirmaGuiaRO");
         if (chk) {
-          chk.checked = localStorage.getItem(keyGuiaRO) === "true";
+          chk.checked = guiaYaAceptada();
           window.toggleBotonGuiaRO();
         }
         document.getElementById("guiaPreviaRO").classList.add("visible");
@@ -889,15 +963,15 @@
       window.aceptarGuiaRO = function () {
         const chk = document.getElementById("chkConfirmaGuiaRO");
         if (chk && !chk.checked) return;
-        localStorage.setItem(keyGuiaRO, "true");
+        clavesGuiaRO.forEach((k) => guardarStorage(k, "true"));
         document.getElementById("guiaPreviaRO").classList.remove("visible");
       };
 
       function obtenerBiometriaResumenLocal() {
-        const cp1 = localStorage.getItem(`smk_ro_${sessionId}_cp1`) || null;
-        const cp2 = localStorage.getItem(`smk_ro_${sessionId}_cp2`) || null;
-        const cp3 = localStorage.getItem(`smk_ro_${sessionId}_cp3`) || null;
-        const firma = localStorage.getItem(`smk_ro_${sessionId}_firma`) || null;
+        const cp1 = leerStorage(`smk_ro_${sessionId}_cp1`) || null;
+        const cp2 = leerStorage(`smk_ro_${sessionId}_cp2`) || null;
+        const cp3 = leerStorage(`smk_ro_${sessionId}_cp3`) || null;
+        const firma = leerStorage(`smk_ro_${sessionId}_firma`) || null;
         return {
           cp1: parseJsonSafe(cp1) || cp1,
           cp2: parseJsonSafe(cp2) || cp2,
@@ -953,8 +1027,12 @@
       });
 
       const avatarBox = document.getElementById("avatarBox");
-      if (fotoSesion && fotoSesion.startsWith("data:image")) {
-        avatarBox.innerHTML = `<img src="${fotoSesion}" alt="${nombre}">`;
+      if (fotoSesion) {
+        const imgAvatar = document.createElement("img");
+        imgAvatar.src = fotoSesion;
+        imgAvatar.alt = nombre;
+        avatarBox.innerHTML = "";
+        avatarBox.appendChild(imgAvatar);
       } else {
         const iniciales = nombre.split(/\s+/).slice(0, 2).map((p) => p[0] || "").join("").toUpperCase() || "RO";
         avatarBox.textContent = iniciales;
@@ -978,29 +1056,44 @@
       function esRegistroValido(obj) {
         if (!obj || typeof obj !== "object") return false;
         if (!obj.completado && obj.estado !== "completado" && obj.estado !== "EJECUTADO") return false;
-        const rSes = obj.sessionId || obj.session_id || obj.session || "";
-        if (rSes && rSes !== sessionId) return false;
+        const rSes = String(obj.sessionId || obj.session_id || obj.session || "").trim();
+        if (rSes && rSes !== sessionId && !cleanRut) return false;
         const rRut = obj.rut || obj.evaluated_rut || "";
         if (cleanRut && rRut && String(rRut).replace(/[^0-9Kk]/g, "").toUpperCase() !== cleanRut) return false;
         return true;
       }
 
       function obtenerRegistroModulo(modId) {
-        const direct = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_modulo_${modId}`));
-        if (esRegistroValido(direct)) return direct;
-
-        if (cleanRut) {
-          const byRut = parseJsonSafe(localStorage.getItem(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`));
-          if (esRegistroValido(byRut)) return byRut;
-        }
+        const clavesBusqueda = [
+          `smk_ro_${sessionId}_modulo_${modId}`,
+          cleanRut ? `smk_ro_${cleanRut}_${sessionId}_modulo_${modId}` : null,
+          cleanRut ? `smk_ro_persist_${modId}_${cleanRut}_${cargoSlug}` : null,
+          cleanRut ? `smk_ro_persist_${modId}_${cleanRut}` : null
+        ];
 
         if (modId === "test_operacional") {
-          const cuestDirect = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_cuestionario`));
-          if (esRegistroValido(cuestDirect)) return cuestDirect;
+          clavesBusqueda.push(`smk_ro_${sessionId}_cuestionario`);
+          if (cleanRut) {
+            clavesBusqueda.push(`smk_ro_persist_final_${cleanRut}_${cargoSlug}`);
+            clavesBusqueda.push(`smk_ro_persist_test_${cleanRut}_${cargoSlug}`);
+          }
         }
 
-        const resMap = parseJsonSafe(localStorage.getItem(`smk_ro_resultados_${sessionId}`));
-        if (resMap && esRegistroValido(resMap[modId])) return resMap[modId];
+        for (const k of clavesBusqueda) {
+          if (!k) continue;
+          const reg = parseJsonSafe(leerStorage(k));
+          if (esRegistroValido(reg)) return reg;
+        }
+
+        const mapas = [
+          `smk_ro_resultados_${sessionId}`,
+          cleanRut ? `smk_ro_resultados_${cleanRut}` : null
+        ];
+        for (const mKey of mapas) {
+          if (!mKey) continue;
+          const resMap = parseJsonSafe(leerStorage(mKey));
+          if (resMap && esRegistroValido(resMap[modId])) return resMap[modId];
+        }
 
         return null;
       }
@@ -1012,7 +1105,7 @@
       function registrarInformeEnConsolaEmpresa(resumen) {
         try {
           const listaKey = "smk_ro_informes_empresa";
-          const actual = parseJsonSafe(localStorage.getItem(listaKey));
+          const actual = parseJsonSafe(leerStorage(listaKey));
           const lista = Array.isArray(actual) ? actual : [];
           const idx = lista.findIndex((item) => item && item.sessionId === resumen.sessionId);
           const entrada = {
@@ -1023,15 +1116,16 @@
           };
           if (idx >= 0) lista[idx] = entrada;
           else lista.unshift(entrada);
-          localStorage.setItem(listaKey, JSON.stringify(lista));
+          guardarStorage(listaKey, lista);
         } catch (_e) {}
       }
 
       function sincronizarDashboardYEnviarEncargado(completadosIds) {
         const total = cfgCargo.modulos.length;
-        const bateriaCompleta = total > 0 && completadosIds.length >= total;
+        const completadosOrdenados = [...completadosIds].sort();
+        const bateriaCompleta = total > 0 && completadosOrdenados.length >= total;
         const detalleModulos = {};
-        completadosIds.forEach((id) => {
+        completadosOrdenados.forEach((id) => {
           detalleModulos[id] = obtenerRegistroModulo(id);
         });
 
@@ -1047,35 +1141,41 @@
           cargo: cargoSlug,
           cargoTitulo: cfgCargo.titulo,
           modulosAsignados: cfgCargo.modulos.map((m) => m.id),
-          modulosCompletados: completadosIds,
+          modulosCompletados: completadosOrdenados,
           totalModulos: total,
-          progresoPct: total > 0 ? Math.round((completadosIds.length / total) * 100) : 0,
+          progresoPct: total > 0 ? Math.round((completadosOrdenados.length / total) * 100) : 0,
           bateriaCompleta,
-          estado: bateriaCompleta ? "COMPLETADO" : (completadosIds.length > 0 ? "EN_PROGRESO" : "PENDIENTE"),
+          estado: bateriaCompleta ? "COMPLETADO" : (completadosOrdenados.length > 0 ? "EN_PROGRESO" : "PENDIENTE"),
           resultados: detalleModulos,
           actualizadoEn: new Date().toISOString()
         };
 
-        localStorage.setItem(`smk_ro_dashboard_resumen_${sessionId}`, JSON.stringify(resumenDashboard));
-        localStorage.setItem(`smk_ro_informe_empresa_${sessionId}`, JSON.stringify(resumenDashboard));
+        guardarStorage(`smk_ro_dashboard_resumen_${sessionId}`, resumenDashboard);
+        guardarStorage(`smk_ro_informe_empresa_${sessionId}`, resumenDashboard);
         if (cleanRut) {
-          localStorage.setItem(`smk_ro_dashboard_resumen_${cleanRut}_${sessionId}`, JSON.stringify(resumenDashboard));
+          guardarStorage(`smk_ro_dashboard_resumen_${cleanRut}_${sessionId}`, resumenDashboard);
         }
 
-        const resMapKey = `smk_ro_resultados_${sessionId}`;
-        const prevMap = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
-        localStorage.setItem(resMapKey, JSON.stringify({
-          ...prevMap,
-          ...detalleModulos,
-          _resumen: resumenDashboard
-        }));
+        const resMapKeys = [
+          `smk_ro_resultados_${sessionId}`,
+          cleanRut ? `smk_ro_resultados_${cleanRut}` : null
+        ].filter(Boolean);
+
+        resMapKeys.forEach((mKey) => {
+          const prevMap = parseJsonSafe(leerStorage(mKey)) || {};
+          guardarStorage(mKey, {
+            ...prevMap,
+            ...detalleModulos,
+            _resumen: resumenDashboard
+          });
+        });
 
         registrarInformeEnConsolaEmpresa(resumenDashboard);
 
-        if (completadosIds.length > 0) {
-          const firmaEstado = `${completadosIds.join("|")}|completa:${bateriaCompleta ? "1" : "0"}`;
+        if (completadosOrdenados.length > 0) {
+          const firmaEstado = `${completadosOrdenados.join("|")}|completa:${bateriaCompleta ? "1" : "0"}`;
           const claveEnvio = `smk_ro_envio_encargado_${sessionId}_${firmaEstado}`;
-          const yaEnviado = parseJsonSafe(localStorage.getItem(claveEnvio));
+          const yaEnviado = parseJsonSafe(leerStorage(claveEnvio));
 
           if (!yaEnviado) {
             const bioRes = obtenerBiometriaResumenLocal();
@@ -1087,17 +1187,17 @@
               rutEmpresa: rutEmpresa || null,
               correoEncargado: correoApr || null,
               cargo: cargoSlug,
-              modulosCompletados: completadosIds,
+              modulosCompletados: completadosOrdenados,
               totalModulos: total,
               bateriaCompleta,
               enviadoEn: new Date().toISOString()
             };
-            localStorage.setItem(claveEnvio, JSON.stringify(payloadEnvio));
-            localStorage.setItem(`smk_ro_ultimo_envio_encargado_${sessionId}`, JSON.stringify(payloadEnvio));
+            guardarStorage(claveEnvio, payloadEnvio);
+            guardarStorage(`smk_ro_ultimo_envio_encargado_${sessionId}`, payloadEnvio);
 
             enviarTelemetriaSupabase("RO_INFORME_ENCARGADO_ENVIADO", {
               encargado_correo: correoApr || "NO_ESPECIFICADO",
-              modulos_completados: completadosIds,
+              modulos_completados: completadosOrdenados,
               total_modulos_cargo: total,
               bateria_completa: bateriaCompleta,
               resultados_modulos: detalleModulos,
@@ -1141,6 +1241,15 @@
         return null;
       }
 
+      function guardarRegistroModuloPersistente(modId, reg) {
+        guardarStorage(`smk_ro_${sessionId}_modulo_${modId}`, reg);
+        if (cleanRut) {
+          guardarStorage(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`, reg);
+          guardarStorage(`smk_ro_persist_${modId}_${cleanRut}_${cargoSlug}`, reg);
+          guardarStorage(`smk_ro_persist_${modId}_${cleanRut}`, reg);
+        }
+      }
+
       async function hidratarSesionDesdeSupabase() {
         try {
           const client = (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client)
@@ -1163,10 +1272,13 @@
           }
 
           const { data, error } = await query;
-          if (error || !Array.isArray(data) || !data.length) return false;
+          if (error || !Array.isArray(data) || !data.length) {
+            if (error) console.warn("[SMK RO] Error sincronizando Supabase:", error.message || error);
+            return false;
+          }
 
           const resMapKey = `smk_ro_resultados_${sessionId}`;
-          const resMap = parseJsonSafe(localStorage.getItem(resMapKey)) || {};
+          const resMap = parseJsonSafe(leerStorage(resMapKey)) || {};
           let huboCambios = false;
 
           for (const row of data) {
@@ -1175,20 +1287,20 @@
             const coincideSesion = !rSes || rSes === sessionId;
             if (!coincideSesion) continue;
 
-            if (m.cp1 && !localStorage.getItem(`smk_ro_${sessionId}_cp1`)) {
-              localStorage.setItem(`smk_ro_${sessionId}_cp1`, typeof m.cp1 === "string" ? m.cp1 : JSON.stringify(m.cp1));
+            if (m.cp1 && !leerStorage(`smk_ro_${sessionId}_cp1`)) {
+              guardarStorage(`smk_ro_${sessionId}_cp1`, m.cp1);
               huboCambios = true;
             }
-            if (m.cp2 && !localStorage.getItem(`smk_ro_${sessionId}_cp2`)) {
-              localStorage.setItem(`smk_ro_${sessionId}_cp2`, typeof m.cp2 === "string" ? m.cp2 : JSON.stringify(m.cp2));
+            if (m.cp2 && !leerStorage(`smk_ro_${sessionId}_cp2`)) {
+              guardarStorage(`smk_ro_${sessionId}_cp2`, m.cp2);
               huboCambios = true;
             }
-            if (m.cp3 && !localStorage.getItem(`smk_ro_${sessionId}_cp3`)) {
-              localStorage.setItem(`smk_ro_${sessionId}_cp3`, typeof m.cp3 === "string" ? m.cp3 : JSON.stringify(m.cp3));
+            if (m.cp3 && !leerStorage(`smk_ro_${sessionId}_cp3`)) {
+              guardarStorage(`smk_ro_${sessionId}_cp3`, m.cp3);
               huboCambios = true;
             }
-            if (m.firma && !localStorage.getItem(`smk_ro_${sessionId}_firma`)) {
-              localStorage.setItem(`smk_ro_${sessionId}_firma`, typeof m.firma === "string" ? m.firma : JSON.stringify(m.firma));
+            if (m.firma && !leerStorage(`smk_ro_${sessionId}_firma`)) {
+              guardarStorage(`smk_ro_${sessionId}_firma`, m.firma);
               huboCambios = true;
             }
 
@@ -1208,10 +1320,7 @@
                     empresa: row.company_id || empresa,
                     timestamp: row.created_at || new Date().toISOString()
                   };
-                  localStorage.setItem(`smk_ro_${sessionId}_modulo_${modKey}`, JSON.stringify(regSub));
-                  if (cleanRut) {
-                    localStorage.setItem(`smk_ro_${cleanRut}_${sessionId}_modulo_${modKey}`, JSON.stringify(regSub));
-                  }
+                  guardarRegistroModuloPersistente(modKey, regSub);
                   resMap[modKey] = regSub;
                   huboCambios = true;
                 }
@@ -1239,20 +1348,19 @@
               timestamp: row.created_at || new Date().toISOString()
             };
 
-            localStorage.setItem(`smk_ro_${sessionId}_modulo_${modId}`, JSON.stringify(reg));
-            if (cleanRut) {
-              localStorage.setItem(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`, JSON.stringify(reg));
-            }
+            guardarRegistroModuloPersistente(modId, reg);
             resMap[modId] = reg;
             huboCambios = true;
           }
 
           if (huboCambios) {
-            localStorage.setItem(resMapKey, JSON.stringify(resMap));
+            guardarStorage(resMapKey, resMap);
+            if (cleanRut) guardarStorage(`smk_ro_resultados_${cleanRut}`, resMap);
             renderModulos();
           }
           return huboCambios;
-        } catch (_e) {
+        } catch (err) {
+          console.warn("[SMK RO] Excepción hidratando sesión:", err);
           return false;
         }
       }
@@ -1266,16 +1374,25 @@
         ];
       }
 
-      async function resolverUrlExistenteModulo(modId) {
-        const candidatos = obtenerCandidatosModulo(modId);
-        const query = construirQuery({ modulo: modId });
+      const CACHE_RUTAS_KEY = "smk_ro_cache_rutas_modulos";
 
+      async function resolverUrlExistenteModulo(modId, forzarRevalidacion = false) {
+        const query = construirQuery({ modulo: modId });
+        const cache = parseJsonSafe(leerStorage(CACHE_RUTAS_KEY)) || {};
+
+        if (!forzarRevalidacion && cache[modId] && !esRutaPericialBloqueada(cache[modId])) {
+          return `${cache[modId]}${query}`;
+        }
+
+        const candidatos = obtenerCandidatosModulo(modId);
         for (let i = 0; i < candidatos.length; i++) {
           const absBase = new URL(candidatos[i], window.location.href);
           if (esRutaPericialBloqueada(absBase.href)) continue;
           try {
-            const resp = await fetch(absBase.href, { method: "GET", cache: "no-store" });
+            const resp = await fetch(absBase.href, { method: "HEAD", cache: "no-store" });
             if (resp && resp.ok) {
+              cache[modId] = absBase.href;
+              guardarStorage(CACHE_RUTAS_KEY, cache);
               return `${absBase.href}${query}`;
             }
           } catch (_e) {}
@@ -1284,55 +1401,124 @@
         return null;
       }
 
+      let ultimaFirmaRender = "";
+
       function renderModulos() {
         const listaEl = document.getElementById("listaModulos");
         listaEl.innerHTML = cfgCargo.modulos.map((m) => {
           const quemado = estaCompletado(m.id);
+          const tituloSafe = escaparHtml(m.titulo);
+
+          if (quemado) {
+            const descSafe = escaparHtml("Módulo registrado en esta sesión (no re-ejecutable).");
+            return `
+              <div class="mod-card quemado" aria-disabled="true" data-mod-id="${escaparHtml(m.id)}" data-mod-titulo="${tituloSafe}">
+                <div class="mod-info">
+                  <span class="mod-title">${escaparHtml(m.num)}. ${tituloSafe}</span>
+                  <span class="mod-desc">${descSafe}</span>
+                </div>
+                <span class="mod-badge done">🔒 EJECUTADO</span>
+              </div>
+            `;
+          }
+
+          if (sesionCerrada) {
+            const descSafe = escaparHtml("Sesión marcada como cerrada al liberar el equipo.");
+            return `
+              <div class="mod-card bloqueada" aria-disabled="true" data-mod-id="${escaparHtml(m.id)}" data-mod-titulo="${tituloSafe}">
+                <div class="mod-info">
+                  <span class="mod-title">${escaparHtml(m.num)}. ${tituloSafe}</span>
+                  <span class="mod-desc">${descSafe}</span>
+                </div>
+                <span class="mod-badge locked">🔒 CERRADA</span>
+              </div>
+            `;
+          }
+
+          const descSafe = escaparHtml(m.desc);
           const hrefModulo = `${new URL(obtenerCandidatosModulo(m.id)[0], window.location.href).href}${construirQuery({ modulo: m.id })}`;
           return `
-            <a href="${quemado ? "javascript:void(0)" : hrefModulo}" class="mod-card ${quemado ? "quemado" : ""}" data-mod-id="${m.id}" data-mod-titulo="${m.titulo}">
+            <a href="${escaparHtml(hrefModulo)}" class="mod-card" data-mod-id="${escaparHtml(m.id)}" data-mod-titulo="${tituloSafe}">
               <div class="mod-info">
-                <span class="mod-title">${m.num}. ${m.titulo}</span>
-                <span class="mod-desc">${quemado ? "Módulo registrado en esta sesión (no re-ejecutable)." : m.desc}</span>
+                <span class="mod-title">${escaparHtml(m.num)}. ${tituloSafe}</span>
+                <span class="mod-desc">${descSafe}</span>
               </div>
-              <span class="mod-badge ${quemado ? "done" : "go"}">
-                ${quemado ? "🔒 EJECUTADO" : "INICIAR →"}
-              </span>
+              <span class="mod-badge go">INICIAR →</span>
             </a>
           `;
         }).join("");
 
         const completados = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
         const total = cfgCargo.modulos.length;
-        const banner = document.getElementById("bannerEstadoBateria");
+        const firmaActual = `${sessionId}|${cargoSlug}|${completados.join(",")}`;
 
-        if (completados.length > 0) {
+        if (completados.length > 0 && firmaActual !== ultimaFirmaRender) {
+          ultimaFirmaRender = firmaActual;
           sincronizarDashboardYEnviarEncargado(completados);
         }
 
-        const destinoMsg = correoApr ? ` a <strong>${correoApr}</strong>` : " al encargado de la empresa";
+        const banner = document.getElementById("bannerEstadoBateria");
+        banner.innerHTML = "";
 
-        if (completados.length >= total && total > 0) {
+        if (sesionCerrada) {
+          banner.className = "status-banner aviso";
+          const st = document.createElement("strong");
+          st.textContent = "🔒 Sesión cerrada: ";
+          banner.appendChild(st);
+          banner.appendChild(document.createTextNode(
+            `Se registraron ${completados.length} de ${total} módulos. El inicio de nuevas pruebas está bloqueado en esta sesión.`
+          ));
+          return;
+        }
+
+        if (completados.length > 0) {
           banner.className = "status-banner completo";
-          banner.innerHTML = `<strong>✓ Batería completa (${completados.length}/${total} módulos):</strong> Informe enviado automáticamente${destinoMsg}, dashboard actualizado y acceso disponible en Resumen del Trabajador.`;
-        } else if (completados.length > 0) {
-          banner.className = "status-banner completo";
-          banner.innerHTML = `<strong>✓ Avance registrado (${completados.length}/${total} módulos):</strong> Reporte enviado automáticamente${destinoMsg} y actualizado en Dashboard Empresa.`;
+          const strong = document.createElement("strong");
+          strong.textContent = completados.length >= total && total > 0
+            ? `✓ Batería completa (${completados.length}/${total} módulos): `
+            : `✓ Avance registrado (${completados.length}/${total} módulos): `;
+          banner.appendChild(strong);
+
+          if (correoApr) {
+            banner.appendChild(document.createTextNode("Registro sincronizado para "));
+            const strongMail = document.createElement("strong");
+            strongMail.textContent = correoApr;
+            banner.appendChild(strongMail);
+            banner.appendChild(document.createTextNode(
+              completados.length >= total
+                ? ", dashboard actualizado y acceso disponible en Resumen del Trabajador."
+                : " y actualizado en Dashboard Empresa."
+            ));
+          } else {
+            banner.appendChild(document.createTextNode(
+              completados.length >= total
+                ? "Registro consolidado para la empresa, dashboard actualizado y acceso disponible en Resumen del Trabajador."
+                : "Avance consolidado para la empresa y actualizado en Dashboard Empresa."
+            ));
+          }
         } else {
           banner.className = "status-banner";
           banner.textContent = `Progreso actual: 0 de ${total} módulos completados.`;
         }
       }
 
-      document.getElementById("btnSyncMenuRO").addEventListener("click", async () => {
-        await hidratarSesionDesdeSupabase();
-        renderModulos();
+      document.getElementById("btnSyncMenuRO").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "↻ Sincronizando...";
+        try {
+          await hidratarSesionDesdeSupabase();
+          renderModulos();
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "↻ Sync";
+        }
       });
 
       document.getElementById("listaModulos").addEventListener("click", async (e) => {
         const card = e.target.closest(".mod-card");
         if (!card) return;
-        if (card.classList.contains("quemado")) {
+        if (card.classList.contains("quemado") || card.classList.contains("bloqueada")) {
           e.preventDefault();
           return;
         }
@@ -1341,12 +1527,20 @@
         const modTitulo = card.dataset.modTitulo || modId;
         const banner = document.getElementById("bannerEstadoBateria");
 
-        const destino = await resolverUrlExistenteModulo(modId);
+        const destino = await resolverUrlExistenteModulo(modId, false);
         if (!destino) {
           const rutasProbadas = obtenerCandidatosModulo(modId).join(", ");
           if (banner) {
             banner.className = "status-banner aviso";
-            banner.innerHTML = `<strong>⚠ Archivo de módulo no encontrado (${modTitulo}):</strong> se verificaron las rutas <code>${rutasProbadas}</code>. Crea o ubica el archivo HTML del módulo en <code>riesgo_operacional/modulos/</code>.`;
+            banner.innerHTML = "";
+            const st = document.createElement("strong");
+            st.textContent = `⚠ Archivo de módulo no encontrado (${modTitulo}): `;
+            banner.appendChild(st);
+            banner.appendChild(document.createTextNode("se verificaron las rutas "));
+            const code = document.createElement("code");
+            code.textContent = rutasProbadas;
+            banner.appendChild(code);
+            banner.appendChild(document.createTextNode(". Ubica el archivo HTML del módulo en riesgo_operacional/modulos/."));
           }
           return;
         }
@@ -1381,10 +1575,14 @@
       window.abrirGuiaRO(false);
 
       const completadosIniciales = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
-      enviarTelemetriaSupabase("RO_MENU_CARGADO", {
-        modulos_asignados: cfgCargo.modulos.map((m) => m.id),
-        modulos_completados: completadosIniciales
-      }, true);
+      const claveMenuCargado = `smk_ro_menu_cargado_${sessionId}_${cargoSlug}`;
+      if (!leerStorage(claveMenuCargado)) {
+        guardarStorage(claveMenuCargado, new Date().toISOString());
+        enviarTelemetriaSupabase("RO_MENU_CARGADO", {
+          modulos_asignados: cfgCargo.modulos.map((m) => m.id),
+          modulos_completados: completadosIniciales
+        }, true);
+      }
     })();
   </script>
 </body>

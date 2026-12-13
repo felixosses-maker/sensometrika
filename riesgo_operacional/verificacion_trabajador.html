@@ -637,22 +637,43 @@
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
+        if (typeof raw === "object") return raw;
         try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      function leerStorage(key) {
+        if (!key) return null;
+        try {
+          const l = localStorage.getItem(key);
+          if (l !== null && l !== "") return l;
+        } catch (_e) {}
+        try {
+          const s = sessionStorage.getItem(key);
+          if (s !== null && s !== "") return s;
+        } catch (_e) {}
+        return null;
+      }
+
+      function guardarStorage(key, val) {
+        if (!key) return;
+        const str = typeof val === "string" ? val : JSON.stringify(val);
+        try { localStorage.setItem(key, str); } catch (_e) {}
+        try { sessionStorage.setItem(key, str); } catch (_e) {}
       }
 
       function limpiarRut(r) {
         return String(r || "").replace(/[^0-9Kk]/g, "").toUpperCase();
       }
 
-      const alcanceGuardado = parseJsonSafe(localStorage.getItem("smk_ro_alcance_empresa")) || {};
-      const empresaGuardada = parseJsonSafe(localStorage.getItem("smk_ro_empresa")) || alcanceGuardado;
-      const trabGuardado = parseJsonSafe(localStorage.getItem("smk_ro_trabajador")) || {};
-      const bioGuardada = parseJsonSafe(localStorage.getItem("smk_ro_biometria")) || {};
+      const alcanceGuardado = parseJsonSafe(leerStorage("smk_ro_alcance_empresa")) || {};
+      const empresaGuardada = parseJsonSafe(leerStorage("smk_ro_empresa")) || alcanceGuardado;
+      const trabGuardado = parseJsonSafe(leerStorage("smk_ro_trabajador")) || {};
+      const bioGuardada = parseJsonSafe(leerStorage("smk_ro_biometria")) || {};
 
       const tokenParam = urlParams.get("token") || "";
       const esNuevaEvaluacion = urlParams.get("nueva_evaluacion") === "1";
       const cargoParam = urlParams.get("cargo")
-        || localStorage.getItem("smk_ro_cargo")
+        || leerStorage("smk_ro_cargo")
         || empresaGuardada.cargo
         || "Cargo Operacional";
 
@@ -662,9 +683,12 @@
       const codigoCompraParam = urlParams.get("codigoCompra") || "";
       const correoAprParam = urlParams.get("correo_apr") || urlParams.get("correo") || empresaGuardada.correoApr || alcanceGuardado.correoApr || "";
 
-      const sessionId = urlParams.get("session")
-        || localStorage.getItem("smk_ro_session")
-        || empresaGuardada.sessionId
+      const sessionUrl = (urlParams.get("session") || "").trim();
+      const sesionGuardadaValida = !esNuevaEvaluacion
+        && (!cleanRutParam || !trabGuardado.rut || limpiarRut(trabGuardado.rut) === cleanRutParam);
+
+      const sessionId = sessionUrl
+        || (sesionGuardadaValida ? (leerStorage("smk_ro_session") || trabGuardado.sessionId || empresaGuardada.sessionId) : "")
         || `SESION_RO_${cleanRutParam || "EVAL"}_${Date.now()}`;
 
       function coincideConSesionActual(registro) {
@@ -805,7 +829,7 @@
       let latenciaEquipoMs = evaluacionYaIniciada
         ? (parseInt(
             (registroPrevio && registroPrevio.latenciaEquipoMs)
-            || localStorage.getItem(claveLatencia)
+            || leerStorage(claveLatencia)
             || "0",
             10
           ) || 0)
@@ -945,7 +969,7 @@
         const promedioValidos = Math.round(validos.reduce((a, b) => a + b, 0) / validos.length);
         latenciaEquipoMs = promedioValidos;
 
-        localStorage.setItem(claveLatencia, String(latenciaEquipoMs));
+        guardarStorage(claveLatencia, String(latenciaEquipoMs));
         lblAviso.textContent = "";
         pintarLatenciaBloqueada(latenciaEquipoMs, muestrasToque);
 
@@ -1043,22 +1067,32 @@
       const btnLimpiarFirma = document.getElementById("btnLimpiarFirma");
       const firmaPrevia = evaluacionYaIniciada && registroPrevio ? (registroPrevio.firma || "") : "";
       let dibujando = false;
+      let trazosFirma = 0;
       let tieneFirma = Boolean(firmaPrevia);
 
-      function ajustarCanvasFirma() {
-        const rect = canvasFirma.getBoundingClientRect();
-        canvasFirma.width = Math.max(280, Math.floor(rect.width));
-        canvasFirma.height = 180;
+      function configurarEstiloFirma() {
         ctxFirma.strokeStyle = "#00e5ff";
         ctxFirma.lineWidth = 2.6;
         ctxFirma.lineCap = "round";
         ctxFirma.lineJoin = "round";
-        if (firmaPrevia) {
+      }
+
+      function ajustarCanvasFirma() {
+        const snapshotActual = (!evaluacionYaIniciada && tieneFirma && trazosFirma > 0 && canvasFirma.width > 0 && canvasFirma.height > 0)
+          ? canvasFirma.toDataURL("image/png")
+          : "";
+        const rect = canvasFirma.getBoundingClientRect();
+        canvasFirma.width = Math.max(280, Math.floor(rect.width));
+        canvasFirma.height = 180;
+        configurarEstiloFirma();
+
+        const fuenteRestaurar = firmaPrevia || snapshotActual;
+        if (fuenteRestaurar) {
           const imgFirma = new Image();
           imgFirma.onload = () => {
             ctxFirma.drawImage(imgFirma, 0, 0, canvasFirma.width, canvasFirma.height);
           };
-          imgFirma.src = firmaPrevia;
+          imgFirma.src = fuenteRestaurar;
         }
       }
       ajustarCanvasFirma();
@@ -1079,6 +1113,7 @@
       function iniciarTrazo(ev) {
         if (evaluacionYaIniciada) return;
         ev.preventDefault();
+        configurarEstiloFirma();
         dibujando = true;
         tieneFirma = true;
         const p = posFirma(ev);
@@ -1092,6 +1127,7 @@
         const p = posFirma(ev);
         ctxFirma.lineTo(p.x, p.y);
         ctxFirma.stroke();
+        trazosFirma++;
       }
 
       function terminarTrazo() {
@@ -1109,6 +1145,7 @@
         if (evaluacionYaIniciada) return;
         ctxFirma.clearRect(0, 0, canvasFirma.width, canvasFirma.height);
         tieneFirma = false;
+        trazosFirma = 0;
       });
 
       function actualizarEnlaceEnEjecucion(nombre, rut, cargoValor) {
@@ -1116,7 +1153,7 @@
         const claves = ["smk_ro_nomina_enlaces_v1", `smk_ro_nomina_${sessionId}`];
 
         claves.forEach((clave) => {
-          const lista = parseJsonSafe(localStorage.getItem(clave));
+          const lista = parseJsonSafe(leerStorage(clave));
           if (!Array.isArray(lista) || !lista.length) return;
           let tocado = false;
           lista.forEach((item) => {
@@ -1136,7 +1173,7 @@
             }
           });
           if (tocado) {
-            localStorage.setItem(clave, JSON.stringify(lista));
+            guardarStorage(clave, lista);
           }
         });
       }
@@ -1185,11 +1222,22 @@
 
         const firmaUrl = (evaluacionYaIniciada && registroPrevio && registroPrevio.firma)
           ? registroPrevio.firma
-          : (tieneFirma ? canvasFirma.toDataURL("image/png") : "");
+          : ((tieneFirma && trazosFirma > 0) ? canvasFirma.toDataURL("image/png") : "");
 
         const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
         const cleanRut = limpiarRut(rut);
         const cargoValor = cargoTexto || cargoParam || "Cargo Operacional";
+
+        const etapasKey = `smk_ro_biometria_3etapas_${sessionId}`;
+        const etapasActuales = parseJsonSafe(leerStorage(etapasKey)) || {};
+        const cp1Payload = {
+          imagen: fotoFinalInforme,
+          timestamp: nowTs,
+          checkpoint: "cp1",
+          reingreso: evaluacionYaIniciada,
+          fotoReingreso: evaluacionYaIniciada ? fotoCapturadaEnPaso : null
+        };
+        etapasActuales.cp1 = cp1Payload;
 
         const payloadTrabajador = {
           nombre,
@@ -1207,6 +1255,7 @@
           foto: fotoFinalInforme,
           ultimaBiometriaReingreso: evaluacionYaIniciada ? fotoCapturadaEnPaso : "",
           firma: firmaUrl,
+          cp1: cp1Payload,
           consentimiento: true,
           registroCompletado: true,
           fechaRegistro: (registroPrevio && registroPrevio.fechaRegistro) || nowTs,
@@ -1222,35 +1271,32 @@
           foto: fotoFinalInforme,
           ultimaBiometriaReingreso: evaluacionYaIniciada ? fotoCapturadaEnPaso : "",
           firma: firmaUrl,
+          cp1: cp1Payload,
+          cp2: etapasActuales.cp2 || null,
+          cp3: etapasActuales.cp3 || null,
           registroCompletado: true,
           timestamp: (registroPrevio && registroPrevio.timestamp) || nowTs
         };
 
-        localStorage.setItem("smk_ro_session", sessionId);
-        localStorage.setItem("smk_ro_cargo", cargoValor);
-        localStorage.setItem("smk_ro_trabajador", JSON.stringify(payloadTrabajador));
-        localStorage.setItem("smk_ro_biometria", JSON.stringify(payloadBiometria));
-        localStorage.setItem(`smk_ro_biometria_${cargoValor}`, JSON.stringify(payloadBiometria));
-        localStorage.setItem(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_latencia_ms`, String(latenciaEquipoMs));
-        localStorage.setItem(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_verificado`, "true");
+        guardarStorage("smk_ro_session", sessionId);
+        guardarStorage("smk_ro_cargo", cargoValor);
+        guardarStorage("smk_ro_trabajador", payloadTrabajador);
+        guardarStorage("smk_ro_biometria", payloadBiometria);
+        guardarStorage(`smk_ro_biometria_${cargoValor}`, payloadBiometria);
+        guardarStorage(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_latencia_ms`, String(latenciaEquipoMs));
+        guardarStorage(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_verificado`, "true");
 
         if (firmaUrl) {
-          localStorage.setItem(`sensometrika_ro_firma_${cleanRut || "SINRUT"}_${sessionId}`, firmaUrl);
+          guardarStorage(`sensometrika_ro_firma_${cleanRut || "SINRUT"}_${sessionId}`, firmaUrl);
+          guardarStorage(`smk_ro_${sessionId}_firma`, firmaUrl);
         }
         if (fotoFinalInforme) {
-          localStorage.setItem(`sensometrika_ro_foto_${cleanRut || "SINRUT"}_${sessionId}`, fotoFinalInforme);
-          const cp1Payload = {
-            imagen: fotoFinalInforme,
-            timestamp: payloadBiometria.timestamp,
-            checkpoint: "cp1"
-          };
+          guardarStorage(`sensometrika_ro_foto_${cleanRut || "SINRUT"}_${sessionId}`, fotoFinalInforme);
+          guardarStorage(`smk_ro_${sessionId}_cp1`, cp1Payload);
           if (cleanRut) {
-            localStorage.setItem(`sensometrika_cp1_${cleanRut}`, JSON.stringify(cp1Payload));
+            guardarStorage(`sensometrika_cp1_${cleanRut}`, cp1Payload);
           }
-          const etapasKey = `smk_ro_biometria_3etapas_${sessionId}`;
-          const etapasActuales = parseJsonSafe(localStorage.getItem(etapasKey)) || {};
-          etapasActuales.cp1 = cp1Payload;
-          localStorage.setItem(etapasKey, JSON.stringify(etapasActuales));
+          guardarStorage(etapasKey, etapasActuales);
         }
 
         actualizarEnlaceEnEjecucion(nombre, rut, cargoValor);
@@ -1263,6 +1309,7 @@
             latencia_equipo_ms: latenciaEquipoMs,
             foto_capturada: Boolean(fotoFinalInforme),
             firma_registrada: Boolean(firmaUrl),
+            checkpoint_registrado: "cp1",
             consentimiento: true,
             estado_enlace: "EN_EJECUCION"
           },

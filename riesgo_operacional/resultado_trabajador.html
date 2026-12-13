@@ -185,6 +185,11 @@
       gap: 6px;
     }
 
+    .dispatch-banner.pendiente-cierre {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(11, 19, 32, 0.96));
+      border-color: rgba(245, 158, 11, 0.45);
+    }
+
     .dispatch-title {
       font-size: 0.86rem;
       font-weight: 900;
@@ -192,6 +197,10 @@
       display: flex;
       align-items: center;
       gap: 8px;
+    }
+
+    .dispatch-banner.pendiente-cierre .dispatch-title {
+      color: #fcd34d;
     }
 
     .dispatch-text {
@@ -470,7 +479,7 @@
           <span class="id-value" id="lblEmpresa">—</span>
         </div>
         <div class="id-item">
-          <span class="id-label">Fecha y Hora de Cierre</span>
+          <span class="id-label">Fecha y Hora de Registro</span>
           <span class="id-value" id="lblFechaCierre">—</span>
         </div>
         <div class="id-item">
@@ -480,13 +489,13 @@
       </div>
     </section>
 
-    <section class="dispatch-banner">
-      <div class="dispatch-title">✅ Informe remitido automáticamente a tu empresa / APR</div>
+    <section class="dispatch-banner" id="bannerDespacho">
+      <div class="dispatch-title" id="tituloDespacho">✅ Registro consolidado para empresa / APR</div>
       <p class="dispatch-text" id="lblMensajeDespacho">
-        Tu evaluación de Riesgo Operacional ya quedó cerrada y su informe técnico fue generado y remitido automáticamente al área de supervisión y prevención de riesgos registrada para esta sesión.
+        Tu evaluación de Riesgo Operacional quedó registrada en el flujo de supervisión y prevención de riesgos de la sesión.
       </p>
       <div class="integrity-note">
-        <strong>Aviso de integridad:</strong> El informe técnico completo pertenece al flujo de control de tu empresa o encargado de prevención de riesgos (APR). Por resguardo del proceso, esta vista muestra únicamente tu resumen de desempeño y no permite descargar ni modificar el documento oficial.
+        <strong>Aviso de integridad:</strong> El informe técnico pericial pertenece al flujo de control de tu empresa o encargado de prevención de riesgos (APR). Por resguardo del proceso, esta vista muestra únicamente tu resumen de desempeño y no permite descargar ni modificar el documento oficial.
       </div>
     </section>
 
@@ -527,7 +536,7 @@
     <section class="panel-card">
       <div class="card-title">
         <span>🔒 Cierre Controlado de Terminal</span>
-        <span style="font-size: 0.68rem; color: var(--text-muted);">Módulos bloqueados tras cierre</span>
+        <span style="font-size: 0.68rem; color: var(--text-muted);">Bloqueo de sesión al liberar equipo</span>
       </div>
 
       <div class="actions-bar">
@@ -549,7 +558,7 @@
     <div class="modal-panel">
       <h3>Sesión Finalizada Correctamente</h3>
       <p>
-        Los módulos de esta evaluación de Riesgo Operacional quedaron bloqueados para evitar reingresos y el equipo está listo para el siguiente trabajador. Ya puedes cerrar esta pestaña o ventana.
+        Esta sesión de Riesgo Operacional quedó marcada como cerrada para evitar reingresos y el equipo está listo para el siguiente trabajador. Ya puedes cerrar esta pestaña o ventana.
       </p>
       <button type="button" class="btn-action btn-menu" id="btnCerrarModalSalida">Entendido</button>
     </div>
@@ -583,6 +592,18 @@
         } catch (_e) {
           return fallback;
         }
+      }
+
+      function normalizarPorcentaje(val) {
+        if (typeof val !== "number" || !Number.isFinite(val)) return null;
+        return Math.max(0, Math.min(100, val));
+      }
+
+      function formatearFechaValida(isoOrTs) {
+        if (!isoOrTs) return null;
+        const d = new Date(isoOrTs);
+        if (Number.isNaN(d.getTime())) return null;
+        return d.toLocaleString("es-CL", { hour12: false });
       }
 
       const MODULOS_POR_CARGO = {
@@ -651,6 +672,13 @@
       if (resumenSesion && sessionId && resumenSesion.sessionId && resumenSesion.sessionId !== sessionId) {
         resumenSesion = null;
       }
+
+      const informeConsolidado = parseJsonSafe(localStorage.getItem(`smk_ro_${sessionId}_informe`), null)
+        || parseJsonSafe(localStorage.getItem("smk_ro_ultimo_informe"), null);
+      const tieneInformeListo = Boolean(
+        (informeConsolidado && informeConsolidado.sessionId === sessionId && informeConsolidado.informeListo) ||
+        (resumenSesion && resumenSesion.informeListo)
+      );
 
       const nombreTrabajador =
         (resumenSesion && resumenSesion.nombre) ||
@@ -849,27 +877,29 @@
       const latencias = [];
       const rLat = mReact && (mReact.promedioLatenciaMs ?? (mReact.metricas && mReact.metricas.promedioLatenciaMs));
       const vLat = mVig && (mVig.promedioRtMs ?? (mVig.metricas && mVig.metricas.promedioRtMs));
-      if (rLat != null) latencias.push(Number(rLat));
-      if (vLat != null) latencias.push(Number(vLat));
+      if (typeof rLat === "number" && Number.isFinite(rLat) && rLat > 0) latencias.push(rLat);
+      if (typeof vLat === "number" && Number.isFinite(vLat) && vLat > 0) latencias.push(vLat);
 
       const latenciaGlobal = latencias.length > 0
         ? Math.round(latencias.reduce((a, b) => a + b, 0) / latencias.length)
-        : (resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.latenciaPromedioMs != null
+        : (resumenSesion && resumenSesion.resumenDesempeno && typeof resumenSesion.resumenDesempeno.latenciaPromedioMs === "number"
             ? resumenSesion.resumenDesempeno.latenciaPromedioMs
             : null);
 
       const puntajes = [];
       [mReact, mVig, mAnt, mEst, mPal, mPun, mImp, mCuest].forEach(obj => {
         if (!obj) return;
-        if (typeof obj.puntaje === "number") puntajes.push(obj.puntaje);
-        else if (typeof obj.efectividad === "number") puntajes.push(obj.efectividad);
-        else if (typeof obj.efectividadOperacionalPct === "number") puntajes.push(obj.efectividadOperacionalPct);
+        const cand = typeof obj.puntaje === "number" ? obj.puntaje
+          : (typeof obj.efectividad === "number" ? obj.efectividad
+          : (typeof obj.efectividadOperacionalPct === "number" ? obj.efectividadOperacionalPct : null));
+        const norm = normalizarPorcentaje(cand);
+        if (norm !== null) puntajes.push(norm);
       });
 
       const efectividadGlobal = puntajes.length > 0
         ? Math.round((puntajes.reduce((a, b) => a + b, 0) / puntajes.length) * 10) / 10
-        : (resumenSesion && resumenSesion.resumenDesempeno && resumenSesion.resumenDesempeno.efectividadPct != null
-            ? resumenSesion.resumenDesempeno.efectividadPct
+        : (resumenSesion && resumenSesion.resumenDesempeno && typeof resumenSesion.resumenDesempeno.efectividadPct === "number"
+            ? normalizarPorcentaje(resumenSesion.resumenDesempeno.efectividadPct)
             : null);
 
       const etiquetaAtencion = (() => {
@@ -882,9 +912,11 @@
         return "En Observación";
       })();
 
-      const fechaCierreTexto = resumenSesion && resumenSesion.fechaCierre
-        ? new Date(resumenSesion.fechaCierre).toLocaleString("es-CL", { hour12: false })
-        : new Date().toLocaleString("es-CL", { hour12: false });
+      const fechaCierreIso = (resumenSesion && formatearFechaValida(resumenSesion.fechaCierre))
+        ? resumenSesion.fechaCierre
+        : (estadoBateria === "COMPLETADA" ? new Date().toISOString() : null);
+
+      const fechaCierreTexto = formatearFechaValida(fechaCierreIso) || "En curso (sin cierre)";
 
       const focosActivos = ejecutadosList.map(m => m.focoSugerido).filter(Boolean);
       const lecturaFormativa = focosActivos.length > 0
@@ -899,14 +931,14 @@
         nombre: nombreTrabajador,
         cargo: cargoTrabajador,
         empresa: empresaTrabajador,
-        fechaCierre: (resumenSesion && resumenSesion.fechaCierre) || new Date().toISOString(),
+        fechaCierre: fechaCierreIso,
         estadoBateria,
-        informeListo: true,
+        informeListo: tieneInformeListo,
         envioEmpresa: {
-          informeGenerado: true,
-          enviado: true,
+          informeGenerado: tieneInformeListo,
+          enviado: tieneInformeListo,
           correoDestino: correoApr,
-          fechaEnvio: (resumenSesion && resumenSesion.envioEmpresa && resumenSesion.envioEmpresa.fechaEnvio) || new Date().toISOString()
+          fechaEnvio: (resumenSesion && resumenSesion.envioEmpresa && resumenSesion.envioEmpresa.fechaEnvio) || null
         },
         resumenDesempeno: {
           latenciaPromedioMs: latenciaGlobal,
@@ -916,7 +948,7 @@
           lecturaFormativa
         },
         cierreControlado: {
-          postInforme: true,
+          postInforme: tieneInformeListo,
           modulosBloqueados: estadoBateria === "COMPLETADA"
         }
       };
@@ -944,10 +976,21 @@
         pillEstado.textContent = "● Sesión en Curso / Parcial";
       }
 
+      const bannerDespacho = document.getElementById("bannerDespacho");
+      const tituloDespacho = document.getElementById("tituloDespacho");
       const msgDespacho = document.getElementById("lblMensajeDespacho");
-      msgDespacho.innerHTML = correoApr
-        ? `Tu evaluación de Riesgo Operacional ya quedó cerrada y su informe técnico fue generado y remitido automáticamente al correo de supervisión / prevención de riesgos (<strong>${escaparHtml(correoApr)}</strong>).`
-        : `Tu evaluación de Riesgo Operacional ya quedó cerrada y su informe técnico fue generado y remitido automáticamente al área de supervisión y prevención de riesgos de <strong>${escaparHtml(empresaTrabajador)}</strong>.`;
+
+      if (tieneInformeListo) {
+        bannerDespacho.classList.remove("pendiente-cierre");
+        tituloDespacho.textContent = "✅ Informe consolidado disponible para empresa / APR";
+        msgDespacho.innerHTML = correoApr
+          ? `La evaluación de Riesgo Operacional quedó consolidada en el registro de supervisión / prevención de riesgos (<strong>${escaparHtml(correoApr)}</strong>) para <strong>${escaparHtml(empresaTrabajador)}</strong>.`
+          : `La evaluación de Riesgo Operacional quedó consolidada en el registro de supervisión y prevención de riesgos de <strong>${escaparHtml(empresaTrabajador)}</strong>.`;
+      } else {
+        bannerDespacho.classList.add("pendiente-cierre");
+        tituloDespacho.textContent = "⏳ Evaluación aún parcial o pendiente de consolidación";
+        msgDespacho.innerHTML = `Aún quedan módulos por completar o consolidar en esta sesión para <strong>${escaparHtml(empresaTrabajador)}</strong>. El dictamen final se consolida al completar la batería asignada al cargo.`;
+      }
 
       document.getElementById("kpiLatencia").textContent = latenciaGlobal !== null ? `${latenciaGlobal} ms` : "Registrado";
       document.getElementById("kpiEfectividad").textContent = efectividadGlobal !== null ? `${efectividadGlobal}%` : "Registrado";
@@ -1008,6 +1051,9 @@
       document.getElementById("btnSalirTurno").addEventListener("click", () => {
         try {
           localStorage.setItem(`smk_ro_${sessionId}_cerrada`, "true");
+          if (cRut) {
+            localStorage.setItem(`smk_ro_${cRut}_${sessionId}_cerrada`, "true");
+          }
           if (localStorage.getItem("smk_ro_session") === sessionId) {
             localStorage.removeItem("smk_ro_session");
           }
@@ -1025,7 +1071,9 @@
         }
       });
 
-      if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+      const claveVistaTelemetria = `smk_ro_resumen_visto_${sessionId}_${ejecutadosList.length}_${estadoBateria}`;
+      if (!localStorage.getItem(claveVistaTelemetria) && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+        localStorage.setItem(claveVistaTelemetria, new Date().toISOString());
         window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
           company_id: empresaTrabajador,
           evaluator_id: correoApr || "RESUMEN_TRABAJADOR_RO",

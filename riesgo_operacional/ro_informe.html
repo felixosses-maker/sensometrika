@@ -883,6 +883,15 @@
 
   <script>
     (function () {
+      function escaparHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "\u0026amp;")
+          .replace(/</g, "\u0026lt;")
+          .replace(/>/g, "\u0026gt;")
+          .replace(/"/g, "\u0026quot;")
+          .replace(/'/g, "\u0026#39;");
+      }
+
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
         "../sensometrika.jpg",
@@ -1094,7 +1103,7 @@
         || inviteIdParam
         || trabGuardado.sessionId
         || localStorage.getItem("smk_ro_session")
-        || `SESION_RO_${cleanRut || Date.now()}`
+        || `SESION_RO_${cleanRut || "GENERAL"}`
       ).trim();
 
       const rawCargo = urlParams.get("cargo")
@@ -1133,6 +1142,13 @@
         localStorage.setItem(folioKey, folio);
       }
 
+      const fechaEmisionKey = `smk_ro_emision_${folio}`;
+      let fechaEmisionStr = localStorage.getItem(fechaEmisionKey);
+      if (!fechaEmisionStr) {
+        fechaEmisionStr = new Date().toLocaleString("es-CL", { hour12: false });
+        localStorage.setItem(fechaEmisionKey, fechaEmisionStr);
+      }
+
       let sesionCerradaFlag = Boolean(
         urlParams.get("cerrada") === "1"
         || localStorage.getItem(`smk_ro_${sessionId}_cerrada`) === "true"
@@ -1150,14 +1166,12 @@
         if (!val) return "";
         if (typeof val === "string") {
           const s = val.trim();
-          if (s.startsWith("data:image") || s.startsWith("http://") || s.startsWith("https://")) return s;
-          if (s.length > 200 && /^[A-Za-z0-9+/=]+$/.test(s.replace(/\s+/g, ""))) {
-            return `data:image/jpeg;base64,${s.replace(/\s+/g, "")}`;
-          }
+          if (/^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(s)) return s;
+          if (/^https:\/\//i.test(s)) return s;
           return "";
         }
         if (typeof val === "object") {
-          const cand = val.imagen || val.foto || val.fotoRostroDataUrl || val.firmaDataUrl || val.dataUrl || val.src || val.url || val.base64 || "";
+          const cand = val.imagen || val.foto || val.fotoRostroDataUrl || val.firmaDataUrl || val.dataUrl || val.src || val.url || "";
           return normalizarImagenValida(cand);
         }
         return "";
@@ -1235,14 +1249,19 @@
         if (explicitMod.includes("vigil") || explicitMod.includes("pvt") || code.includes("VIGIL") || code.includes("PVT")) return "vigilancia";
         if (explicitMod.includes("impuls") || explicitMod.includes("go_no") || code.includes("IMPULS") || code.includes("GONOGO")) return "impulsos";
         if (explicitMod.includes("palanc") || code.includes("PALANC")) return "palancas";
-        if (explicitMod.includes("estereo") || code.includes("3d") || code.includes("ESTEREO")) return "estereopsis";
+        if (explicitMod.includes("estereo") || explicitMod.includes("3d") || code.includes("ESTEREO")) return "estereopsis";
         if (explicitMod.includes("punteo") || code.includes("PUNTEO")) return "punteo";
         if (explicitMod.includes("test") || explicitMod.includes("factores") || explicitMod.includes("cuestionario") || code.includes("TEST_RO") || code.includes("CUESTIONARIO")) return "test_operacional";
         return null;
       }
 
       async function hidratarDesdeSupabaseRO() {
-        if (!cleanRut && !sessionId) return false;
+        const syncEl = document.getElementById("txtSyncBd");
+        if (!cleanRut && !sessionId) {
+          if (syncEl) syncEl.textContent = "Sin identificador de sesión o RUT";
+          return { ok: false, huboCambios: false };
+        }
+
         let client = null;
         if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
           client = window.SmkSupabaseTelemetry.client;
@@ -1252,7 +1271,11 @@
             "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711"
           );
         }
-        if (!client) return false;
+
+        if (!client || typeof client.from !== "function") {
+          if (syncEl) syncEl.textContent = "Modo local (cliente Supabase no disponible)";
+          return { ok: false, huboCambios: false };
+        }
 
         try {
           const query = client
@@ -1265,8 +1288,16 @@
             ? await query.eq("evaluated_rut", cleanRut)
             : await query;
 
+          if (resp && resp.error) {
+            if (syncEl) syncEl.textContent = "Error al consultar nube (usando caché local)";
+            return { ok: false, huboCambios: false };
+          }
+
           const filas = resp && resp.data;
-          if (!Array.isArray(filas) || filas.length === 0) return false;
+          if (!Array.isArray(filas) || filas.length === 0) {
+            if (syncEl) syncEl.textContent = "Sin registros remotos adicionales";
+            return { ok: true, huboCambios: false };
+          }
 
           const filasSesion = filas.filter((f) => {
             const m = f.metrics || {};
@@ -1347,9 +1378,10 @@
             }
           });
 
-          return huboCambios;
+          return { ok: true, huboCambios };
         } catch (_e) {
-          return false;
+          if (syncEl) syncEl.textContent = "Sin conexión remota (usando datos locales)";
+          return { ok: false, huboCambios: false };
         }
       }
 
@@ -1374,26 +1406,28 @@
         const biometriaIntegra = Boolean((cp1 || cp2 || cp3) && firmaImg);
 
         function renderBioCard(etiqueta, registro, esFirma, hitoCodigo) {
+          const etiquetaSafe = escaparHtml(etiqueta);
+          const hitoSafe = escaparHtml(hitoCodigo);
           if (esFirma) {
+            const imgHtml = registro
+              ? `<img src="${escaparHtml(registro)}" alt="Firma digital del evaluado">`
+              : `<span>Firma no capturada</span>`;
             return `
               <div class="bio-card">
-                <span class="bio-card-tag">${etiqueta}</span>
-                <div class="bio-thumb firma-box">
-                  ${registro ? `<img src="${registro}" alt="Firma digital del evaluado">` : `<span>Firma no capturada</span>`}
-                </div>
+                <span class="bio-card-tag">${etiquetaSafe}</span>
+                <div class="bio-thumb firma-box">${imgHtml}</div>
                 <span class="bio-ts">${registro ? "Firma registrada ✓" : "Sin firma en sesión"}</span>
               </div>
             `;
           }
+          const thumbHtml = registro && registro.img
+            ? `<img src="${escaparHtml(registro.img)}" alt="${etiquetaSafe}">`
+            : `<span>${registro ? "Registro sin imagen" : `${hitoSafe} sin captura`}</span>`;
           return `
             <div class="bio-card">
-              <span class="bio-card-tag">${etiqueta}</span>
-              <div class="bio-thumb">
-                ${registro && registro.img
-                  ? `<img src="${registro.img}" alt="${etiqueta}">`
-                  : `<span>${registro ? "Registro sin imagen" : hitoCodigo + " sin captura"}</span>`}
-              </div>
-              <span class="bio-ts">${registro ? registro.ts : "Pendiente / no capturado"}</span>
+              <span class="bio-card-tag">${etiquetaSafe}</span>
+              <div class="bio-thumb">${thumbHtml}</div>
+              <span class="bio-ts">${escaparHtml(registro ? registro.ts : "Pendiente / no capturado")}</span>
             </div>
           `;
         }
@@ -1583,6 +1617,7 @@
           const aprobadoFlag = typeof m.aprobado === "boolean" ? m.aprobado : true;
           const alerta = Boolean(tieneRegistroReal) && (!aprobadoFlag || erroresNum > 3 || Boolean(m.alertaConsistencia) || (typeof rendimientoPct === "number" && rendimientoPct < 70));
           const catMod = categorizarPorcentaje(rendimientoPct);
+          const partesEtiqueta = catMod.etiqueta.split(" ");
 
           return {
             id: modId,
@@ -1601,7 +1636,7 @@
               ? '<span class="badge warn">OBSERVADO</span>'
               : '<span class="badge ok">EJECUTADO</span>',
             catBadge: typeof rendimientoPct === "number"
-              ? `<span class="badge ${catMod.badgeClass}">${rendimientoPct}% · ${catMod.etiqueta.split(" ")[0]} ${catMod.etiqueta.split(" ")[1] || ""}</span>`
+              ? `<span class="badge ${catMod.badgeClass}">${rendimientoPct}% · ${escaparHtml(partesEtiqueta[0] || "")} ${escaparHtml(partesEtiqueta[1] || "")}</span>`
               : '<span class="badge pend">CERRADO</span>',
             alerta,
             promMs: typeof promMs === "number" ? promMs : null,
@@ -1616,9 +1651,9 @@
 
         document.getElementById("tbodyModulos").innerHTML = listaModulos.map((m) => `
           <tr>
-            <td><strong>${m.nombre}</strong></td>
-            <td>${m.principal}</td>
-            <td>${m.estabilidad}</td>
+            <td><strong>${escaparHtml(m.nombre)}</strong></td>
+            <td>${escaparHtml(m.principal)}</td>
+            <td>${escaparHtml(m.estabilidad)}</td>
             <td><strong>${m.pesoCargo}%</strong></td>
             <td><strong>${m.tieneRegistroReal ? "+" + m.aportePonderado + " pts" : "--"}</strong></td>
             <td>${m.estadoBadge}</td>
@@ -1661,10 +1696,10 @@
           const aporteTxt = typeof m.rendimientoPct === "number" ? `${m.aportePonderado} pts` : "--";
           return `
             <tr>
-              <td><strong>${m.nombreCorto}</strong></td>
+              <td><strong>${escaparHtml(m.nombreCorto)}</strong></td>
               <td><strong>${m.pesoCargo}%</strong></td>
-              <td>${rendTxt}</td>
-              <td><strong>${aporteTxt}</strong></td>
+              <td>${escaparHtml(rendTxt)}</td>
+              <td><strong>${escaparHtml(aporteTxt)}</strong></td>
               <td>${m.catBadge}</td>
             </tr>
           `;
@@ -1693,12 +1728,12 @@
           <div class="algo-step-card">
             <span class="algo-step-label">Paso 3 · Porcentaje Final Total</span>
             <span class="algo-step-val">${typeof pctAptitudFinal === "number" ? pctAptitudFinal + "% Control · " + pctRiesgoFinal + "% Riesgo" : "--%"}</span>
-            <span class="algo-step-desc">Control Final = ${typeof scoreSobreEjecutado === "number" ? scoreSobreEjecutado + "% − " + penalizacionTotal + "%" : "--"}</span>
+            <span class="algo-step-desc">${typeof scoreSobreEjecutado === "number" ? "Control Final = " + scoreSobreEjecutado + "% − " + penalizacionTotal + "%" : "--"}</span>
           </div>
           <div class="algo-step-card">
             <span class="algo-step-label">Paso 4 · Categoría Dictamen</span>
-            <span class="algo-step-val">${!hayAlgunaEjecucion ? "SIN EVALUAR" : catFinal.etiqueta.split(" (")[0]}</span>
-            <span class="algo-step-desc">Cargo: ${cfgCargo.corto} · Cobertura: ${pctCobertura}%.</span>
+            <span class="algo-step-val">${escaparHtml(!hayAlgunaEjecucion ? "SIN EVALUAR" : catFinal.etiqueta.split(" (")[0])}</span>
+            <span class="algo-step-desc">Cargo: ${escaparHtml(cfgCargo.corto)} · Cobertura: ${pctCobertura}%.</span>
           </div>
         `;
 
@@ -1744,8 +1779,8 @@
             const nivel = d.sc >= 70 ? "ADECUADO" : d.sc >= 45 ? "MODERADO" : "CRÍTICO";
             return `
               <div class="meta-item">
-                <span>${d.titulo}</span>
-                <strong>${d.sc}/100 (${d.sc}%) · ${nivel}</strong>
+                <span>${escaparHtml(d.titulo)}</span>
+                <strong>${d.sc}/100 (${d.sc}%) · ${escaparHtml(nivel)}</strong>
               </div>
             `;
           }).join("");
@@ -1793,7 +1828,7 @@
             }
           }
           filas.push({
-            eje: `<strong>D1 · Autocontrol e Impulsos</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${fmtPct(d1Score)}</span>`,
+            eje: `<strong>D1 · Autocontrol e Impulsos</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d1Score))}</span>`,
             evidencia: evImp,
             tag: tag1,
             dictamen: dic1
@@ -1818,7 +1853,7 @@
             }
           }
           filas.push({
-            eje: `<strong>D2 · Precisión y Maniobra</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${fmtPct(d2Score)}</span>`,
+            eje: `<strong>D2 · Precisión y Maniobra</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d2Score))}</span>`,
             evidencia: evMotriz,
             tag: tag2,
             dictamen: dic2
@@ -1842,7 +1877,7 @@
             }
           }
           filas.push({
-            eje: `<strong>D3 · Fatiga y Atención Sostenida</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${fmtPct(d3Score)}</span>`,
+            eje: `<strong>D3 · Fatiga y Atención Sostenida</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d3Score))}</span>`,
             evidencia: evFatiga,
             tag: tag3,
             dictamen: dic3
@@ -1865,7 +1900,7 @@
             }
           }
           filas.push({
-            eje: `<strong>D4 + RO · Protocolos del Cargo</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">D4: ${fmtPct(d4Score)} · RO: ${fmtPct(roScore)}</span>`,
+            eje: `<strong>D4 + RO · Protocolos del Cargo</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">D4: ${escaparHtml(fmtPct(d4Score))} · RO: ${escaparHtml(fmtPct(roScore))}</span>`,
             evidencia: `Cargo: ${cfgCargo.corto} · Cobertura: ${pctCobertura}%`,
             tag: tag4,
             dictamen: dic4
@@ -1878,9 +1913,9 @@
         document.getElementById("tbodyMatrizCruce").innerHTML = filasCruce.map((f) => `
           <tr>
             <td>${f.eje}</td>
-            <td>${f.evidencia}</td>
+            <td>${escaparHtml(f.evidencia)}</td>
             <td>${f.tag}</td>
-            <td>${f.dictamen}</td>
+            <td>${escaparHtml(f.dictamen)}</td>
           </tr>
         `).join("");
 
@@ -1910,46 +1945,66 @@
         venceDate.setMonth(venceDate.getMonth() + vigenciaAuto.meses);
         if (venceDate.getDate() !== diaOrig) venceDate.setDate(0);
 
-        const fechaEmisionStr = ahoraDate.toLocaleString("es-CL", { hour12: false });
         const fechaVencimientoStr = venceDate.toLocaleDateString("es-CL");
 
-        let recomendacionPrincipal = "Complete los módulos asignados al cargo para emitir la recomendación final.";
+        let recomendacionCuerpo = "Complete los módulos asignados al cargo para emitir la recomendación final.";
         if (!hayAlgunaEjecucion) {
-          recomendacionPrincipal = `<strong>Recomendación Principal:</strong> Iniciar y completar la batería asignada al cargo <strong>${cfgCargo.titulo}</strong> junto con su custodia biométrica antes de asignar tareas críticas.`;
+          recomendacionCuerpo = `Iniciar y completar la batería asignada al cargo ${cfgCargo.titulo} junto con su custodia biométrica antes de asignar tareas críticas.`;
         } else if (!bateriaCompleta) {
-          recomendacionPrincipal = `<strong>Recomendación Principal (Evaluación Parcial):</strong> Completar los <strong>${totalModulosCargo - modulosCompletadosCount} módulo(s) pendientes</strong> del cargo <strong>${cfgCargo.corto}</strong> para consolidar el dictamen definitivo. Con el avance actual (${pctAptitudFinal}% control / ${pctRiesgoFinal}% riesgo), se mantiene en seguimiento.`;
+          recomendacionCuerpo = `(Evaluación Parcial) Completar los ${totalModulosCargo - modulosCompletadosCount} módulo(s) pendientes del cargo ${cfgCargo.corto} para consolidar el dictamen definitivo. Con el avance actual (${pctAptitudFinal}% control / ${pctRiesgoFinal}% riesgo), se mantiene en seguimiento.`;
         } else if (pctAptitudFinal >= 85) {
-          recomendacionPrincipal = `<strong>Recomendación Principal (${catFinal.etiqueta}):</strong> Habilitación preventiva estándar para <strong>${cfgCargo.titulo}</strong> con control de fatiga previo a turno y revisión periódica (${vigenciaAuto.meses === 6 ? "6 meses" : "1 año"}).`;
+          recomendacionCuerpo = `(${catFinal.etiqueta}) Habilitación preventiva estándar para ${cfgCargo.titulo} con control de fatiga previo a turno y revisión periódica (${vigenciaAuto.meses === 6 ? "6 meses" : "1 año"}).`;
         } else if (pctAptitudFinal >= 70) {
-          recomendacionPrincipal = `<strong>Recomendación Principal (${catFinal.etiqueta}):</strong> Operación habilitada con seguimiento preventivo por supervisión directa y refuerzo en los puntos observados para <strong>${cfgCargo.corto}</strong>.`;
+          recomendacionCuerpo = `(${catFinal.etiqueta}) Operación habilitada con seguimiento preventivo por supervisión directa y refuerzo en los puntos observados para ${cfgCargo.corto}.`;
         } else if (pctAptitudFinal >= 50) {
-          recomendacionPrincipal = `<strong>Recomendación Principal (${catFinal.etiqueta}):</strong> Aplicar medidas de control operacional en faena (pausas programadas, briefing previo y supervisión de maniobras) y reevaluar en <strong>6 meses</strong> antes de renovar vigencia.`;
+          recomendacionCuerpo = `(${catFinal.etiqueta}) Aplicar medidas de control operacional en faena (pausas programadas, briefing previo y supervisión de maniobras) y reevaluar en 6 meses antes de renovar vigencia.`;
         } else {
-          recomendacionPrincipal = `<strong>Recomendación Principal (${catFinal.etiqueta}):</strong> No asignar tareas operativas críticas de <strong>${cfgCargo.corto}</strong> sin intervención preventiva previa, revisión con Prevención de Riesgos (APR) y nueva evaluación de control.`;
+          recomendacionCuerpo = `(${catFinal.etiqueta}) No asignar tareas operativas críticas de ${cfgCargo.corto} sin intervención preventiva previa, revisión con Prevención de Riesgos (APR) y nueva evaluación de control.`;
         }
-        document.getElementById("lblRecomendacionDictamen").innerHTML = recomendacionPrincipal;
+        document.getElementById("lblRecomendacionDictamen").innerHTML =
+          `<strong>Recomendación Principal:</strong> ${escaparHtml(recomendacionCuerpo)}`;
 
         const recomendacionesDetalle = [];
         if (!bateriaCompleta && hayAlgunaEjecucion) {
           const faltantes = listaModulos.filter((m) => !m.completado).map((m) => m.nombreCorto).join(", ");
-          recomendacionesDetalle.push(`<strong>Cierre de batería del cargo:</strong> ejecutar los módulos restantes (<em>${faltantes}</em>) para emitir el informe final imprimible.`);
+          recomendacionesDetalle.push({
+            lead: "Cierre de batería del cargo:",
+            body: ` ejecutar los módulos restantes (${faltantes}) para emitir el informe final imprimible.`
+          });
         }
         if (alertaLatenciaAlta) {
-          recomendacionesDetalle.push(`<strong>Calibración de terminal (${latenciaEquipoMs} ms):</strong> verificar conexión, estabilidad táctil y carga del equipo antes de tomar nuevas mediciones.`);
+          recomendacionesDetalle.push({
+            lead: `Calibración de terminal (${latenciaEquipoMs} ms):`,
+            body: " verificar conexión, estabilidad táctil y carga del equipo antes de tomar nuevas mediciones."
+          });
         }
         if (cpsCapturados < 3 || !firmaImg) {
-          recomendacionesDetalle.push(`<strong>Custodia biométrica (${cpsCapturados}/3 checkpoints${firmaImg ? " + firma" : " · sin firma"}):</strong> asegurar captura en apertura (CP1), intermedio (CP2), cierre (CP3) y firma digital para máxima trazabilidad pericial.`);
+          recomendacionesDetalle.push({
+            lead: `Custodia biométrica (${cpsCapturados}/3 checkpoints${firmaImg ? " + firma" : " · sin firma"}):`,
+            body: " asegurar captura en apertura (CP1), intermedio (CP2), cierre (CP3) y firma digital para máxima trazabilidad pericial."
+          });
         }
         listaModulos.filter((m) => m.alerta).forEach((m) => {
-          recomendacionesDetalle.push(`<strong>Plan de acción en ${m.nombreCorto}:</strong> rendimiento ${m.rendimientoPct ?? "--"}% (${m.principal} · ${m.estabilidad}). Reforzar pautas de control y anticipación en terreno para el cargo <strong>${cfgCargo.corto}</strong>.`);
+          recomendacionesDetalle.push({
+            lead: `Plan de acción en ${m.nombreCorto}:`,
+            body: ` rendimiento ${m.rendimientoPct ?? "--"}% (${m.principal} · ${m.estabilidad}). Reforzar pautas de control y anticipación en terreno para el cargo ${cfgCargo.corto}.`
+          });
         });
         if (alertaTest) {
-          recomendacionesDetalle.push(`<strong>Consistencia en Cuestionario RO:</strong> se detectaron contradicciones en validez (VC); realizar entrevista breve de verificación con jefatura o APR.`);
+          recomendacionesDetalle.push({
+            lead: "Consistencia en Cuestionario RO:",
+            body: " se detectaron contradicciones en validez (VC); realizar entrevista breve de verificación con jefatura o APR."
+          });
         }
         if (recomendacionesDetalle.length === 0) {
-          recomendacionesDetalle.push(`<strong>Mantenimiento preventivo:</strong> sostener descanso adecuado previo a turno, pausas activas y registro biométrico íntegro en próximas evaluaciones.`);
+          recomendacionesDetalle.push({
+            lead: "Mantenimiento preventivo:",
+            body: " sostener descanso adecuado previo a turno, pausas activas y registro biométrico íntegro en próximas evaluaciones."
+          });
         }
-        document.getElementById("listaPrescripcion").innerHTML = recomendacionesDetalle.map((r) => `<li>${r}</li>`).join("");
+        document.getElementById("listaPrescripcion").innerHTML = recomendacionesDetalle
+          .map((r) => `<li><strong>${escaparHtml(r.lead)}</strong>${escaparHtml(r.body)}</li>`)
+          .join("");
 
         document.getElementById("lblCompletitudPill").textContent =
           `COBERTURA CARGO: ${pctCobertura}% (${modulosCompletadosCount}/${totalModulosCargo}) · BIO ${cpsCapturados}/3`;
@@ -1987,6 +2042,7 @@
           estadoResumenCorto = catFinal.etiqueta;
           dictTituloEl.textContent = dictamenTexto;
           dictDetEl.textContent = `Porcentaje final total: ${pctAptitudFinal ?? 100}% de control / ${pctRiesgoFinal ?? 0}% de riesgo · Cargo: ${cfgCargo.titulo} · Cobertura ${pctCobertura}%.`;
+          if (syncEl) syncEl.textContent = `Modo Demo · ${pctAptitudFinal ?? 100}%`;
         } else if (!hayAlgunaEjecucion) {
           btnImprimir.disabled = true;
           bannerEl.className = "dictamen-banner alerta";
@@ -1994,7 +2050,7 @@
           estadoResumenCorto = "SIN EVALUACIÓN";
           dictTituloEl.textContent = dictamenTexto;
           dictDetEl.textContent = "Aún no se han ejecutado módulos del cargo en esta sesión/dispositivo. El porcentaje final y la categoría se calcularán al rendir las pruebas asignadas.";
-          syncEl.textContent = "Sin evaluación ejecutada";
+          if (syncEl) syncEl.textContent = "Sin evaluación ejecutada";
         } else if (!bateriaCompleta) {
           btnImprimir.disabled = true;
           bannerEl.className = "dictamen-banner proceso";
@@ -2002,7 +2058,7 @@
           estadoResumenCorto = `PARCIAL (${pctAptitudFinal}%)`;
           dictTituloEl.textContent = dictamenTexto;
           dictDetEl.textContent = `Porcentaje consolidado parcial: ${pctAptitudFinal}% de control y ${pctRiesgoFinal}% de riesgo (${modulosCompletadosCount}/${totalModulosCargo} módulos). Faltan ${totalModulosCargo - modulosCompletadosCount} módulo(s) para el cierre final.`;
-          syncEl.textContent = `En curso (${modulosCompletadosCount}/${totalModulosCargo}) · ${pctAptitudFinal}%`;
+          if (syncEl) syncEl.textContent = `En curso (${modulosCompletadosCount}/${totalModulosCargo}) · ${pctAptitudFinal}%`;
         } else {
           btnImprimir.disabled = false;
           bannerEl.className = `dictamen-banner ${catFinal.bannerClass}`;
@@ -2010,7 +2066,7 @@
           estadoResumenCorto = catFinal.etiqueta;
           dictTituloEl.textContent = dictamenTexto;
           dictDetEl.textContent = `Porcentaje final total: ${pctAptitudFinal}% de control operativo y ${pctRiesgoFinal}% de riesgo operacional para ${cfgCargo.titulo} (Cobertura ${pctCobertura}%).`;
-          syncEl.textContent = `Consolidado (${modulosCompletadosCount}/${totalModulosCargo}) · ${pctAptitudFinal}%`;
+          if (syncEl) syncEl.textContent = `Consolidado (${modulosCompletadosCount}/${totalModulosCargo}) · ${pctAptitudFinal}%`;
         }
 
         document.getElementById("lblFolio").textContent = folio;
@@ -2068,16 +2124,29 @@
         const qrContainer = document.getElementById("qrContainer");
         qrContainer.innerHTML = "";
         if (!informeFinalizadoYListo) {
-          qrContainer.innerHTML = `<span style="color:#0f172a;font-size:0.62rem;font-weight:800;text-align:center;">SIN<br>CIERRE</span>`;
+          const spanSin = document.createElement("span");
+          spanSin.style.cssText = "color:#0f172a;font-size:0.62rem;font-weight:800;text-align:center;";
+          spanSin.innerHTML = "SIN<br>CIERRE";
+          qrContainer.appendChild(spanSin);
         } else if (typeof window.QRCode === "function") {
-          new window.QRCode(qrContainer, {
-            text: qrUrl,
-            width: 108,
-            height: 108,
-            correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 1
-          });
+          try {
+            new window.QRCode(qrContainer, {
+              text: qrUrl,
+              width: 108,
+              height: 108,
+              correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 1
+            });
+          } catch (_e) {
+            const spanFallback = document.createElement("span");
+            spanFallback.style.cssText = "color:#0f172a;font-size:0.65rem;font-weight:800;text-align:center;";
+            spanFallback.textContent = `FOLIO ${folio}`;
+            qrContainer.appendChild(spanFallback);
+          }
         } else {
-          qrContainer.innerHTML = `<span style="color:#0f172a;font-size:0.65rem;font-weight:800;text-align:center;">FOLIO<br>${folio}</span>`;
+          const spanFallback = document.createElement("span");
+          spanFallback.style.cssText = "color:#0f172a;font-size:0.65rem;font-weight:800;text-align:center;";
+          spanFallback.textContent = `FOLIO ${folio}`;
+          qrContainer.appendChild(spanFallback);
         }
 
         if (informeFinalizadoYListo) {
@@ -2112,7 +2181,9 @@
           localStorage.setItem(`smk_ro_${sessionId}_informe`, JSON.stringify(resumenInformeRO));
           localStorage.setItem("smk_ro_ultimo_informe", JSON.stringify(resumenInformeRO));
 
-          if (!esModoInvite && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          const claveEnvioInforme = `smk_ro_consolidado_enviado_${folio}_${hashHex}`;
+          if (!esModoInvite && !localStorage.getItem(claveEnvioInforme) && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+            localStorage.setItem(claveEnvioInforme, new Date().toISOString());
             const aprobadoConsolidado = hayAlgunaEjecucion
               && !tieneAlertasModulos
               && !alertaTest
@@ -2208,14 +2279,20 @@
         window.location.href = `./resultado_trabajador.html?${construirParamsNavegacionRO().toString()}`;
       });
 
-      document.getElementById("btnRefrescarTelemetria").addEventListener("click", async () => {
-        await hidratarDesdeSupabaseRO();
-        renderizarInformeCompleto();
+      document.getElementById("btnRefrescarTelemetria").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          await hidratarDesdeSupabaseRO();
+          renderizarInformeCompleto();
+        } finally {
+          btn.disabled = false;
+        }
       });
 
       renderizarInformeCompleto();
-      hidratarDesdeSupabaseRO().then((huboDatos) => {
-        if (huboDatos) {
+      hidratarDesdeSupabaseRO().then(({ huboCambios }) => {
+        if (huboCambios) {
           renderizarInformeCompleto();
         }
       });
