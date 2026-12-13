@@ -883,14 +883,22 @@
 
   <script>
     (function () {
-function escaparHtml(str) {
+      function escaparHtml(str) {
+        var apos = String.fromCharCode(39);
+        var quot = String.fromCharCode(34);
+        var ampEnt = "&" + "amp;";
+        var ltEnt = "&" + "lt;";
+        var gtEnt = "&" + "gt;";
+        var quotEnt = "&" + "quot;";
+        var aposEnt = "&#" + "39;";
         return String(str || "")
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;")
-          .replaceAll("'", "&#39;");
+          .replaceAll("&", ampEnt)
+          .replaceAll("<", ltEnt)
+          .replaceAll(">", gtEnt)
+          .replaceAll(quot, quotEnt)
+          .replaceAll(apos, aposEnt);
       }
+
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
         "../sensometrika.jpg",
@@ -945,6 +953,15 @@ function escaparHtml(str) {
 
       function limpiarRut(val) {
         return String(val || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
+      function numeroValido(v) {
+        if (typeof v === "number" && Number.isFinite(v)) return v;
+        if (typeof v === "string" && v.trim() !== "") {
+          const n = Number(v.replace(",", "."));
+          if (Number.isFinite(n)) return n;
+        }
+        return null;
       }
 
       const CATALOGO_CARGOS = {
@@ -1081,16 +1098,27 @@ function escaparHtml(str) {
       const empGuardada = parseJsonSafe(leerStorage("smk_ro_empresa")) || {};
       const alcanceGuardado = parseJsonSafe(leerStorage("smk_ro_alcance_empresa")) || {};
 
+      const rutUrlRaw = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
+      const cleanRutUrl = limpiarRut(rutUrlRaw);
+
       const sessionId = (
         urlParams.get("session")
         || inviteIdParam
-        || (trabGuardado.sessionId && !urlParams.get("rut") ? trabGuardado.sessionId : "")
+        || (trabGuardado.sessionId && (!cleanRutUrl || limpiarRut(trabGuardado.rut) === cleanRutUrl) ? trabGuardado.sessionId : "")
         || leerStorage("smk_ro_session")
-        || `SESION_RO_${limpiarRut(urlParams.get("rut") || trabGuardado.rut || "") || "GENERAL"}`
+        || `SESION_RO_${cleanRutUrl || limpiarRut(trabGuardado.rut) || "GENERAL"}`
       ).trim();
 
-      const sesionCoincideTrab = Boolean(trabGuardado.sessionId && trabGuardado.sessionId === sessionId);
-      const sesionCoincideBio = Boolean(bioGuardada.sessionId && bioGuardada.sessionId === sessionId);
+      const sesionCoincideTrab = Boolean(
+        trabGuardado
+        && (!trabGuardado.sessionId || trabGuardado.sessionId === sessionId)
+        && (!cleanRutUrl || !trabGuardado.rut || limpiarRut(trabGuardado.rut) === cleanRutUrl)
+      );
+      const sesionCoincideBio = Boolean(
+        bioGuardada
+        && (!bioGuardada.sessionId || bioGuardada.sessionId === sessionId)
+        && (!cleanRutUrl || !bioGuardada.rut || limpiarRut(bioGuardada.rut) === cleanRutUrl)
+      );
 
       const nombre = decodeURIComponent(
         urlParams.get("nombre")
@@ -1100,7 +1128,7 @@ function escaparHtml(str) {
         || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado Operacional")
       );
       const rut = decodeURIComponent(
-        urlParams.get("rut")
+        rutUrlRaw
         || (sesionCoincideTrab ? trabGuardado.rut : "")
         || leerStorage("smk_ro_rut")
         || "No Informado"
@@ -1161,6 +1189,8 @@ function escaparHtml(str) {
         if (cleanRut) {
           const rLat = parseInt(leerStorage(`smk_ro_${cleanRut}_${sessionId}_latencia_ms`) || "0", 10);
           if (rLat > 0) return rLat;
+          const rLatAny = parseInt(leerStorage(`smk_ro_${cleanRut}_latencia_ms`) || "0", 10);
+          if (rLatAny > 0) return rLatAny;
         }
         return sesionCoincideTrab ? (parseInt(trabGuardado.latenciaEquipoMs || "0", 10) || 0) : 0;
       })();
@@ -1183,6 +1213,7 @@ function escaparHtml(str) {
       let sesionCerradaFlag = Boolean(
         urlParams.get("cerrada") === "1"
         || leerStorage(`smk_ro_${sessionId}_cerrada`) === "true"
+        || (cleanRut && leerStorage(`smk_ro_${cleanRut}_${sessionId}_cerrada`) === "true")
       );
 
       let datosRemotosSupabase = {
@@ -1219,10 +1250,12 @@ function escaparHtml(str) {
         return "";
       }
 
-      function registroPerteneceASesion(item) {
+      function esCoincidenciaEstrictaSesion(item) {
         if (!item || typeof item !== "object") return true;
         if (item.sessionId && String(item.sessionId).trim() !== sessionId) return false;
-        if (item.cleanRut && cleanRut && limpiarRut(item.cleanRut) !== cleanRut) return false;
+        if (item.session_id && String(item.session_id).trim() !== sessionId) return false;
+        const rItem = limpiarRut(item.cleanRut || item.rut || "");
+        if (rItem && cleanRut && rItem !== cleanRut) return false;
         return true;
       }
 
@@ -1233,7 +1266,6 @@ function escaparHtml(str) {
           return img ? { img, ts: `CP${num} · Registrado` } : null;
         }
         if (typeof item === "object") {
-          if (!registroPerteneceASesion(item)) return null;
           const img = normalizarImagenValida(item);
           const horaReal = item.timestamp || item.fecha || item.ts || item.hora || item.created_at || "";
           if (img) {
@@ -1248,7 +1280,7 @@ function escaparHtml(str) {
 
       function buscarCheckpointRO(num) {
         const hito = `cp${num}`;
-        const candidatos = [
+        const candidatosEstricto = [
           datosRemotosSupabase.checkpoints[hito],
           etapasGuardadas?.[hito],
           etapasGuardadas?.[hito.toUpperCase()],
@@ -1261,10 +1293,35 @@ function escaparHtml(str) {
           sesionCoincideBio ? bioGuardada?.[hito.toUpperCase()] : null,
           sesionCoincideBio ? bioGuardada?.checkpoints?.[hito] : null
         ];
-        if (num === 1 && sesionCoincideTrab) {
-          candidatos.push(trabGuardado?.cp1, trabGuardado?.foto, trabGuardado?.fotoBase64);
+        if (num === 1) {
+          if (sesionCoincideTrab) candidatosEstricto.push(trabGuardado?.cp1, trabGuardado?.foto, trabGuardado?.fotoBase64);
+          if (sesionCoincideBio) candidatosEstricto.push(bioGuardada?.foto);
         }
-        for (const c of candidatos) {
+
+        for (const c of candidatosEstricto) {
+          if (c && typeof c === "object" && !esCoincidenciaEstrictaSesion(c)) continue;
+          const res = normalizarCheckpoint(c, num);
+          if (res && res.img) return res;
+        }
+
+        for (const c of candidatosEstricto) {
+          const res = normalizarCheckpoint(c, num);
+          if (res && res.img) return res;
+        }
+
+        if (cleanRut) {
+          const respaldosRut = [
+            parseJsonSafe(leerStorage(`sensometrika_${hito}_${cleanRut}`)),
+            num === 1 ? leerStorage(`sensometrika_ro_foto_${cleanRut}_${sessionId}`) : null,
+            num === 1 ? leerStorage(`sensometrika_ro_foto_${cleanRut}`) : null
+          ];
+          for (const c of respaldosRut) {
+            const res = normalizarCheckpoint(c, num);
+            if (res && res.img) return res;
+          }
+        }
+
+        for (const c of candidatosEstricto) {
           const res = normalizarCheckpoint(c, num);
           if (res) return res;
         }
@@ -1314,6 +1371,7 @@ function escaparHtml(str) {
           timestampIso: new Date().toISOString(),
           sessionId,
           cleanRut,
+          rut,
           checkpoint: keyEtapa,
           estadoCamara,
           completado: Boolean(imagenDataUrl)
@@ -1338,11 +1396,19 @@ function escaparHtml(str) {
           datosRemotosSupabase.firma,
           leerStorage(`smk_ro_${sessionId}_firma`),
           parseJsonSafe(leerStorage(`smk_ro_${sessionId}_firma`)),
+          cleanRut ? leerStorage(`sensometrika_ro_firma_${cleanRut}_${sessionId}`) : null,
+          leerStorage(`sensometrika_ro_firma_SINRUT_${sessionId}`),
           cleanRut ? leerStorage(`smk_ro_${cleanRut}_${sessionId}_firma`) : null,
+          cleanRut ? leerStorage(`sensometrika_ro_firma_${cleanRut}`) : null,
           sesionCoincideBio ? bioGuardada?.firma : null,
           sesionCoincideBio ? bioGuardada?.firmaDataUrl : null,
           sesionCoincideTrab ? trabGuardado?.firma : null
         ];
+        for (const c of candidatos) {
+          if (c && typeof c === "object" && !esCoincidenciaEstrictaSesion(c)) continue;
+          const img = normalizarImagenValida(c);
+          if (img) return img;
+        }
         for (const c of candidatos) {
           const img = normalizarImagenValida(c);
           if (img) return img;
@@ -1364,6 +1430,19 @@ function escaparHtml(str) {
         if (explicitMod.includes("punteo") || code.includes("PUNTEO")) return "punteo";
         if (explicitMod.includes("test") || explicitMod.includes("factores") || explicitMod.includes("cuestionario") || code.includes("TEST_RO") || code.includes("CUESTIONARIO")) return "test_operacional";
         return null;
+      }
+
+      function fusionarMetricasModulo(baseObj, extraObj) {
+        const a = (baseObj && typeof baseObj === "object") ? baseObj : {};
+        const b = (extraObj && typeof extraObj === "object") ? extraObj : {};
+        const merged = { ...a, ...b };
+        if (a.metricas || b.metricas) {
+          merged.metricas = {
+            ...(a.metricas && typeof a.metricas === "object" ? a.metricas : {}),
+            ...(b.metricas && typeof b.metricas === "object" ? b.metricas : {})
+          };
+        }
+        return merged;
       }
 
       async function hidratarDesdeSupabaseRO() {
@@ -1389,27 +1468,36 @@ function escaparHtml(str) {
         }
 
         try {
-          const resp = await client
+          let query = client
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
             .limit(300);
 
+          if (cleanRut && cleanRut !== "NOINFORMADO") {
+            query = query.eq("evaluated_rut", rut);
+          }
+
+          const resp = await query;
           if (resp && resp.error) {
             if (syncEl) syncEl.textContent = "Error al consultar nube (usando caché local)";
             return { ok: false, huboCambios: false };
           }
 
           const allFilas = Array.isArray(resp && resp.data) ? resp.data.slice().reverse() : [];
-          const filas = allFilas.filter((f) => {
+          const filasSesionExacta = allFilas.filter((f) => {
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
             const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
-            const rRutClean = limpiarRut(f.evaluated_rut || m.evaluated_rut || "");
-            if (rSes) {
-              return sessionId && rSes === sessionId;
-            }
-            return Boolean(cleanRut && rRutClean === cleanRut);
+            return Boolean(sessionId && rSes === sessionId);
           });
+
+          const filas = filasSesionExacta.length > 0
+            ? filasSesionExacta
+            : allFilas.filter((f) => {
+                const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
+                const rRutClean = limpiarRut(f.evaluated_rut || m.evaluated_rut || "");
+                return Boolean(cleanRut && rRutClean === cleanRut);
+              });
 
           if (!filas.length) {
             if (syncEl) syncEl.textContent = "Sin registros remotos en sesión";
@@ -1423,11 +1511,9 @@ function escaparHtml(str) {
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
             const tsStr = f.created_at ? new Date(f.created_at).toLocaleString("es-CL", { hour12: false }) : "";
 
-            if (typeof m.latenciaEquipoMs === "number" && m.latenciaEquipoMs > 0) {
-              datosRemotosSupabase.latenciaMs = m.latenciaEquipoMs;
-              huboCambios = true;
-            } else if (typeof m.latencia_equipo_ms === "number" && m.latencia_equipo_ms > 0) {
-              datosRemotosSupabase.latenciaMs = m.latencia_equipo_ms;
+            const latCand = numeroValido(m.latenciaEquipoMs ?? m.latencia_equipo_ms);
+            if (latCand && latCand > 0) {
+              datosRemotosSupabase.latenciaMs = Math.round(latCand);
               huboCambios = true;
             }
 
@@ -1459,6 +1545,21 @@ function escaparHtml(str) {
               huboCambios = true;
             }
 
+            if (m.resultados_modulos && typeof m.resultados_modulos === "object") {
+              Object.entries(m.resultados_modulos).forEach(([rawModKey, subDet]) => {
+                const slug = mapearModuloDesdeCodigo(rawModKey, subDet) || String(rawModKey || "").toLowerCase().trim();
+                if (slug && NOMBRES_MODULOS[slug] && subDet && typeof subDet === "object") {
+                  datosRemotosSupabase.modulos[slug] = fusionarMetricasModulo(datosRemotosSupabase.modulos[slug], {
+                    ...subDet,
+                    completado: true,
+                    estado: "completado",
+                    origen: "supabase"
+                  });
+                  huboCambios = true;
+                }
+              });
+            }
+
             if (Array.isArray(m.modulos_completados)) {
               m.modulos_completados.forEach((idMod) => {
                 const slug = mapearModuloDesdeCodigo(idMod, m) || String(idMod || "").toLowerCase().trim();
@@ -1473,13 +1574,13 @@ function escaparHtml(str) {
 
             const modSlug = mapearModuloDesdeCodigo(modCode, m);
             if (modSlug) {
-              datosRemotosSupabase.modulos[modSlug] = {
+              datosRemotosSupabase.modulos[modSlug] = fusionarMetricasModulo(datosRemotosSupabase.modulos[modSlug], {
                 ...m,
                 alertaConsistencia: m.alertaConsistencia ?? m.alerta_consistencia ?? (f.is_valid_test === false),
                 completado: true,
                 estado: "completado",
                 origen: "supabase"
-              };
+              });
               huboCambios = true;
             }
 
@@ -1553,23 +1654,32 @@ function escaparHtml(str) {
         document.getElementById("metaBioResumen").textContent = `${cpsCapturados} / 3 Checkpoints${firmaImg ? " + Firma" : " (Sin firma)"}`;
 
         const resMap = parseJsonSafe(leerStorage(`smk_ro_resultados_${sessionId}`)) || {};
+        const resMapRut = cleanRut ? (parseJsonSafe(leerStorage(`smk_ro_resultados_${cleanRut}`)) || {}) : {};
 
         function leerModuloRO(modId) {
-          if (resMap && resMap[modId] && typeof resMap[modId] === "object") return resMap[modId];
-          if (datosRemotosSupabase.modulos && datosRemotosSupabase.modulos[modId]) return datosRemotosSupabase.modulos[modId];
+          let combinado = null;
+          const candidatos = [
+            datosRemotosSupabase.modulos && datosRemotosSupabase.modulos[modId],
+            resMap && resMap[modId],
+            resMapRut && resMapRut[modId],
+            parseJsonSafe(leerStorage(`smk_ro_${sessionId}_modulo_${modId}`)),
+            cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`)) : null,
+            cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_modulo_${modId}`)) : null,
+            cleanRut ? parseJsonSafe(leerStorage(`smk_ro_persist_${modId}_${cleanRut}_${cargoSlug}`)) : null,
+            cleanRut ? parseJsonSafe(leerStorage(`smk_ro_persist_${modId}_${cleanRut}`)) : null,
+            modId === "test_operacional" ? parseJsonSafe(leerStorage(`smk_ro_${sessionId}_cuestionario`)) : null,
+            modId === "test_operacional" ? parseJsonSafe(leerStorage(`smk_ro_${sessionId}_modulo_cuestionario`)) : null
+          ].filter((x) => x && typeof x === "object");
 
-          const claves = [
-            `smk_ro_${sessionId}_modulo_${modId}`,
-            cleanRut ? `smk_ro_${cleanRut}_${sessionId}_modulo_${modId}` : "",
-            modId === "test_operacional" ? `smk_ro_${sessionId}_cuestionario` : "",
-            modId === "test_operacional" ? `smk_ro_${sessionId}_modulo_cuestionario` : ""
-          ].filter(Boolean);
-
-          for (const k of claves) {
-            const obj = parseJsonSafe(leerStorage(k));
-            if (obj && typeof obj === "object" && registroPerteneceASesion(obj)) return obj;
+          for (const obj of candidatos) {
+            if (obj.origen !== "supabase" && !esCoincidenciaEstrictaSesion(obj)) continue;
+            combinado = fusionarMetricasModulo(combinado, obj);
           }
-          return null;
+
+          if (!combinado && candidatos.length > 0) {
+            combinado = candidatos[0];
+          }
+          return combinado;
         }
 
         function esModuloCompletado(modId, data) {
@@ -1582,40 +1692,56 @@ function escaparHtml(str) {
           return false;
         }
 
-        function calcularRendimientoModuloPct(modId, m, tieneRegistroReal) {
+        function extraerMetricasPlanas(raw) {
+          const sub = (raw && raw.metricas && typeof raw.metricas === "object") ? raw.metricas : {};
+          const m = { ...sub, ...raw };
+
+          const promMs = numeroValido(
+            m.promedioLatenciaMs ?? m.promedioRtMs ?? m.promedioMs ?? m.promedioTiempo
+            ?? m.promedio_latencia_ms ?? m.promedio_rt_ms ?? m.latencia_promedio_ms ?? m.rt_medio_ms ?? m.latencia_ms
+          );
+          const sigma = numeroValido(
+            m.dispersionMs ?? m.sigmaMs ?? m.desviacionMs
+            ?? m.dispersion_ms ?? m.sigma_ms ?? m.desviacion_ms
+          );
+          const estabilidadNum = numeroValido(
+            m.estabilidadPct ?? m.estabilidad_pct ?? m.estabilidad
+          );
+          const prec = numeroValido(
+            m.puntaje ?? m.efectividad ?? m.efectividad_pct ?? m.precisionPct ?? m.precision_pct ?? m.precision
+          );
+
+          const omis = numeroValido(m.omisiones ?? m.omisiones_count) ?? 0;
+          const errAmar = numeroValido(m.erroresAmarillo ?? m.errores_amarillo) ?? 0;
+          const lapsos = numeroValido(m.lapsosCount ?? m.lapsos_count ?? m.lapsos) ?? 0;
+          const antic = numeroValido(m.anticipacionesCount ?? m.anticipaciones ?? m.anticipaciones_count) ?? 0;
+          const falsas = numeroValido(m.falsasAlarmas ?? m.falsas_alarmas) ?? 0;
+          const otrosErr = numeroValido(m.errores ?? m.total_errores ?? m.errores_totales ?? m.roces ?? m.toques) ?? 0;
+          const erroresNum = Math.max(0, Math.round(omis + errAmar + lapsos + antic + falsas + otrosErr));
+
+          return { m, promMs, sigma, estabilidadNum, prec, omis, errAmar, lapsos, antic, falsas, erroresNum };
+        }
+
+        function calcularRendimientoModuloPct(modId, info, tieneRegistroReal) {
           if (!tieneRegistroReal) return null;
+          const { m, promMs, sigma, estabilidadNum, prec, erroresNum } = info;
+          const baseScore = prec ?? estabilidadNum;
 
-          const puntajeDirecto = typeof m.puntaje === "number" ? m.puntaje
-            : (typeof m.efectividad === "number" ? m.efectividad
-            : (typeof m.precisionPct === "number" ? m.precisionPct
-            : (typeof m.precision === "number" ? m.precision : null)));
-
-          const omis = Number(m.omisiones ?? 0) || 0;
-          const errAmar = Number(m.erroresAmarillo ?? 0) || 0;
-          const lapsos = Number(m.lapsosCount ?? 0) || 0;
-          const antic = Number(m.anticipacionesCount ?? m.anticipaciones ?? 0) || 0;
-          const falsas = Number(m.falsasAlarmas ?? 0) || 0;
-          const otrosErr = Number(m.errores ?? m.roces ?? m.toques ?? 0) || 0;
-          const totalErrores = omis + errAmar + lapsos + antic + falsas + otrosErr;
-
-          const promMs = m.promedioLatenciaMs ?? m.promedioRtMs ?? m.promedioMs ?? m.promedioTiempo ?? null;
-          const sigma = m.dispersionMs ?? m.sigmaMs ?? m.desviacionMs ?? null;
-
-          let score = typeof puntajeDirecto === "number" ? puntajeDirecto : 85;
+          let score = typeof baseScore === "number" ? baseScore : 85;
 
           if (modId === "test_operacional") {
-            if (m.alertaConsistencia) score -= 18;
+            if (m.alertaConsistencia || m.alerta_consistencia) score -= 18;
           } else {
-            if (typeof puntajeDirecto !== "number") {
+            if (typeof baseScore !== "number") {
               if (typeof promMs === "number" && promMs > 0) {
                 score -= Math.max(0, Math.min(35, Math.round((promMs - 260) / 14)));
               }
               if (typeof sigma === "number" && sigma > 70) {
                 score -= Math.min(20, Math.round((sigma - 70) / 12));
               }
-              score -= Math.min(40, totalErrores * 5);
+              score -= Math.min(40, erroresNum * 5);
             } else {
-              score -= Math.min(15, totalErrores * 2);
+              score -= Math.min(15, erroresNum * 2);
             }
             if (m.aprobado === false) score = Math.min(score, 48);
           }
@@ -1657,7 +1783,6 @@ function escaparHtml(str) {
               tieneRegistroReal: false,
               rendimientoPct: null,
               aportePonderado: 0,
-              aporteRiesgo: 0,
               principal: "Sin registro",
               estabilidad: "--",
               errores: "--",
@@ -1671,58 +1796,49 @@ function escaparHtml(str) {
             };
           }
 
-          const m = raw ? ((raw.metricas && typeof raw.metricas === "object") ? { ...raw.metricas, ...raw } : raw) : {};
-          const promMs = m.promedioLatenciaMs ?? m.promedioRtMs ?? m.promedioMs ?? m.promedioTiempo ?? null;
-          const sigma = m.dispersionMs ?? m.sigmaMs ?? m.desviacionMs ?? null;
-          const prec = typeof m.puntaje === "number" ? m.puntaje
-            : (typeof m.efectividad === "number" ? m.efectividad
-            : (typeof m.precisionPct === "number" ? m.precisionPct
-            : (typeof m.precision === "number" ? m.precision : null)));
+          const info = extraerMetricasPlanas(raw || {});
+          const { m, promMs, sigma, estabilidadNum, prec, omis, errAmar, lapsos, antic, falsas, erroresNum } = info;
+          const rendimientoPct = tieneRegistroReal
+            ? calcularRendimientoModuloPct(modId, info, true)
+            : (sesionCerradaFlag ? 85 : null);
 
-          const omis = Number(m.omisiones ?? 0) || 0;
-          const errAmar = Number(m.erroresAmarillo ?? 0) || 0;
-          const lapsos = Number(m.lapsosCount ?? 0) || 0;
-          const antic = Number(m.anticipacionesCount ?? m.anticipaciones ?? 0) || 0;
-          const falsas = Number(m.falsasAlarmas ?? 0) || 0;
-          const otrosErr = Number(m.errores ?? m.roces ?? m.toques ?? 0) || 0;
-          const erroresNum = omis + errAmar + lapsos + antic + falsas + otrosErr;
-
-          let principal = sesionCerradaFlag && !tieneRegistroReal ? "Cerrado en sesión" : (m.metrica || (tieneRegistroReal ? "Completado" : "--"));
+          let principal = sesionCerradaFlag && !tieneRegistroReal
+            ? "Cerrado en sesión"
+            : (m.metrica || (typeof rendimientoPct === "number" ? `${rendimientoPct}%` : "Completado"));
           if (typeof promMs === "number") {
             principal = `${Math.round(promMs)} ms`;
           } else if (typeof prec === "number") {
             principal = modId === "test_operacional" ? `${Math.round(prec)} / 100 pts` : `${Math.round(prec)}%`;
           }
 
-          let estabilidad = "--";
+          const partesEst = [];
           if (modId === "test_operacional") {
-            estabilidad = m.alertaConsistencia ? "Inconsistencia detectada" : "Consistencia validada";
-          } else if (typeof sigma === "number" && typeof prec === "number") {
-            estabilidad = `σ ${Math.round(sigma)} ms · ${Math.round(prec)}%`;
-          } else if (typeof sigma === "number") {
-            estabilidad = `Disp. σ: ${Math.round(sigma)} ms`;
-          } else if (typeof prec === "number") {
-            estabilidad = `Efectividad: ${Math.round(prec)}%`;
+            partesEst.push((m.alertaConsistencia || m.alerta_consistencia) ? "Inconsistencia detectada" : "Consistencia validada");
+          } else {
+            if (typeof sigma === "number") partesEst.push(`σ ${Math.round(sigma)} ms`);
+            if (typeof estabilidadNum === "number") partesEst.push(`Estab. ${Math.round(estabilidadNum)}%`);
+            else if (typeof prec === "number") partesEst.push(`Efect. ${Math.round(prec)}%`);
+            else if (typeof rendimientoPct === "number") partesEst.push(`Rend. ${rendimientoPct}%`);
           }
+          if (!partesEst.length) partesEst.push(sesionCerradaFlag && !tieneRegistroReal ? "Cerrado en sesión" : "Registrado");
 
           let erroresTxt = String(erroresNum);
           if (modId === "reactimetro" && (omis > 0 || errAmar > 0)) {
-            erroresTxt = `${erroresNum} (${omis} omis / ${errAmar} amar)`;
+            erroresTxt = `${erroresNum} (${Math.round(omis)} omis / ${Math.round(errAmar)} amar)`;
           } else if (modId === "vigilancia" && (lapsos > 0 || antic > 0)) {
-            erroresTxt = `${erroresNum} (${lapsos} lapsos / ${antic} ant)`;
+            erroresTxt = `${erroresNum} (${Math.round(lapsos)} lapsos / ${Math.round(antic)} ant)`;
           } else if (modId === "impulsos" && (falsas > 0 || omis > 0)) {
-            erroresTxt = `${erroresNum} (${falsas} FA / ${omis} omis)`;
+            erroresTxt = `${erroresNum} (${Math.round(falsas)} FA / ${Math.round(omis)} omis)`;
           } else if (modId === "test_operacional") {
-            erroresTxt = m.alertaConsistencia ? "Alerta VC" : "0";
+            erroresTxt = (m.alertaConsistencia || m.alerta_consistencia) ? "Alerta VC" : "0";
           }
 
-          const rendimientoPct = tieneRegistroReal ? calcularRendimientoModuloPct(modId, m, true) : null;
           const aportePonderado = typeof rendimientoPct === "number"
             ? Math.round(((rendimientoPct * pesoCargo) / 100) * 10) / 10
             : 0;
 
           const aprobadoFlag = typeof m.aprobado === "boolean" ? m.aprobado : true;
-          const alerta = Boolean(tieneRegistroReal) && (!aprobadoFlag || erroresNum > 3 || Boolean(m.alertaConsistencia) || (typeof rendimientoPct === "number" && rendimientoPct < 70));
+          const alerta = Boolean(tieneRegistroReal) && (!aprobadoFlag || erroresNum > 3 || Boolean(m.alertaConsistencia || m.alerta_consistencia) || (typeof rendimientoPct === "number" && rendimientoPct < 70));
           const catMod = categorizarPorcentaje(rendimientoPct);
           const partesEtiqueta = catMod.etiqueta.split(" ");
 
@@ -1736,7 +1852,7 @@ function escaparHtml(str) {
             rendimientoPct,
             aportePonderado,
             principal,
-            estabilidad: `${estabilidad} · Err: ${erroresTxt}`,
+            estabilidad: `${partesEst.join(" · ")} · Err: ${erroresTxt}`,
             errores: erroresTxt,
             estadoBadge: alerta
               ? '<span class="badge warn">OBSERVADO</span>'
@@ -1745,8 +1861,8 @@ function escaparHtml(str) {
               ? `<span class="badge ${catMod.badgeClass}">${rendimientoPct}% · ${escaparHtml(partesEtiqueta[0] || "")} ${escaparHtml(partesEtiqueta[1] || "")}</span>`
               : '<span class="badge pend">CERRADO</span>',
             alerta,
-            promMs: typeof promMs === "number" ? promMs : null,
-            prec: typeof prec === "number" ? prec : null,
+            promMs,
+            prec,
             erroresNum,
             raw: m
           };
@@ -1761,14 +1877,14 @@ function escaparHtml(str) {
             <td>${escaparHtml(m.principal)}</td>
             <td>${escaparHtml(m.estabilidad)}</td>
             <td><strong>${m.pesoCargo}%</strong></td>
-            <td><strong>${m.tieneRegistroReal ? "+" + m.aportePonderado + " pts" : "--"}</strong></td>
+            <td><strong>${(m.tieneRegistroReal || sesionCerradaFlag) && typeof m.rendimientoPct === "number" ? "+" + m.aportePonderado + " pts" : "--"}</strong></td>
             <td>${m.estadoBadge}</td>
           </tr>
         `).join("");
 
         const totalModulosCargo = Math.max(1, listaModulos.length);
         const modulosCompletadosCount = listaModulos.filter((m) => m.completado).length;
-        const modulosConDatos = listaModulos.filter((m) => m.tieneRegistroReal && typeof m.rendimientoPct === "number");
+        const modulosConDatos = listaModulos.filter((m) => (m.tieneRegistroReal || sesionCerradaFlag) && typeof m.rendimientoPct === "number");
         const bateriaCompleta = sesionCerradaFlag || modulosCompletadosCount >= totalModulosCargo;
         const hayAlgunaEjecucion = modulosCompletadosCount > 0 || sesionCerradaFlag;
         const pctCobertura = sesionCerradaFlag
@@ -1853,7 +1969,7 @@ function escaparHtml(str) {
         const modTest = mapaModulos.test_operacional;
         const testRaw = modTest?.raw || null;
         const dimsObj = (testRaw && testRaw.dimensiones && typeof testRaw.dimensiones === "object") ? testRaw.dimensiones : null;
-        const roSubs = (testRaw && (testRaw.roSubescalas || (dimsObj && dimsObj.RO && dimsObj.RO.subescalas))) || null;
+        const roSubs = (testRaw && (testRaw.roSubescalas || testRaw.ro_subescalas || (dimsObj && dimsObj.RO && dimsObj.RO.subescalas))) || null;
 
         function extraerScoreDimRO(dimKey) {
           if (!dimsObj || !dimsObj[dimKey]) return null;
@@ -2009,7 +2125,7 @@ function escaparHtml(str) {
           let dic4 = "Sin datos suficientes para contrastar adherencia a protocolos del cargo.";
           if (typeof d4Score === "number" || typeof roScore === "number" || hayAlgunaEjecucion) {
             const d4Alto = ((d4Score ?? 65) >= 65) && ((roScore ?? 65) >= 65);
-            const vcBajo = (typeof vcScore === "number" && vcScore < 55) || Boolean(testRaw?.alertaConsistencia);
+            const vcBajo = (typeof vcScore === "number" && vcScore < 55) || Boolean(testRaw?.alertaConsistencia || testRaw?.alerta_consistencia);
             if (vcBajo) {
               tag4 = '<span class="badge warn">REVISAR CONSISTENCIA</span>';
               dic4 = `Índice de validez VC (${fmtPct(vcScore)}) o alerta de consistencia en cuestionario; ponderar con telemetría objetiva.`;
@@ -2042,7 +2158,7 @@ function escaparHtml(str) {
         `).join("");
 
         const tieneAlertasModulos = listaModulos.some((m) => m.alerta);
-        const alertaTest = Boolean(testRaw?.alertaConsistencia);
+        const alertaTest = Boolean(testRaw?.alertaConsistencia || testRaw?.alerta_consistencia);
 
         function calcularVigenciaRO() {
           if (esModoInvite) {
