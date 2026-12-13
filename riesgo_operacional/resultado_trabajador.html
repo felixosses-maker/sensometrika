@@ -678,6 +678,52 @@
         leerStorage("smk_ro_session") ||
         "SESION_RO_DEFAULT";
 
+      function perteneceASesionActual(obj) {
+        if (!obj || typeof obj !== "object") return false;
+        const sesObj = String(obj.sessionId || obj.session_id || "").trim();
+        if (sesObj && sesObj !== sessionId) return false;
+        const rutObj = limpiarRut(obj.rut || obj.evaluated_rut || "");
+        if (cRut && rutObj && rutObj !== cRut) return false;
+        return true;
+      }
+
+      function leerBiometriaYSesion() {
+        const etapasKey = `smk_ro_biometria_3etapas_${sessionId}`;
+        const etapas = parseJsonSafe(leerStorage(etapasKey), {});
+
+        const leerCp = (cp) => {
+          const raw = leerStorage(`smk_ro_${sessionId}_${cp}`) || (etapas && etapas[cp]) || null;
+          const parsed = parseJsonSafe(raw, null);
+          const obj = parsed && typeof parsed === "object"
+            ? parsed
+            : (typeof raw === "string" && raw.trim() ? { imagen: raw.trim(), checkpoint: cp, sessionId } : null);
+          return perteneceASesionActual(obj) ? obj : null;
+        };
+
+        const cp1 = leerCp("cp1");
+        const cp2 = leerCp("cp2");
+        const cp3 = leerCp("cp3");
+
+        const rawFirma = leerStorage(`smk_ro_${sessionId}_firma`);
+        const parsedFirma = parseJsonSafe(rawFirma, null);
+        const firmaObj = parsedFirma && typeof parsedFirma === "object"
+          ? parsedFirma
+          : (typeof rawFirma === "string" && rawFirma.trim() ? { firmaDataUrl: rawFirma.trim(), sessionId } : null);
+        const firma = perteneceASesionActual(firmaObj) ? firmaObj : null;
+
+        const etapasRegistradas = [cp1, cp2, cp3].filter(item => item && item.imagen).length;
+        return {
+          cp1,
+          cp2,
+          cp3,
+          firma,
+          etapasRegistradas,
+          firmaRegistrada: Boolean(firma && (firma.firmaDataUrl || firma.imagen || firma.dataUrl || firma.completado))
+        };
+      }
+
+      const bioSesion = leerBiometriaYSesion();
+
       const modeEfectivo = (urlParams.get("mode") || trabGuardado.mode || "b2b").trim();
       const rutEmpresa = (urlParams.get("rutEmpresa") || trabGuardado.rutEmpresa || empGuardada.rutEmpresa || "").trim();
       const codigoCompra = (urlParams.get("codigoCompra") || trabGuardado.codigoCompra || empGuardada.codigo || "").trim();
@@ -693,8 +739,12 @@
         resumenSesion = null;
       }
 
-      const informeConsolidado = parseJsonSafe(leerStorage(`smk_ro_${sessionId}_informe`), null)
-        || parseJsonSafe(leerStorage("smk_ro_ultimo_informe"), null);
+      const informeSesion = parseJsonSafe(leerStorage(`smk_ro_${sessionId}_informe`), null);
+      const ultimoInforme = parseJsonSafe(leerStorage("smk_ro_ultimo_informe"), null);
+      const informeConsolidado = (informeSesion && perteneceASesionActual(informeSesion))
+        ? informeSesion
+        : ((ultimoInforme && perteneceASesionActual(ultimoInforme)) ? ultimoInforme : null);
+
       const tieneInformeListo = Boolean(
         (informeConsolidado && informeConsolidado.sessionId === sessionId && informeConsolidado.informeListo) ||
         (resumenSesion && resumenSesion.informeListo)
@@ -740,11 +790,13 @@
       const resMap = parseJsonSafe(leerStorage(`smk_ro_resultados_${sessionId}`), {});
 
       function leerModuloRO(id, clavesAlternas) {
-        if (resMap && resMap[id] && typeof resMap[id] === "object") return resMap[id];
+        if (resMap && resMap[id] && typeof resMap[id] === "object" && perteneceASesionActual(resMap[id])) {
+          return resMap[id];
+        }
         const candidatos = [`smk_ro_${sessionId}_modulo_${id}`, ...(clavesAlternas || [])];
         for (const k of candidatos) {
           const obj = parseJsonSafe(leerStorage(k), null);
-          if (obj && typeof obj === "object") return obj;
+          if (obj && typeof obj === "object" && perteneceASesionActual(obj)) return obj;
         }
         return null;
       }
@@ -975,6 +1027,13 @@
         fechaCierre: fechaCierreIso,
         estadoBateria,
         informeListo: tieneInformeListo,
+        trazabilidadSesion: {
+          checkpointsRegistrados: bioSesion.etapasRegistradas,
+          cp1Presente: Boolean(bioSesion.cp1 && bioSesion.cp1.imagen),
+          cp2Presente: Boolean(bioSesion.cp2 && bioSesion.cp2.imagen),
+          cp3Presente: Boolean(bioSesion.cp3 && bioSesion.cp3.imagen),
+          firmaRegistrada: bioSesion.firmaRegistrada
+        },
         envioEmpresa: {
           informeGenerado: tieneInformeListo,
           enviado: tieneInformeListo,
@@ -1004,7 +1063,8 @@
       document.getElementById("lblFechaCierre").textContent = fechaCierreTexto;
 
       const totalSolicitados = listaModulosAmostrar.filter(m => m.estado !== "NO_CORRESPONDE_PERFIL").length;
-      document.getElementById("lblConteoModulos").textContent = `${ejecutadosList.length} de ${totalSolicitados} ejecutados`;
+      document.getElementById("lblConteoModulos").textContent =
+        `${ejecutadosList.length} de ${totalSolicitados} ejecutados · Bio ${bioSesion.etapasRegistradas}/3 · Firma ${bioSesion.firmaRegistrada ? "OK" : "Pend."}`;
 
       const pillEstado = document.getElementById("pillEstadoBateria");
       if (estadoBateria === "COMPLETADA") {
@@ -1128,6 +1188,8 @@
               estado_bateria: estadoBateria,
               modulos_completados: ejecutadosList.length,
               promedio_consolidado_pct: efectividadGlobal,
+              checkpoints_biometricos: bioSesion.etapasRegistradas,
+              firma_registrada: bioSesion.firmaRegistrada,
               alerta_consistencia_cuestionario: tieneAlertaCuest
             },
             integrity_hash: "SHA256_RO_RESUMEN_TRABAJADOR_OK",

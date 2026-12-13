@@ -612,6 +612,12 @@
         try { sessionStorage.setItem(key, str); } catch (_e) {}
       }
 
+      function eliminarStorage(key) {
+        if (!key) return;
+        try { localStorage.removeItem(key); } catch (_e) {}
+        try { sessionStorage.removeItem(key); } catch (_e) {}
+      }
+
       function leerJsonStorageMulti(keys) {
         for (const k of keys) {
           const parsed = parseJsonSafe(leerStorage(k));
@@ -878,6 +884,121 @@
         || (cleanRut ? `SESION_RO_${cleanRut}_${cargoSlug}` : "SESION_RO_DEFAULT")
       ).trim();
 
+      function limpiarBiometriaDeOtrasSesiones(sesionActual) {
+        try {
+          for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (!k || !k.startsWith("smk_ro_")) continue;
+            const esBiometriaOFirma =
+              k.includes("_cp1") ||
+              k.includes("_cp2") ||
+              k.includes("_cp3") ||
+              k.includes("_firma") ||
+              k.startsWith("smk_ro_biometria_3etapas_");
+            if (esBiometriaOFirma && !k.includes(sesionActual)) {
+              localStorage.removeItem(k);
+            }
+          }
+        } catch (_e) {}
+      }
+
+      limpiarBiometriaDeOtrasSesiones(sessionId);
+
+      function normalizarRegistroBiometrico(raw, checkpoint) {
+        const parsed = parseJsonSafe(raw);
+        const nowIso = new Date().toISOString();
+        const nowStr = new Date().toLocaleString("es-CL", { hour12: false });
+
+        if (!parsed) {
+          if (typeof raw === "string" && raw.trim()) {
+            return {
+              imagen: raw.trim(),
+              timestamp: nowStr,
+              updatedAt: nowIso,
+              checkpoint,
+              sessionId,
+              rut: cleanRut || rut,
+              estadoCamara: "OK",
+              completado: true
+            };
+          }
+          return null;
+        }
+
+        if (typeof parsed === "string") {
+          return {
+            imagen: parsed,
+            timestamp: nowStr,
+            updatedAt: nowIso,
+            checkpoint,
+            sessionId,
+            rut: cleanRut || rut,
+            estadoCamara: "OK",
+            completado: Boolean(parsed)
+          };
+        }
+
+        const img = parsed.imagen || parsed.foto || parsed.dataUrl || parsed.firmaDataUrl || null;
+        return {
+          ...parsed,
+          imagen: img,
+          timestamp: parsed.timestamp || nowStr,
+          updatedAt: parsed.updatedAt || nowIso,
+          checkpoint: parsed.checkpoint || checkpoint,
+          sessionId: parsed.sessionId || sessionId,
+          rut: parsed.rut || cleanRut || rut,
+          estadoCamara: parsed.estadoCamara || (img ? "OK" : "SIN_CAPTURA"),
+          completado: typeof parsed.completado === "boolean" ? parsed.completado : Boolean(img)
+        };
+      }
+
+      function guardarEtapaEnSesion(checkpoint, rawValue) {
+        const norm = normalizarRegistroBiometrico(rawValue, checkpoint);
+        if (!norm) return null;
+
+        guardarStorage(`smk_ro_${sessionId}_${checkpoint}`, norm);
+        const etapasKey = `smk_ro_biometria_3etapas_${sessionId}`;
+        const etapasActuales = parseJsonSafe(leerStorage(etapasKey)) || {};
+        if (checkpoint === "cp1" || checkpoint === "cp2" || checkpoint === "cp3") {
+          etapasActuales[checkpoint] = norm;
+          guardarStorage(etapasKey, etapasActuales);
+        }
+        return norm;
+      }
+
+      function obtenerBiometriaResumenLocal() {
+        const etapasKey = `smk_ro_biometria_3etapas_${sessionId}`;
+        const etapas = parseJsonSafe(leerStorage(etapasKey)) || {};
+
+        const cp1 = guardarEtapaEnSesion("cp1", leerStorage(`smk_ro_${sessionId}_cp1`) || etapas.cp1 || null);
+        const cp2 = guardarEtapaEnSesion("cp2", leerStorage(`smk_ro_${sessionId}_cp2`) || etapas.cp2 || null);
+        const cp3 = guardarEtapaEnSesion("cp3", leerStorage(`smk_ro_${sessionId}_cp3`) || etapas.cp3 || null);
+
+        const rawFirma = leerStorage(`smk_ro_${sessionId}_firma`) || leerStorage("smk_ro_firma_sesion");
+        const parsedFirma = parseJsonSafe(rawFirma);
+        const firma = parsedFirma && typeof parsedFirma === "object"
+          ? {
+              ...parsedFirma,
+              sessionId: parsedFirma.sessionId || sessionId,
+              rut: parsedFirma.rut || cleanRut || rut,
+              timestamp: parsedFirma.timestamp || new Date().toLocaleString("es-CL", { hour12: false })
+            }
+          : (rawFirma
+              ? {
+                  firmaDataUrl: rawFirma,
+                  sessionId,
+                  rut: cleanRut || rut,
+                  timestamp: new Date().toLocaleString("es-CL", { hour12: false })
+                }
+              : null);
+
+        if (firma) {
+          guardarStorage(`smk_ro_${sessionId}_firma`, firma);
+        }
+
+        return { cp1, cp2, cp3, firma };
+      }
+
       const latenciaMsParam = params.get("latenciaMs")
         || (trabGuardado.latenciaEquipoMs ? String(trabGuardado.latenciaEquipoMs) : "")
         || leerStorage(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_latencia_ms`)
@@ -894,6 +1015,18 @@
       const fotoSesion = /^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(String(fotoCruda || ""))
         ? fotoCruda
         : "";
+
+      if (fotoSesion && !leerStorage(`smk_ro_${sessionId}_cp1`)) {
+        guardarEtapaEnSesion("cp1", {
+          imagen: fotoSesion,
+          timestamp: new Date().toLocaleString("es-CL", { hour12: false }),
+          checkpoint: "cp1",
+          sessionId,
+          rut: cleanRut || rut,
+          estadoCamara: "OK",
+          completado: true
+        });
+      }
 
       guardarStorage("smk_ro_session", sessionId);
       guardarStorage("smk_ro_cargo", cargoSlug);
@@ -999,20 +1132,6 @@
         document.getElementById("guiaPreviaRO").classList.remove("visible");
       };
 
-      function obtenerBiometriaResumenLocal() {
-        const etapas = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
-        const cp1 = leerStorage(`smk_ro_${sessionId}_cp1`) || etapas.cp1 || null;
-        const cp2 = leerStorage(`smk_ro_${sessionId}_cp2`) || etapas.cp2 || null;
-        const cp3 = leerStorage(`smk_ro_${sessionId}_cp3`) || etapas.cp3 || null;
-        const firma = leerStorage(`smk_ro_${sessionId}_firma`) || null;
-        return {
-          cp1: parseJsonSafe(cp1) || cp1,
-          cp2: parseJsonSafe(cp2) || cp2,
-          cp3: parseJsonSafe(cp3) || cp3,
-          firma: parseJsonSafe(firma) || firma
-        };
-      }
-
       async function capturarFotoCamaraSilenciosa() {
         if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
           return { imagen: null, estadoCamara: "NO_SOPORTADA" };
@@ -1042,6 +1161,36 @@
             try { stream.getTracks().forEach((t) => t.stop()); } catch (_e) {}
           }
         }
+      }
+
+      async function capturarEtapaBiometricaSiFalta(checkpoint) {
+        const bioRes = obtenerBiometriaResumenLocal();
+        const actual = bioRes[checkpoint];
+        if (actual && actual.imagen && actual.sessionId === sessionId) {
+          return actual;
+        }
+
+        const flagIntento = `smk_ro_${sessionId}_${checkpoint}_intentado`;
+        if (checkpoint === "cp2" && leerStorage(flagIntento) === "true") {
+          return actual;
+        }
+        if (checkpoint === "cp2") {
+          guardarStorage(flagIntento, "true");
+        }
+
+        const captura = await capturarFotoCamaraSilenciosa();
+        const payload = {
+          imagen: captura.imagen,
+          timestamp: new Date().toLocaleString("es-CL", { hour12: false }),
+          updatedAt: new Date().toISOString(),
+          checkpoint,
+          sessionId,
+          rut: cleanRut || rut,
+          estadoCamara: captura.estadoCamara,
+          completado: Boolean(captura.imagen)
+        };
+
+        return guardarEtapaEnSesion(checkpoint, payload);
       }
 
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
@@ -1204,6 +1353,8 @@
           detalleModulos[id] = obtenerRegistroModulo(id);
         });
 
+        const bioRes = obtenerBiometriaResumenLocal();
+
         const resumenDashboard = {
           sessionId,
           rut,
@@ -1223,6 +1374,12 @@
           bateriaCompleta,
           estado: bateriaCompleta ? "COMPLETADO" : (completadosOrdenados.length > 0 ? "EN_PROGRESO" : "PENDIENTE"),
           resultados: detalleModulos,
+          biometria: {
+            cp1: bioRes.cp1,
+            cp2: bioRes.cp2,
+            cp3: bioRes.cp3,
+            firma: bioRes.firma
+          },
           actualizadoEn: new Date().toISOString()
         };
 
@@ -1254,7 +1411,6 @@
           const yaEnviado = parseJsonSafe(leerStorage(claveEnvio));
 
           if (!yaEnviado) {
-            const bioRes = obtenerBiometriaResumenLocal();
             const payloadEnvio = {
               sessionId,
               rut,
@@ -1346,7 +1502,6 @@
 
           const resMapKey = `smk_ro_resultados_${sessionId}`;
           const resMap = parseJsonSafe(leerStorage(resMapKey)) || {};
-          const etapas3 = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
           let huboCambios = false;
 
           for (const row of data) {
@@ -1368,22 +1523,22 @@
             const firmaCand = m.firma || m.firma_img || m.firmaDataUrl || null;
 
             if (cp1Cand && !leerStorage(`smk_ro_${sessionId}_cp1`)) {
-              guardarStorage(`smk_ro_${sessionId}_cp1`, cp1Cand);
-              etapas3.cp1 = parseJsonSafe(cp1Cand) || cp1Cand;
+              guardarEtapaEnSesion("cp1", cp1Cand);
               huboCambios = true;
             }
             if (cp2Cand && !leerStorage(`smk_ro_${sessionId}_cp2`)) {
-              guardarStorage(`smk_ro_${sessionId}_cp2`, cp2Cand);
-              etapas3.cp2 = parseJsonSafe(cp2Cand) || cp2Cand;
+              guardarEtapaEnSesion("cp2", cp2Cand);
               huboCambios = true;
             }
             if (cp3Cand && !leerStorage(`smk_ro_${sessionId}_cp3`)) {
-              guardarStorage(`smk_ro_${sessionId}_cp3`, cp3Cand);
-              etapas3.cp3 = parseJsonSafe(cp3Cand) || cp3Cand;
+              guardarEtapaEnSesion("cp3", cp3Cand);
               huboCambios = true;
             }
             if (firmaCand && !leerStorage(`smk_ro_${sessionId}_firma`)) {
-              guardarStorage(`smk_ro_${sessionId}_firma`, firmaCand);
+              const parsedFirma = parseJsonSafe(firmaCand);
+              guardarStorage(`smk_ro_${sessionId}_firma`, parsedFirma && typeof parsedFirma === "object"
+                ? { ...parsedFirma, sessionId, rut: row.evaluated_rut || cleanRut || rut }
+                : { firmaDataUrl: firmaCand, sessionId, rut: row.evaluated_rut || cleanRut || rut });
               huboCambios = true;
             }
 
@@ -1437,7 +1592,6 @@
           }
 
           if (huboCambios) {
-            guardarStorage(`smk_ro_biometria_3etapas_${sessionId}`, etapas3);
             guardarStorage(resMapKey, resMap);
             if (cleanRut) guardarStorage(`smk_ro_resultados_${cleanRut}`, resMap);
             renderModulos();
@@ -1538,6 +1692,12 @@
 
         const completados = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).map((m) => m.id);
         const total = cfgCargo.modulos.length;
+        const mitadAlcanzada = total > 0 && completados.length >= Math.ceil(total / 2);
+
+        if (!sesionCerrada && mitadAlcanzada) {
+          capturarEtapaBiometricaSiFalta("cp2").catch(() => {});
+        }
+
         const bateriaListaParaCerrar = total > 0 && completados.length >= total;
         const btnCerrar = document.getElementById("btnCerrarSesionRO");
 
@@ -1613,20 +1773,8 @@
         btn.textContent = "Cerrando sesión...";
 
         try {
-          const etapas3 = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
-          if (!etapas3.cp3) {
-            const capturaCp3 = await capturarFotoCamaraSilenciosa();
-            const payloadCp3 = {
-              imagen: capturaCp3.imagen,
-              timestamp: new Date().toLocaleString("es-CL", { hour12: false }),
-              checkpoint: "cp3",
-              estadoCamara: capturaCp3.estadoCamara,
-              completado: Boolean(capturaCp3.imagen)
-            };
-            etapas3.cp3 = payloadCp3;
-            guardarStorage(`smk_ro_biometria_3etapas_${sessionId}`, etapas3);
-            guardarStorage(`smk_ro_${sessionId}_cp3`, payloadCp3);
-          }
+          await capturarEtapaBiometricaSiFalta("cp2");
+          await capturarEtapaBiometricaSiFalta("cp3");
 
           sesionCerrada = true;
           guardarStorage(`smk_ro_${sessionId}_cerrada`, "true");
@@ -1676,6 +1824,11 @@
         e.preventDefault();
         const modId = card.dataset.modId;
         const modTitulo = card.dataset.modTitulo || modId;
+
+        const completadosActuales = cfgCargo.modulos.filter((m) => estaCompletado(m.id)).length;
+        if (completadosActuales >= Math.ceil(cfgCargo.modulos.length / 2)) {
+          await capturarEtapaBiometricaSiFalta("cp2");
+        }
 
         const destino = await resolverUrlExistenteModulo(modId, false);
         if (!destino) return;

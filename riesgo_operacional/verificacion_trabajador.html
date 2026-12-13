@@ -661,6 +661,12 @@
         try { sessionStorage.setItem(key, str); } catch (_e) {}
       }
 
+      function borrarStorage(key) {
+        if (!key) return;
+        try { localStorage.removeItem(key); } catch (_e) {}
+        try { sessionStorage.removeItem(key); } catch (_e) {}
+      }
+
       function limpiarRut(r) {
         return String(r || "").replace(/[^0-9Kk]/g, "").toUpperCase();
       }
@@ -708,6 +714,7 @@
         const regRut = limpiarRut(registro.rut || "");
         const regToken = registro.token || "";
 
+        if (regSession && regSession !== sessionId) return false;
         if (tokenParam && regToken && regToken === tokenParam) return true;
         if (regSession && regSession === sessionId) {
           return !cleanRutParam || !regRut || regRut === cleanRutParam;
@@ -723,6 +730,80 @@
         : (coincideConSesionActual(bioGuardada) ? bioGuardada : null);
 
       const evaluacionYaIniciada = Boolean(registroPrevio);
+
+      function limpiarDatosDeSesion(sid, cRut) {
+        borrarStorage(`smk_ro_biometria_3etapas_${sid}`);
+        borrarStorage(`smk_ro_${sid}_cp1`);
+        borrarStorage(`smk_ro_${sid}_cp2`);
+        borrarStorage(`smk_ro_${sid}_cp3`);
+        borrarStorage(`smk_ro_${sid}_cp2_intentado`);
+        borrarStorage(`smk_ro_${sid}_firma`);
+        borrarStorage(`smk_ro_${sid}_cerrada`);
+        borrarStorage(`smk_ro_resultados_${sid}`);
+        if (cRut) {
+          borrarStorage(`sensometrika_cp1_${cRut}_${sid}`);
+          borrarStorage(`sensometrika_cp2_${cRut}_${sid}`);
+          borrarStorage(`sensometrika_cp3_${cRut}_${sid}`);
+          borrarStorage(`sensometrika_cp1_${cRut}`);
+          borrarStorage(`sensometrika_cp2_${cRut}`);
+          borrarStorage(`sensometrika_cp3_${cRut}`);
+          borrarStorage(`sensometrika_ro_firma_${cRut}_${sid}`);
+          borrarStorage(`smk_ro_${cRut}_${sid}_cerrada`);
+        }
+      }
+
+      if (esNuevaEvaluacion) {
+        limpiarDatosDeSesion(sessionId, cleanRutParam);
+        const sidAnterior = leerStorage("smk_ro_session") || (trabGuardado && trabGuardado.sessionId) || "";
+        if (sidAnterior && sidAnterior !== sessionId) {
+          limpiarDatosDeSesion(sidAnterior, cleanRutParam || limpiarRut(trabGuardado && trabGuardado.rut));
+        }
+      }
+
+      window.SmkRoBiometria3Etapas = {
+        registrarCheckpoint(etapa, imagenDataUrl, sid = sessionId, rutEval = rutParam) {
+          const etapaNorm = String(etapa || "").toLowerCase();
+          if (!["cp1", "cp2", "cp3"].includes(etapaNorm)) return null;
+          const sidFinal = (sid || leerStorage("smk_ro_session") || sessionId).trim();
+          const cRutFinal = limpiarRut(rutEval || (trabGuardado && trabGuardado.rut) || inpRut?.value || "");
+          const ahoraIso = new Date().toISOString();
+          const ahoraFmt = new Date().toLocaleString("es-CL", { hour12: false });
+
+          const payloadEtapa = {
+            imagen: imagenDataUrl || null,
+            timestamp: ahoraFmt,
+            timestampIso: ahoraIso,
+            sessionId: sidFinal,
+            cleanRut: cRutFinal,
+            rut: rutEval || (trabGuardado && trabGuardado.rut) || inpRut?.value || "",
+            checkpoint: etapaNorm,
+            completado: Boolean(imagenDataUrl)
+          };
+
+          guardarStorage(`smk_ro_${sidFinal}_${etapaNorm}`, payloadEtapa);
+          if (cRutFinal) {
+            guardarStorage(`sensometrika_${etapaNorm}_${cRutFinal}_${sidFinal}`, payloadEtapa);
+            guardarStorage(`sensometrika_${etapaNorm}_${cRutFinal}`, payloadEtapa);
+          }
+
+          const etapasKey = `smk_ro_biometria_3etapas_${sidFinal}`;
+          const actual = parseJsonSafe(leerStorage(etapasKey)) || {};
+          actual[etapaNorm] = payloadEtapa;
+          guardarStorage(etapasKey, actual);
+
+          const bioActual = parseJsonSafe(leerStorage("smk_ro_biometria")) || {};
+          if (!bioActual.sessionId || bioActual.sessionId === sidFinal) {
+            bioActual.sessionId = sidFinal;
+            bioActual[etapaNorm] = payloadEtapa;
+            if (etapaNorm === "cp1" && imagenDataUrl) {
+              bioActual.foto = imagenDataUrl;
+              bioActual.timestamp = ahoraFmt;
+            }
+            guardarStorage("smk_ro_biometria", bioActual);
+          }
+          return payloadEtapa;
+        }
+      };
 
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -1030,12 +1111,13 @@
       const lblEstadoBiometria = document.getElementById("lblEstadoBiometria");
       let streamCam = null;
       let fotoCapturadaEnPaso = null;
+      let horaCapturaActual = null;
 
       function actualizarEstadoBiometria() {
         if (fotoCapturadaEnPaso) {
           lblEstadoBiometria.textContent = evaluacionYaIniciada
-            ? "✓ Captura biométrica de reingreso registrada."
-            : "✓ Captura biométrica registrada.";
+            ? `✓ Captura biométrica de reingreso registrada (${horaCapturaActual || ""}).`
+            : `✓ Captura biométrica registrada (${horaCapturaActual || ""}).`;
           lblEstadoBiometria.classList.add("ok");
         } else {
           lblEstadoBiometria.textContent = evaluacionYaIniciada
@@ -1064,6 +1146,7 @@
         const ctx = canvasFoto.getContext("2d");
         ctx.drawImage(videoEl, 0, 0, canvasFoto.width, canvasFoto.height);
         fotoCapturadaEnPaso = canvasFoto.toDataURL("image/jpeg", 0.8);
+        horaCapturaActual = new Date().toLocaleString("es-CL", { hour12: false });
         canvasFoto.style.display = "block";
         videoEl.style.display = "none";
         lblAviso.textContent = "";
@@ -1072,6 +1155,7 @@
 
       document.getElementById("btnRepetirToma").addEventListener("click", () => {
         fotoCapturadaEnPaso = null;
+        horaCapturaActual = null;
         canvasFoto.style.display = "none";
         videoEl.style.display = "block";
         actualizarEstadoBiometria();
@@ -1228,19 +1312,23 @@
           return;
         }
 
-        lblAviso.textContent = "";
-        clearTimeout(timerEstimulo);
-        muestreoActivo = false;
-
-        const fotoFinalInforme = (evaluacionYaIniciada && registroPrevio && registroPrevio.foto)
-          ? registroPrevio.foto
-          : fotoCapturadaEnPaso;
-
         const firmaUrl = (evaluacionYaIniciada && registroPrevio && registroPrevio.firma)
           ? registroPrevio.firma
           : ((tieneFirma && trazosFirma > 0) ? canvasFirma.toDataURL("image/png") : "");
 
-        const nowTs = new Date().toLocaleString("es-CL", { hour12: false });
+        if (!evaluacionYaIniciada && !firmaUrl) {
+          lblAviso.textContent = "Debes registrar tu firma digital en el recuadro antes de continuar.";
+          return;
+        }
+
+        lblAviso.textContent = "";
+        clearTimeout(timerEstimulo);
+        muestreoActivo = false;
+
+        const nowTs = horaCapturaActual || new Date().toLocaleString("es-CL", { hour12: false });
+        const nowIso = new Date().toISOString();
+        const fotoFinalInforme = fotoCapturadaEnPaso;
+
         const cleanRut = limpiarRut(rut);
         const cargoValor = cargoTexto || cargoParam || "Cargo Operacional";
 
@@ -1249,11 +1337,28 @@
         const cp1Payload = {
           imagen: fotoFinalInforme,
           timestamp: nowTs,
+          timestampIso: nowIso,
+          sessionId,
+          cleanRut,
+          rut,
           checkpoint: "cp1",
+          estadoCamara: "OK",
+          completado: true,
           reingreso: evaluacionYaIniciada,
           fotoReingreso: evaluacionYaIniciada ? fotoCapturadaEnPaso : null
         };
         etapasActuales.cp1 = cp1Payload;
+
+        const firmaPayload = firmaUrl ? {
+          firmaDataUrl: firmaUrl,
+          imagen: firmaUrl,
+          timestamp: nowTs,
+          timestampIso: nowIso,
+          sessionId,
+          cleanRut,
+          rut,
+          completado: true
+        } : null;
 
         const payloadTrabajador = {
           nombre,
@@ -1274,7 +1379,7 @@
           cp1: cp1Payload,
           consentimiento: true,
           registroCompletado: true,
-          fechaRegistro: (registroPrevio && registroPrevio.fechaRegistro) || nowTs,
+          fechaRegistro: nowTs,
           ultimoReingresoBiometrico: evaluacionYaIniciada ? nowTs : ""
         };
 
@@ -1288,10 +1393,10 @@
           ultimaBiometriaReingreso: evaluacionYaIniciada ? fotoCapturadaEnPaso : "",
           firma: firmaUrl,
           cp1: cp1Payload,
-          cp2: etapasActuales.cp2 || null,
-          cp3: etapasActuales.cp3 || null,
+          cp2: etapasActuales.cp2 && etapasActuales.cp2.sessionId === sessionId ? etapasActuales.cp2 : null,
+          cp3: etapasActuales.cp3 && etapasActuales.cp3.sessionId === sessionId ? etapasActuales.cp3 : null,
           registroCompletado: true,
-          timestamp: (registroPrevio && registroPrevio.timestamp) || nowTs
+          timestamp: nowTs
         };
 
         guardarStorage("smk_ro_session", sessionId);
@@ -1302,14 +1407,15 @@
         guardarStorage(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_latencia_ms`, String(latenciaEquipoMs));
         guardarStorage(`smk_ro_${cleanRut || "SINRUT"}_${sessionId}_verificado`, "true");
 
-        if (firmaUrl) {
+        if (firmaUrl && firmaPayload) {
           guardarStorage(`sensometrika_ro_firma_${cleanRut || "SINRUT"}_${sessionId}`, firmaUrl);
-          guardarStorage(`smk_ro_${sessionId}_firma`, firmaUrl);
+          guardarStorage(`smk_ro_${sessionId}_firma`, firmaPayload);
         }
         if (fotoFinalInforme) {
           guardarStorage(`sensometrika_ro_foto_${cleanRut || "SINRUT"}_${sessionId}`, fotoFinalInforme);
           guardarStorage(`smk_ro_${sessionId}_cp1`, cp1Payload);
           if (cleanRut) {
+            guardarStorage(`sensometrika_cp1_${cleanRut}_${sessionId}`, cp1Payload);
             guardarStorage(`sensometrika_cp1_${cleanRut}`, cp1Payload);
           }
           guardarStorage(etapasKey, etapasActuales);
@@ -1326,6 +1432,7 @@
             foto_capturada: Boolean(fotoFinalInforme),
             firma_registrada: Boolean(firmaUrl),
             checkpoint_registrado: "cp1",
+            timestamp_cp1: nowTs,
             consentimiento: true,
             estado_enlace: "EN_EJECUCION"
           },
