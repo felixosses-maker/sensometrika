@@ -1590,7 +1590,6 @@
         const firmaImg = buscarFirmaRO();
         const cpsCapturados = [cp1, cp2, cp3].filter((c) => c && (c.img || c.ts)).length;
         const tieneBiometriaBase = Boolean((cp1 && (cp1.img || cp1.ts)) || cpsCapturados >= 1) && Boolean(firmaImg);
-        const biometriaIntegra = Boolean((cp1 || cp2 || cp3) && firmaImg);
 
         function renderBioCard(etiqueta, registro, esFirma, hitoCodigo) {
           const etiquetaSafe = escaparHtml(etiqueta);
@@ -1779,10 +1778,12 @@
           let principal = sesionCerradaFlag && !tieneRegistroReal
             ? "Cerrado en sesión"
             : (m.metrica || (typeof rendimientoPct === "number" ? `${rendimientoPct}%` : "Completado"));
-          if (typeof promMs === "number") {
+          if (typeof promMs === "number" && promMs > 0) {
             principal = `${Math.round(promMs)} ms`;
           } else if (typeof prec === "number") {
             principal = modId === "test_operacional" ? `${Math.round(prec)} / 100 pts` : `${Math.round(prec)}%`;
+          } else if (modId === "reactimetro" && !tieneRegistroReal) {
+            principal = "Sin registro local";
           }
 
           const partesEst = [];
@@ -1872,19 +1873,22 @@
           ? Math.round((sumaPonderadaEjecutada / pesoEjecutadoTotal) * 100)
           : (sesionCerradaFlag ? 85 : null);
 
-        // Solo penaliza si falta captura biométrica inicial (CP1) o firma una vez iniciada/cerrada la evaluación
+        // Opción 1: la latencia del equipo se registra como calibración de hardware (sin castigo por ms/450),
+        // y la custodia/equipo es 0% cuando la cadena de custodia y calibración están dentro de rango.
         const faltaBioInicial = hayAlgunaEjecucion && !tieneBiometriaBase;
-        const penalizacionBio = faltaBioInicial ? 6 : 0;
-        const penalizacionLat = (hayAlgunaEjecucion && alertaLatenciaAlta) ? 5 : 0;
-        const penalizacionTotal = penalizacionBio + penalizacionLat;
+        const ajusteCustodiaPct = faltaBioInicial ? 6 : 0;
 
         const pctAptitudFinal = typeof scoreSobreEjecutado === "number"
-          ? Math.max(0, Math.min(100, Math.round(scoreSobreEjecutado - penalizacionTotal)))
+          ? Math.max(0, Math.min(100, Math.round(scoreSobreEjecutado - ajusteCustodiaPct)))
           : null;
 
         const pctRiesgoFinal = typeof pctAptitudFinal === "number"
           ? (100 - pctAptitudFinal)
           : null;
+
+        const estadoCalibracionTxt = latenciaEquipoMs > 0
+          ? (alertaLatenciaAlta ? `${latenciaEquipoMs} ms · Observación` : `${latenciaEquipoMs} ms · Calibrado`)
+          : "Sin calibración";
 
         document.getElementById("subtituloTablaCargo").textContent =
           `Matriz de Ponderación del Cargo: ${cfgCargo.titulo} (Total Pesos: 100%)`;
@@ -1903,11 +1907,11 @@
           `;
         }).join("") + `
           <tr>
-            <td><strong>Custodia Biométrica (${cpsCapturados}/3 CP · ${firmaImg ? "Firma OK" : "Sin firma"}) y Latencia Equipo (${latenciaEquipoMs > 0 ? latenciaEquipoMs + " ms" : "N/R"})</strong></td>
-            <td><strong>Ajuste</strong></td>
-            <td>${hayAlgunaEjecucion ? (penalizacionTotal > 0 ? "-" + penalizacionTotal + "% desc." : "0% desc.") : "--"}</td>
-            <td><strong>${hayAlgunaEjecucion ? "-" + penalizacionTotal + " pts" : "--"}</strong></td>
-            <td><span class="badge ${penalizacionTotal > 0 ? "warn" : "ok"}">${hayAlgunaEjecucion ? (penalizacionTotal > 0 ? "PENALIZACIÓN APLICADA" : "VALIDADA") : "PENDIENTE"}</span></td>
+            <td><strong>Custodia Biométrica (${cpsCapturados}/3 CP · ${firmaImg ? "Firma OK" : "Sin firma"}) · Calibración Equipo (${escaparHtml(estadoCalibracionTxt)})</strong></td>
+            <td><strong>Control</strong></td>
+            <td>${hayAlgunaEjecucion ? (ajusteCustodiaPct > 0 ? "-" + ajusteCustodiaPct + "% cust." : "0% desc.") : "--"}</td>
+            <td><strong>${hayAlgunaEjecucion ? (ajusteCustodiaPct > 0 ? "-" + ajusteCustodiaPct + " pts" : "0 pts") : "--"}</strong></td>
+            <td><span class="badge ${ajusteCustodiaPct > 0 ? "warn" : "ok"}">${hayAlgunaEjecucion ? (ajusteCustodiaPct > 0 ? "REVISAR CUSTODIA" : "VALIDADA (0%)") : "PENDIENTE"}</span></td>
           </tr>
         `;
 
@@ -1916,17 +1920,17 @@
           <div class="algo-step-card">
             <span class="algo-step-label">Paso 1 · Base Ponderada</span>
             <span class="algo-step-val">${typeof scoreSobreEjecutado === "number" ? scoreSobreEjecutado + "%" : "--%"}</span>
-            <span class="algo-step-desc">Promedio ponderado sobre ${pesoEjecutadoTotal}% de peso ejecutado (${modulosConDatos.length}/${totalModulosCargo} pruebas).</span>
+            <span class="algo-step-desc">Promedio ponderado de módulos/test sobre ${pesoEjecutadoTotal}% de peso ejecutado (${modulosConDatos.length}/${totalModulosCargo} pruebas).</span>
           </div>
           <div class="algo-step-card">
             <span class="algo-step-label">Paso 2 · Custodia y Equipo</span>
-            <span class="algo-step-val">${hayAlgunaEjecucion ? "-" + penalizacionTotal + "%" : "--%"}</span>
-            <span class="algo-step-desc">Bio inicial/firma ${tieneBiometriaBase ? "OK" : "incompleta"} (-${penalizacionBio}%) y latencia equipo (-${penalizacionLat}%).</span>
+            <span class="algo-step-val">${hayAlgunaEjecucion ? (ajusteCustodiaPct > 0 ? "-" + ajusteCustodiaPct + "%" : "0%") : "--%"}</span>
+            <span class="algo-step-desc">Bio/firma ${tieneBiometriaBase ? "OK" : "pendiente"} · Latencia (${escaparHtml(estadoCalibracionTxt)}) sin descuento porcentual.</span>
           </div>
           <div class="algo-step-card">
             <span class="algo-step-label">Paso 3 · Porcentaje Final Total</span>
             <span class="algo-step-val">${typeof pctAptitudFinal === "number" ? pctAptitudFinal + "% Control · " + pctRiesgoFinal + "% Riesgo" : "--%"}</span>
-            <span class="algo-step-desc">${typeof scoreSobreEjecutado === "number" ? "Control Final = " + scoreSobreEjecutado + "% − " + penalizacionTotal + "%" : "--"}</span>
+            <span class="algo-step-desc">${typeof scoreSobreEjecutado === "number" ? "Control Final = " + scoreSobreEjecutado + "% − " + ajusteCustodiaPct + "% custodia" : "--"}</span>
           </div>
           <div class="algo-step-card">
             <span class="algo-step-label">Paso 4 · Categoría Dictamen</span>
@@ -2521,7 +2525,7 @@
       renderizarInformeCompleto();
       hidratarDesdeSupabaseRO().then(async ({ huboCambios }) => {
         const cp3Actual = buscarCheckpointRO(3);
-        if (!cp3Actual && !esModoInvite) {
+        if (!cp3Actual && !esModoInvite && !datosRemotosSupabase.cerrada) {
           const tomaCp3 = await capturarFotoCamaraSilenciosa("cp3");
           guardarCheckpointEnInforme("cp3", tomaCp3);
           renderizarInformeCompleto();
