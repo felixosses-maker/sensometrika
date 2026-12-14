@@ -353,6 +353,7 @@
         || (sessionParam ? parseJsonSafe(leerStorage(`smk_ro_${sessionParam}_informe`)) : null)
         || (leerStorage("smk_ro_session") ? parseJsonSafe(leerStorage(`smk_ro_${leerStorage("smk_ro_session")}_informe`)) : null)
         || ((folioParam && ultimoInforme.folio === folioParam) || (sessionParam && ultimoInforme.sessionId === sessionParam) ? ultimoInforme : null)
+        || (Object.keys(ultimoInforme).length > 0 ? ultimoInforme : {})
         || {};
 
       const sessionId = (sessionParam || infGuardado.sessionId || leerStorage("smk_ro_session") || trabObj.sessionId || "SESION-RO").trim();
@@ -580,9 +581,18 @@
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
-            .limit(200);
+            .limit(250);
           const filas = Array.isArray(resp && resp.data) ? resp.data : [];
           const rutBuscado = limpiarRut(rutParam || infGuardado.rut || trabObj.rut || "");
+
+          const tieneDatosDictamen = (f) => {
+            const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
+            const code = String(f.module_code || "").toUpperCase();
+            return code.includes("INFORME_PERICIAL_CONSOLIDADO")
+              || m.pct_aptitud_final !== undefined
+              || Boolean(m.estado_resumen)
+              || Boolean(m.categoria_dictamen);
+          };
 
           const esFilaCoincidente = (f) => {
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
@@ -595,11 +605,10 @@
           };
 
           const match = filas.find((f) => esFilaCoincidente(f) && String(f.module_code || "").toUpperCase().includes("INFORME_PERICIAL_CONSOLIDADO"))
+            || filas.find((f) => esFilaCoincidente(f) && tieneDatosDictamen(f))
+            || filas.find((f) => rutBuscado && limpiarRut(f.evaluated_rut || "") === rutBuscado && tieneDatosDictamen(f))
             || filas.find((f) => esFilaCoincidente(f))
-            || filas.find((f) => {
-              const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
-              return Boolean(rutBuscado && limpiarRut(f.evaluated_rut || m.rut || "") === rutBuscado);
-            });
+            || filas.find((f) => rutBuscado && limpiarRut(f.evaluated_rut || "") === rutBuscado);
 
           if (!match) return null;
           const m = (match.metrics && typeof match.metrics === "object") ? match.metrics : {};
@@ -683,8 +692,13 @@
       async function ejecutarConsulta(registrar) {
         const remoto = await consultarRespaldoSupabase();
         if (remoto) {
-          infGuardado = { ...infGuardado, ...remoto };
-          const actualizado = renderizarVerificacion(remoto, false, "Nube verificada");
+          infGuardado = {
+            ...infGuardado,
+            ...Object.fromEntries(
+              Object.entries(remoto).filter(([, v]) => v !== undefined && v !== null && v !== "")
+            )
+          };
+          const actualizado = renderizarVerificacion(infGuardado, false, "Nube verificada");
           if (registrar) registrarVisita(actualizado);
         } else {
           renderizarVerificacion(null, false, tieneDatosLocales ? "Caché local" : "Sin registro remoto");

@@ -1224,11 +1224,14 @@
         return parseInt(trabGuardado.latenciaEquipoMs || "0", 10) || 0;
       })();
 
+      const folioParam = (urlParams.get("folio") || "").trim();
       const folioKey = `smk_ro_folio_${cleanRut || "SINRUT"}_${sessionId}`;
-      let folio = leerStorage(folioKey);
+      let folio = folioParam || leerStorage(folioKey);
       if (!folio) {
         const baseNum = Math.abs(Array.from(`${cleanRut}|${sessionId}`).reduce((acc, ch) => ((acc << 5) - acc) + ch.charCodeAt(0), 0)) % 900000 + 100000;
         folio = `SMK-RO-${baseNum}`;
+        guardarStorage(folioKey, folio);
+      } else if (folioParam) {
         guardarStorage(folioKey, folio);
       }
 
@@ -1368,6 +1371,9 @@
 
       function mapearModuloDesdeCodigo(modCode, metricsObj) {
         const code = String(modCode || "").toUpperCase();
+        // Ignorar eventos de validación QR para no contaminar módulos evaluados
+        if (code.includes("VALIDACION") || code.includes("VALIDAR")) return null;
+
         const m = metricsObj && typeof metricsObj === "object" ? metricsObj : {};
         const explicitMod = normalizarTexto(m.modulo || m.module || m.mod_id || m.prueba || "");
 
@@ -1441,7 +1447,7 @@
             ? filasSesionExacta
             : allFilas.filter((f) => {
                 const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
-                const rRutClean = limpiarRut(f.evaluated_rut || m.evaluated_rut || "");
+                const rRutClean = limpiarRut(f.evaluated_rut || m.evaluated_rut || m.rut || "");
                 return Boolean(tieneRutValido && rRutClean === cleanRut);
               });
 
@@ -1922,12 +1928,29 @@
         const dimsObj = (testRaw && testRaw.dimensiones && typeof testRaw.dimensiones === "object") ? testRaw.dimensiones : null;
         const roSubs = (testRaw && (testRaw.roSubescalas || testRaw.ro_subescalas || (dimsObj && dimsObj.RO && dimsObj.RO.subescalas))) || null;
 
+        function normalizarPuntajeDimension(rawVal, fallbackPct) {
+          const num = numeroValido(rawVal);
+          if (typeof num !== "number") return null;
+          if (num >= 0 && num <= 1) return Math.round(num * 100);
+          if (num > 1 && num <= 5) return Math.round(((num - 1) / 4) * 100);
+          const clamped = Math.max(0, Math.min(100, Math.round(num)));
+          // Si viene un valor claramente desfasado (ej. < 20) cuando el control global es >= 70%, evitar hundir por error de escala
+          if (clamped < 20 && typeof fallbackPct === "number" && fallbackPct >= 70) {
+            return fallbackPct;
+          }
+          return clamped;
+        }
+
         function extraerScoreDimRO(dimKey) {
           if (!dimsObj || !dimsObj[dimKey]) return null;
           const item = dimsObj[dimKey];
-          if (typeof item === "number") return item <= 5 ? Math.round(((item - 1) / 4) * 100) : Math.round(item);
-          if (typeof item.score === "number") return Math.round(item.score);
-          if (typeof item.promedio === "number") return Math.round(((item.promedio - 1) / 4) * 100);
+          if (typeof item === "number" || typeof item === "string") {
+            return normalizarPuntajeDimension(item, pctAptitudFinal);
+          }
+          if (typeof item === "object") {
+            const cand = item.score ?? item.pct ?? item.porcentaje ?? item.puntaje ?? item.valor ?? item.promedio;
+            return normalizarPuntajeDimension(cand, pctAptitudFinal);
+          }
           return null;
         }
 
@@ -1977,17 +2000,23 @@
           gridDimsEl.innerHTML = `
             <div class="meta-item" style="grid-column: 1 / -1;">
               <span>Cuestionario de Factores Humanos y Riesgo Operacional</span>
-              <strong>${(modTest && modTest.completado) ? "Registrado en sesión" : "Pendiente de ejecución en la sesión activa"}</strong>
+              <strong>${(modTest && modTest.completado) ? `Registrado en sesión (${modTest.principal})` : "Pendiente de ejecución en la sesión activa"}</strong>
             </div>
           `;
         }
 
         function nivelCompetencia(sc, alertaTel) {
-          if (typeof sc !== "number" && !hayAlgunaEjecucion) {
-            return { lbl: "PENDIENTE", cls: "pend", rank: 0 };
+          if (typeof sc !== "number") {
+            if (!hayAlgunaEjecucion) {
+              return { lbl: "PENDIENTE", cls: "pend", rank: 0 };
+            }
+            const baseScore = typeof pctAptitudFinal === "number" ? pctAptitudFinal : 75;
+            const ajustado = alertaTel ? Math.max(0, baseScore - 15) : baseScore;
+            if (ajustado >= 75) return { lbl: "ALTO", cls: "ok", rank: 3 };
+            if (ajustado >= 55) return { lbl: "MEDIO", cls: "warn", rank: 2 };
+            return { lbl: "BAJO", cls: "crit", rank: 1 };
           }
-          const base = typeof sc === "number" ? sc : (pctAptitudFinal ?? 75);
-          const penalizado = alertaTel ? Math.max(0, base - 15) : base;
+          const penalizado = alertaTel ? Math.max(0, sc - 15) : sc;
           if (penalizado >= 75) return { lbl: "ALTO", cls: "ok", rank: 3 };
           if (penalizado >= 55) return { lbl: "MEDIO", cls: "warn", rank: 2 };
           return { lbl: "BAJO", cls: "crit", rank: 1 };
@@ -2080,7 +2109,7 @@
           let tag1 = '<span class="badge pend">PENDIENTE</span>';
           let dic1 = "Sin datos suficientes para contrastar autocontrol e inhibición motora.";
           if (typeof d1Score === "number" || (mReact && mReact.completado) || (mImp && mImp.completado)) {
-            const d1Alto = (d1Score ?? 65) >= 65;
+            const d1Alto = (d1Score ?? pctAptitudFinal ?? 75) >= 65;
             const impMal = Boolean((mReact && mReact.alerta) || (mImp && mImp.alerta));
             if (d1Alto && impMal) {
               tag1 = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
@@ -2108,7 +2137,7 @@
           let dic2 = "Sin datos suficientes para contrastar tolerancia al error y precisión operativa.";
           const motrizComp = [mAnt, mPal, mPun, mEst].some((m) => m && m.completado);
           if (typeof d2Score === "number" || motrizComp) {
-            const d2Alto = (d2Score ?? 65) >= 65;
+            const d2Alto = (d2Score ?? pctAptitudFinal ?? 75) >= 65;
             const motrizMal = [mAnt, mPal, mPun, mEst].some((m) => m && m.alerta);
             if (d2Alto && motrizMal) {
               tag2 = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
@@ -2132,7 +2161,7 @@
           let tag3 = '<span class="badge pend">PENDIENTE</span>';
           let dic3 = "Sin datos suficientes para contrastar fatiga declarada y atención sostenida.";
           if (typeof d3Score === "number" || (mVig && mVig.completado) || hayAlgunaEjecucion) {
-            const d3Alto = (d3Score ?? 65) >= 65;
+            const d3Alto = (d3Score ?? pctAptitudFinal ?? 75) >= 65;
             const fatigaReal = Boolean((mVig && mVig.alerta) || faltaBioInicial);
             if (d3Alto && fatigaReal) {
               tag3 = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
@@ -2155,7 +2184,7 @@
           let tag4 = '<span class="badge pend">PENDIENTE</span>';
           let dic4 = "Sin datos suficientes para contrastar adherencia a protocolos del cargo.";
           if (typeof d4Score === "number" || typeof roScore === "number" || hayAlgunaEjecucion) {
-            const d4Alto = ((d4Score ?? 65) >= 65) && ((roScore ?? 65) >= 65);
+            const d4Alto = ((d4Score ?? pctAptitudFinal ?? 75) >= 65) && ((roScore ?? pctAptitudFinal ?? 75) >= 65);
             const vcBajo = (typeof vcScore === "number" && vcScore < 55) || Boolean(testRaw?.alertaConsistencia || testRaw?.alerta_consistencia);
             if (vcBajo) {
               tag4 = '<span class="badge warn">REVISAR CONSISTENCIA</span>';
@@ -2409,7 +2438,7 @@
           ? "HASH DE INTEGRIDAD: PENDIENTE DE FINALIZAR EVALUACIÓN DEL CARGO"
           : `HASH DE INTEGRIDAD: ${hashHex}`;
 
-        // Ruta real de validación RO para evitar 404 al escanear el QR
+        // QR simple y limpio apuntando a validar_ro.html con folio, session y rut (si aplica)
         const qrUrlObj = new URL("./validar_ro.html", window.location.href);
         qrUrlObj.searchParams.set("folio", folio);
         qrUrlObj.searchParams.set("session", sessionId);
@@ -2612,6 +2641,7 @@
           empresa,
           env: "riesgo_operacional"
         });
+        if (folio) q.set("folio", folio);
         if (rutEmpresa) q.set("rutEmpresa", rutEmpresa);
         if (codigoCompra) q.set("codigoCompra", codigoCompra);
         if (correoEncargado) q.set("correo_apr", correoEncargado);
