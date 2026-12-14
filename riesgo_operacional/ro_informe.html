@@ -1104,39 +1104,28 @@
       const sessionId = (
         urlParams.get("session")
         || inviteIdParam
-        || (trabGuardado.sessionId && (!cleanRutUrl || limpiarRut(trabGuardado.rut) === cleanRutUrl) ? trabGuardado.sessionId : "")
+        || (trabGuardado.sessionId ? trabGuardado.sessionId : "")
         || leerStorage("smk_ro_session")
         || `SESION_RO_${cleanRutUrl || limpiarRut(trabGuardado.rut) || "GENERAL"}`
       ).trim();
 
-      const sesionCoincideTrab = Boolean(
-        trabGuardado
-        && (!trabGuardado.sessionId || trabGuardado.sessionId === sessionId)
-        && (!cleanRutUrl || !trabGuardado.rut || limpiarRut(trabGuardado.rut) === cleanRutUrl)
-      );
-      const sesionCoincideBio = Boolean(
-        bioGuardada
-        && (!bioGuardada.sessionId || bioGuardada.sessionId === sessionId)
-        && (!cleanRutUrl || !bioGuardada.rut || limpiarRut(bioGuardada.rut) === cleanRutUrl)
-      );
-
       const nombre = decodeURIComponent(
         urlParams.get("nombre")
         || urlParams.get("trabajador")
-        || (sesionCoincideTrab ? trabGuardado.nombre : "")
+        || trabGuardado.nombre
         || leerStorage("smk_ro_nombre")
         || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado Operacional")
       );
       const rut = decodeURIComponent(
         rutUrlRaw
-        || (sesionCoincideTrab ? trabGuardado.rut : "")
+        || trabGuardado.rut
         || leerStorage("smk_ro_rut")
         || "No Informado"
       );
       const cleanRut = limpiarRut(rut);
       const empresa = decodeURIComponent(
         urlParams.get("empresa")
-        || (sesionCoincideTrab ? trabGuardado.empresa : "")
+        || trabGuardado.empresa
         || empGuardada.empresa
         || alcanceGuardado.empresa
         || leerStorage("smk_ro_empresa_nombre")
@@ -1144,26 +1133,28 @@
       );
       const rutEmpresa = (
         urlParams.get("rutEmpresa")
-        || (sesionCoincideTrab ? trabGuardado.rutEmpresa : "")
+        || trabGuardado.rutEmpresa
         || empGuardada.rutEmpresa
         || alcanceGuardado.rutEmpresa
         || ""
       ).trim();
       const codigoCompra = (
         urlParams.get("codigoCompra")
-        || (sesionCoincideTrab ? trabGuardado.codigoCompra : "")
+        || trabGuardado.codigoCompra
         || empGuardada.codigo
         || ""
       ).trim();
-      const tokenParam = (urlParams.get("token") || (sesionCoincideTrab ? trabGuardado.token : "") || "").trim();
-      const modeParam = (urlParams.get("mode") || (sesionCoincideTrab ? trabGuardado.mode : "") || "b2b").trim();
-      const blocksParam = (urlParams.get("blocks") || (sesionCoincideTrab ? trabGuardado.blocks : "") || "").trim();
-      const maxModParam = (urlParams.get("max_mod") || (sesionCoincideTrab ? trabGuardado.max_mod : "") || "").trim();
+      const tokenParam = (urlParams.get("token") || trabGuardado.token || "").trim();
+      const modeParam = (urlParams.get("mode") || trabGuardado.mode || "b2b").trim();
+      const blocksParam = (urlParams.get("blocks") || trabGuardado.blocks || "").trim();
+      const maxModParam = (urlParams.get("max_mod") || trabGuardado.max_mod || "").trim();
 
-      const etapasGuardadas = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
+      const etapasGuardadas = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`))
+        || parseJsonSafe(leerStorage(cleanRut ? `smk_ro_biometria_3etapas_${cleanRut}` : ""))
+        || {};
 
       const rawCargo = urlParams.get("cargo")
-        || (sesionCoincideTrab ? trabGuardado.cargo : "")
+        || trabGuardado.cargo
         || leerStorage("smk_ro_cargo")
         || "conductor_forestal";
       const cargoSlug = resolverCargoSlug(rawCargo);
@@ -1173,7 +1164,8 @@
       const correoEncargado = (
         urlParams.get("correo_apr")
         || urlParams.get("correoEncargado")
-        || (sesionCoincideTrab ? (trabGuardado.correoEncargado || trabGuardado.correoApr) : "")
+        || trabGuardado.correoEncargado
+        || trabGuardado.correoApr
         || empGuardada.correo
         || alcanceGuardado.correoApr
         || alcanceGuardado.correo
@@ -1192,7 +1184,7 @@
           const rLatAny = parseInt(leerStorage(`smk_ro_${cleanRut}_latencia_ms`) || "0", 10);
           if (rLatAny > 0) return rLatAny;
         }
-        return sesionCoincideTrab ? (parseInt(trabGuardado.latenciaEquipoMs || "0", 10) || 0) : 0;
+        return parseInt(trabGuardado.latenciaEquipoMs || "0", 10) || 0;
       })();
 
       const folioKey = `smk_ro_folio_${cleanRut || "SINRUT"}_${sessionId}`;
@@ -1244,19 +1236,10 @@
           return "";
         }
         if (typeof val === "object") {
-          const cand = val.imagen || val.foto || val.fotoRostroDataUrl || val.firmaDataUrl || val.dataUrl || val.src || val.url || "";
+          const cand = val.imagen || val.foto || val.fotoRostroDataUrl || val.firmaDataUrl || val.dataUrl || val.src || val.url || val.firma || "";
           return normalizarImagenValida(cand);
         }
         return "";
-      }
-
-      function esCoincidenciaEstrictaSesion(item) {
-        if (!item || typeof item !== "object") return true;
-        if (item.sessionId && String(item.sessionId).trim() !== sessionId) return false;
-        if (item.session_id && String(item.session_id).trim() !== sessionId) return false;
-        const rItem = limpiarRut(item.cleanRut || item.rut || "");
-        if (rItem && cleanRut && rItem !== cleanRut) return false;
-        return true;
       }
 
       function normalizarCheckpoint(item, num) {
@@ -1267,7 +1250,7 @@
         }
         if (typeof item === "object") {
           const img = normalizarImagenValida(item);
-          const horaReal = item.timestamp || item.fecha || item.ts || item.hora || item.created_at || "";
+          const horaReal = item.timestamp || item.fecha || item.ts || item.hora || item.fechaRegistro || item.created_at || "";
           if (img) {
             return { img, ts: horaReal || `CP${num} · Verificado` };
           }
@@ -1280,7 +1263,7 @@
 
       function buscarCheckpointRO(num) {
         const hito = `cp${num}`;
-        const candidatosEstricto = [
+        const candidatos = [
           datosRemotosSupabase.checkpoints[hito],
           etapasGuardadas?.[hito],
           etapasGuardadas?.[hito.toUpperCase()],
@@ -1289,48 +1272,43 @@
           parseJsonSafe(leerStorage(`smk_ro_${sessionId}_cp_${num}`)),
           cleanRut ? parseJsonSafe(leerStorage(`sensometrika_${hito}_${cleanRut}_${sessionId}`)) : null,
           cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_${sessionId}_${hito}`)) : null,
-          sesionCoincideBio ? bioGuardada?.[hito] : null,
-          sesionCoincideBio ? bioGuardada?.[hito.toUpperCase()] : null,
-          sesionCoincideBio ? bioGuardada?.checkpoints?.[hito] : null
+          cleanRut ? parseJsonSafe(leerStorage(`sensometrika_${hito}_${cleanRut}`)) : null,
+          bioGuardada?.[hito],
+          bioGuardada?.[hito.toUpperCase()],
+          bioGuardada?.checkpoints?.[hito]
         ];
+
         if (num === 1) {
-          if (sesionCoincideTrab) candidatosEstricto.push(trabGuardado?.cp1, trabGuardado?.foto, trabGuardado?.fotoBase64);
-          if (sesionCoincideBio) candidatosEstricto.push(bioGuardada?.foto);
+          candidatos.push(
+            trabGuardado?.cp1,
+            trabGuardado?.foto,
+            trabGuardado?.fotoBase64,
+            bioGuardada?.foto,
+            cleanRut ? leerStorage(`sensometrika_ro_foto_${cleanRut}_${sessionId}`) : null,
+            cleanRut ? leerStorage(`sensometrika_ro_foto_${cleanRut}`) : null
+          );
+        } else if (num === 2) {
+          candidatos.push(trabGuardado?.cp2, bioGuardada?.cp2);
+        } else if (num === 3) {
+          candidatos.push(trabGuardado?.cp3, bioGuardada?.cp3);
         }
 
-        for (const c of candidatosEstricto) {
-          if (c && typeof c === "object" && !esCoincidenciaEstrictaSesion(c)) continue;
+        for (const c of candidatos) {
           const res = normalizarCheckpoint(c, num);
           if (res && res.img) return res;
         }
 
-        for (const c of candidatosEstricto) {
-          const res = normalizarCheckpoint(c, num);
-          if (res && res.img) return res;
-        }
-
-        if (cleanRut) {
-          const respaldosRut = [
-            parseJsonSafe(leerStorage(`sensometrika_${hito}_${cleanRut}`)),
-            num === 1 ? leerStorage(`sensometrika_ro_foto_${cleanRut}_${sessionId}`) : null,
-            num === 1 ? leerStorage(`sensometrika_ro_foto_${cleanRut}`) : null
-          ];
-          for (const c of respaldosRut) {
-            const res = normalizarCheckpoint(c, num);
-            if (res && res.img) return res;
-          }
-        }
-
-        for (const c of candidatosEstricto) {
+        for (const c of candidatos) {
           const res = normalizarCheckpoint(c, num);
           if (res) return res;
         }
+
         return null;
       }
 
-      async function capturarFotoCamaraSilenciosa() {
+      async function capturarFotoCamaraSilenciosa(etapaDestino = "cp3") {
         if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-          return { imagenDataUrl: null, estadoCamara: "NO_SOPORTADA" };
+          return { imagenDataUrl: null, estadoCamara: "NO_SOPORTADA", etapaDestino };
         }
         let stream = null;
         try {
@@ -1352,9 +1330,9 @@
           const ctx = canvas.getContext("2d");
           ctx.drawImage(video, 0, 0, w, h);
           const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
-          return { imagenDataUrl: dataUrl, estadoCamara: "OK" };
+          return { imagenDataUrl: dataUrl, estadoCamara: "OK", etapaDestino };
         } catch (_err) {
-          return { imagenDataUrl: null, estadoCamara: "SIN_PERMISO_O_CAMARA" };
+          return { imagenDataUrl: null, estadoCamara: "SIN_PERMISO_O_CAMARA", etapaDestino };
         } finally {
           if (stream) {
             try { stream.getTracks().forEach(t => t.stop()); } catch (_e) {}
@@ -1363,7 +1341,7 @@
       }
 
       function guardarCheckpointEnInforme(etapa, { imagenDataUrl = null, estadoCamara = "OK" } = {}) {
-        const keyEtapa = etapa === "cp2" ? "cp2" : "cp3";
+        const keyEtapa = etapa === "cp2" ? "cp2" : (etapa === "cp1" ? "cp1" : "cp3");
         const ahora = new Date().toLocaleString("es-CL", { hour12: false });
         const payloadCp = {
           imagen: imagenDataUrl || null,
@@ -1381,13 +1359,12 @@
         guardarStorage(`smk_ro_${sessionId}_${keyEtapa}`, payloadCp);
         if (cleanRut) {
           guardarStorage(`sensometrika_${keyEtapa}_${cleanRut}_${sessionId}`, payloadCp);
+          guardarStorage(`sensometrika_${keyEtapa}_${cleanRut}`, payloadCp);
         }
-        if (sesionCoincideBio || !bioGuardada.sessionId) {
-          bioGuardada.sessionId = sessionId;
-          bioGuardada[keyEtapa] = payloadCp;
-          bioGuardada.timestamp = ahora;
-          guardarStorage("smk_ro_biometria", bioGuardada);
-        }
+        bioGuardada.sessionId = sessionId;
+        bioGuardada[keyEtapa] = payloadCp;
+        bioGuardada.timestamp = ahora;
+        guardarStorage("smk_ro_biometria", bioGuardada);
         return payloadCp;
       }
 
@@ -1397,18 +1374,15 @@
           leerStorage(`smk_ro_${sessionId}_firma`),
           parseJsonSafe(leerStorage(`smk_ro_${sessionId}_firma`)),
           cleanRut ? leerStorage(`sensometrika_ro_firma_${cleanRut}_${sessionId}`) : null,
+          cleanRut ? parseJsonSafe(leerStorage(`sensometrika_ro_firma_${cleanRut}_${sessionId}`)) : null,
           leerStorage(`sensometrika_ro_firma_SINRUT_${sessionId}`),
           cleanRut ? leerStorage(`smk_ro_${cleanRut}_${sessionId}_firma`) : null,
           cleanRut ? leerStorage(`sensometrika_ro_firma_${cleanRut}`) : null,
-          sesionCoincideBio ? bioGuardada?.firma : null,
-          sesionCoincideBio ? bioGuardada?.firmaDataUrl : null,
-          sesionCoincideTrab ? trabGuardado?.firma : null
+          bioGuardada?.firma,
+          bioGuardada?.firmaDataUrl,
+          trabGuardado?.firma,
+          trabGuardado?.firmaDataUrl
         ];
-        for (const c of candidatos) {
-          if (c && typeof c === "object" && !esCoincidenciaEstrictaSesion(c)) continue;
-          const img = normalizarImagenValida(c);
-          if (img) return img;
-        }
         for (const c of candidatos) {
           const img = normalizarImagenValida(c);
           if (img) return img;
@@ -1615,6 +1589,7 @@
         const cp3 = buscarCheckpointRO(3);
         const firmaImg = buscarFirmaRO();
         const cpsCapturados = [cp1, cp2, cp3].filter((c) => c && (c.img || c.ts)).length;
+        const tieneBiometriaBase = Boolean((cp1 && (cp1.img || cp1.ts)) || cpsCapturados >= 1) && Boolean(firmaImg);
         const biometriaIntegra = Boolean((cp1 || cp2 || cp3) && firmaImg);
 
         function renderBioCard(etiqueta, registro, esFirma, hitoCodigo) {
@@ -1672,7 +1647,6 @@
           ].filter((x) => x && typeof x === "object");
 
           for (const obj of candidatos) {
-            if (obj.origen !== "supabase" && !esCoincidenciaEstrictaSesion(obj)) continue;
             combinado = fusionarMetricasModulo(combinado, obj);
           }
 
@@ -1898,7 +1872,9 @@
           ? Math.round((sumaPonderadaEjecutada / pesoEjecutadoTotal) * 100)
           : (sesionCerradaFlag ? 85 : null);
 
-        const penalizacionBio = hayAlgunaEjecucion ? Math.max(0, (3 - cpsCapturados) * 3) : 0;
+        // Solo penaliza si falta captura biométrica inicial (CP1) o firma una vez iniciada/cerrada la evaluación
+        const faltaBioInicial = hayAlgunaEjecucion && !tieneBiometriaBase;
+        const penalizacionBio = faltaBioInicial ? 6 : 0;
         const penalizacionLat = (hayAlgunaEjecucion && alertaLatenciaAlta) ? 5 : 0;
         const penalizacionTotal = penalizacionBio + penalizacionLat;
 
@@ -1927,11 +1903,11 @@
           `;
         }).join("") + `
           <tr>
-            <td><strong>Ajuste Custodia Biométrica (${cpsCapturados}/3) y Latencia Equipo (${latenciaEquipoMs > 0 ? latenciaEquipoMs + " ms" : "N/R"})</strong></td>
+            <td><strong>Custodia Biométrica (${cpsCapturados}/3 CP · ${firmaImg ? "Firma OK" : "Sin firma"}) y Latencia Equipo (${latenciaEquipoMs > 0 ? latenciaEquipoMs + " ms" : "N/R"})</strong></td>
             <td><strong>Ajuste</strong></td>
             <td>${hayAlgunaEjecucion ? (penalizacionTotal > 0 ? "-" + penalizacionTotal + "% desc." : "0% desc.") : "--"}</td>
             <td><strong>${hayAlgunaEjecucion ? "-" + penalizacionTotal + " pts" : "--"}</strong></td>
-            <td><span class="badge ${penalizacionTotal > 0 ? "warn" : "ok"}">${hayAlgunaEjecucion ? (penalizacionTotal > 0 ? "PENALIZACIÓN APLICADA" : "SIN DESCUENTO") : "PENDIENTE"}</span></td>
+            <td><span class="badge ${penalizacionTotal > 0 ? "warn" : "ok"}">${hayAlgunaEjecucion ? (penalizacionTotal > 0 ? "PENALIZACIÓN APLICADA" : "VALIDADA") : "PENDIENTE"}</span></td>
           </tr>
         `;
 
@@ -1945,7 +1921,7 @@
           <div class="algo-step-card">
             <span class="algo-step-label">Paso 2 · Custodia y Equipo</span>
             <span class="algo-step-val">${hayAlgunaEjecucion ? "-" + penalizacionTotal + "%" : "--%"}</span>
-            <span class="algo-step-desc">Biometría ${cpsCapturados}/3 (-${penalizacionBio}%) y latencia equipo (-${penalizacionLat}%).</span>
+            <span class="algo-step-desc">Bio inicial/firma ${tieneBiometriaBase ? "OK" : "incompleta"} (-${penalizacionBio}%) y latencia equipo (-${penalizacionLat}%).</span>
           </div>
           <div class="algo-step-card">
             <span class="algo-step-label">Paso 3 · Porcentaje Final Total</span>
@@ -2097,12 +2073,12 @@
             dictamen: dic2
           });
 
-          const evFatiga = `${mVig ? `PVT: ${mVig.completado ? mVig.principal + " (" + mVig.errores + ")" : "Pend."}` : "PVT no asignado"} · Bio: ${cpsCapturados}/3`;
+          const evFatiga = `${mVig ? `PVT: ${mVig.completado ? mVig.principal + " (" + mVig.errores + ")" : "Pend."}` : "PVT no asignado"} · Bio: ${cpsCapturados}/3 (${firmaImg ? "Firma OK" : "Sin firma"})`;
           let tag3 = '<span class="badge pend">PENDIENTE</span>';
           let dic3 = "Sin datos suficientes para contrastar fatiga declarada y atención sostenida.";
           if (typeof d3Score === "number" || (mVig && mVig.completado) || hayAlgunaEjecucion) {
             const d3Alto = (d3Score ?? 65) >= 65;
-            const fatigaReal = Boolean((mVig && mVig.alerta) || (hayAlgunaEjecucion && cpsCapturados < 2));
+            const fatigaReal = Boolean((mVig && mVig.alerta) || faltaBioInicial);
             if (d3Alto && fatigaReal) {
               tag3 = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
               dic3 = `Reporte de vigilia favorable (${fmtPct(d3Score)}), pero PVT o custodia biométrica (${cpsCapturados}/3) reflejan signos de fatiga/desatención.`;
@@ -2111,7 +2087,7 @@
               dic3 = `Indicador de fatiga D3 (${fmtPct(d3Score)}) alineado con lapsos atencionales o falta de registro biométrico; verificar descanso previo a turno.`;
             } else {
               tag3 = '<span class="badge ok">CONCORDANTE</span>';
-              dic3 = `Sostenimiento atencional y trazabilidad biométrica (${cpsCapturados}/3) concordantes con D3 (${fmtPct(d3Score)}).`;
+              dic3 = `Sostenimiento atencional y trazabilidad biométrica (${cpsCapturados}/3${firmaImg ? " + firma" : ""}) concordantes con D3 (${fmtPct(d3Score)}).`;
             }
           }
           filas.push({
@@ -2164,16 +2140,16 @@
           if (esModoInvite) {
             return { meses: 12, dias: 365, motivo: "Asignación automática (vista demo ejecutiva)" };
           }
-          if (!bateriaCompleta || tieneAlertasModulos || alertaTest || (pctAptitudFinal ?? 0) < 70 || !biometriaIntegra) {
+          if (!bateriaCompleta || tieneAlertasModulos || alertaTest || (pctAptitudFinal ?? 0) < 70 || faltaBioInicial) {
             let motivo = "Asignación automática semestral (180 días)";
             if (!bateriaCompleta) motivo = "Asignación semestral (6m): evaluación parcial o pendiente de cierre";
             else if ((pctAptitudFinal ?? 0) < 70) motivo = `Asignación semestral (6m): control operativo ${pctAptitudFinal}% (< 70%)`;
             else if (tieneAlertasModulos) motivo = "Asignación semestral (6m): observaciones en módulos telemétricos del cargo";
             else if (alertaTest) motivo = "Asignación semestral (6m): inconsistencia o alerta en factores humanos";
-            else if (!biometriaIntegra) motivo = "Asignación semestral (6m): custodia biométrica parcial";
+            else if (faltaBioInicial) motivo = "Asignación semestral (6m): captura biométrica inicial o firma incompleta";
             return { meses: 6, dias: 180, motivo };
           }
-          return { meses: 12, dias: 365, motivo: "Asignación anual (12m): batería del cargo completa, control ≥70% y biometría íntegra" };
+          return { meses: 12, dias: 365, motivo: "Asignación anual (12m): batería del cargo completa, control ≥70% y biometría registrada" };
         }
 
         const vigenciaAuto = calcularVigenciaRO();
@@ -2216,10 +2192,10 @@
             body: " verificar conexión, estabilidad táctil y carga del equipo antes de tomar nuevas mediciones."
           });
         }
-        if (cpsCapturados < 3 || !firmaImg) {
+        if (faltaBioInicial) {
           recomendacionesDetalle.push({
             lead: `Custodia biométrica (${cpsCapturados}/3 checkpoints${firmaImg ? " + firma" : " · sin firma"}):`,
-            body: " asegurar captura en apertura (CP1), intermedio (CP2), cierre (CP3) y firma digital para máxima trazabilidad pericial."
+            body: " asegurar captura biométrica inicial (CP1) y firma digital para máxima trazabilidad pericial."
           });
         }
         listaModulos.filter((m) => m.alerta).forEach((m) => {
@@ -2546,7 +2522,7 @@
       hidratarDesdeSupabaseRO().then(async ({ huboCambios }) => {
         const cp3Actual = buscarCheckpointRO(3);
         if (!cp3Actual && !esModoInvite) {
-          const tomaCp3 = await capturarFotoCamaraSilenciosa();
+          const tomaCp3 = await capturarFotoCamaraSilenciosa("cp3");
           guardarCheckpointEnInforme("cp3", tomaCp3);
           renderizarInformeCompleto();
           return;
