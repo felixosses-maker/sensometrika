@@ -1138,31 +1138,33 @@
       const rutUrlRaw = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
       const cleanRutUrl = limpiarRut(rutUrlRaw);
 
+      const sessionParamUrl = (urlParams.get("session") || urlParams.get("session_id") || inviteIdParam || "").trim();
       const sessionId = (
-        urlParams.get("session")
-        || inviteIdParam
+        sessionParamUrl
         || (trabGuardado.sessionId ? trabGuardado.sessionId : "")
         || leerStorage("smk_ro_session")
         || `SESION_RO_${cleanRutUrl || limpiarRut(trabGuardado.rut) || "GENERAL"}`
       ).trim();
 
+      const esMismaSesionStorage = Boolean(trabGuardado.sessionId && trabGuardado.sessionId === sessionId);
+
       const nombre = decodeURIComponent(
         urlParams.get("nombre")
         || urlParams.get("trabajador")
-        || trabGuardado.nombre
+        || (esMismaSesionStorage ? trabGuardado.nombre : "")
         || leerStorage("smk_ro_nombre")
         || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado Operacional")
       );
       const rut = decodeURIComponent(
         rutUrlRaw
-        || trabGuardado.rut
+        || (esMismaSesionStorage ? trabGuardado.rut : "")
         || leerStorage("smk_ro_rut")
         || "No Informado"
       );
       const cleanRut = limpiarRut(rut);
       const empresa = decodeURIComponent(
         urlParams.get("empresa")
-        || trabGuardado.empresa
+        || (esMismaSesionStorage ? trabGuardado.empresa : "")
         || empGuardada.empresa
         || alcanceGuardado.empresa
         || leerStorage("smk_ro_empresa_nombre")
@@ -1170,28 +1172,24 @@
       );
       const rutEmpresa = (
         urlParams.get("rutEmpresa")
-        || trabGuardado.rutEmpresa
+        || (esMismaSesionStorage ? trabGuardado.rutEmpresa : "")
         || empGuardada.rutEmpresa
         || alcanceGuardado.rutEmpresa
         || ""
       ).trim();
       const codigoCompra = (
         urlParams.get("codigoCompra")
-        || trabGuardado.codigoCompra
+        || (esMismaSesionStorage ? trabGuardado.codigoCompra : "")
         || empGuardada.codigo
         || ""
       ).trim();
-      const tokenParam = (urlParams.get("token") || trabGuardado.token || "").trim();
-      const modeParam = (urlParams.get("mode") || trabGuardado.mode || "b2b").trim();
-      const blocksParam = (urlParams.get("blocks") || trabGuardado.blocks || "").trim();
-      const maxModParam = (urlParams.get("max_mod") || trabGuardado.max_mod || "").trim();
-
-      const etapasGuardadas = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`))
-        || parseJsonSafe(leerStorage(cleanRut ? `smk_ro_biometria_3etapas_${cleanRut}` : ""))
-        || {};
+      const tokenParam = (urlParams.get("token") || (esMismaSesionStorage ? trabGuardado.token : "") || "").trim();
+      const modeParam = (urlParams.get("mode") || (esMismaSesionStorage ? trabGuardado.mode : "") || "b2b").trim();
+      const blocksParam = (urlParams.get("blocks") || (esMismaSesionStorage ? trabGuardado.blocks : "") || "").trim();
+      const maxModParam = (urlParams.get("max_mod") || (esMismaSesionStorage ? trabGuardado.max_mod : "") || "").trim();
 
       const rawCargo = urlParams.get("cargo")
-        || trabGuardado.cargo
+        || (esMismaSesionStorage ? trabGuardado.cargo : "")
         || leerStorage("smk_ro_cargo")
         || "conductor_forestal";
       const cargoSlug = resolverCargoSlug(rawCargo);
@@ -1201,8 +1199,7 @@
       const correoEncargado = (
         urlParams.get("correo_apr")
         || urlParams.get("correoEncargado")
-        || trabGuardado.correoEncargado
-        || trabGuardado.correoApr
+        || (esMismaSesionStorage ? (trabGuardado.correoEncargado || trabGuardado.correoApr) : "")
         || empGuardada.correo
         || alcanceGuardado.correoApr
         || alcanceGuardado.correo
@@ -1218,17 +1215,15 @@
         if (cleanRut) {
           const rLat = parseInt(leerStorage(`smk_ro_${cleanRut}_${sessionId}_latencia_ms`) || "0", 10);
           if (rLat > 0) return rLat;
-          const rLatAny = parseInt(leerStorage(`smk_ro_${cleanRut}_latencia_ms`) || "0", 10);
-          if (rLatAny > 0) return rLatAny;
         }
-        return parseInt(trabGuardado.latenciaEquipoMs || "0", 10) || 0;
+        return esMismaSesionStorage ? (parseInt(trabGuardado.latenciaEquipoMs || "0", 10) || 0) : 0;
       })();
 
       const folioParam = (urlParams.get("folio") || "").trim();
       const folioKey = `smk_ro_folio_${cleanRut || "SINRUT"}_${sessionId}`;
       let folio = folioParam || leerStorage(folioKey);
       if (!folio) {
-        const baseNum = Math.abs(Array.from(`${cleanRut}|${sessionId}`).reduce((acc, ch) => ((acc << 5) - acc) + ch.charCodeAt(0), 0)) % 900000 + 100000;
+        const baseNum = Math.abs(Array.from(`${cleanRut}|${sessionId}|${cargoSlug}`).reduce((acc, ch) => ((acc << 5) - acc) + ch.charCodeAt(0), 0)) % 900000 + 100000;
         folio = `SMK-RO-${baseNum}`;
         guardarStorage(folioKey, folio);
       } else if (folioParam) {
@@ -1302,36 +1297,26 @@
         return null;
       }
 
+      // Aislado estrictamente por sessionId para no mezclar capturas de otras sesiones
       function buscarCheckpointRO(num) {
         const hito = `cp${num}`;
+        const etapasSesion = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
         const candidatos = [
           datosRemotosSupabase.checkpoints[hito],
-          etapasGuardadas?.[hito],
-          etapasGuardadas?.[hito.toUpperCase()],
+          etapasSesion?.[hito],
+          etapasSesion?.[hito.toUpperCase()],
           parseJsonSafe(leerStorage(`smk_ro_${sessionId}_${hito}`)),
           parseJsonSafe(leerStorage(`smk_ro_${sessionId}_checkpoint_${num}`)),
           parseJsonSafe(leerStorage(`smk_ro_${sessionId}_cp_${num}`)),
           cleanRut ? parseJsonSafe(leerStorage(`sensometrika_${hito}_${cleanRut}_${sessionId}`)) : null,
-          cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_${sessionId}_${hito}`)) : null,
-          cleanRut ? parseJsonSafe(leerStorage(`sensometrika_${hito}_${cleanRut}`)) : null,
-          bioGuardada?.[hito],
-          bioGuardada?.[hito.toUpperCase()],
-          bioGuardada?.checkpoints?.[hito]
+          cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_${sessionId}_${hito}`)) : null
         ];
 
-        if (num === 1) {
-          candidatos.push(
-            trabGuardado?.cp1,
-            trabGuardado?.foto,
-            trabGuardado?.fotoBase64,
-            bioGuardada?.foto,
-            cleanRut ? leerStorage(`sensometrika_ro_foto_${cleanRut}_${sessionId}`) : null,
-            cleanRut ? leerStorage(`sensometrika_ro_foto_${cleanRut}`) : null
-          );
-        } else if (num === 2) {
-          candidatos.push(trabGuardado?.cp2, bioGuardada?.cp2);
-        } else if (num === 3) {
-          candidatos.push(trabGuardado?.cp3, bioGuardada?.cp3);
+        if (esMismaSesionStorage) {
+          candidatos.push(bioGuardada?.[hito], bioGuardada?.[hito.toUpperCase()], bioGuardada?.checkpoints?.[hito]);
+          if (num === 1) candidatos.push(trabGuardado?.cp1, trabGuardado?.foto, trabGuardado?.fotoBase64, bioGuardada?.foto);
+          else if (num === 2) candidatos.push(trabGuardado?.cp2, bioGuardada?.cp2);
+          else if (num === 3) candidatos.push(trabGuardado?.cp3, bioGuardada?.cp3);
         }
 
         for (const c of candidatos) {
@@ -1347,6 +1332,7 @@
         return null;
       }
 
+      // Aislado estrictamente por sessionId para no mezclar firma de otras sesiones
       function buscarFirmaRO() {
         const candidatos = [
           datosRemotosSupabase.firma,
@@ -1355,13 +1341,11 @@
           cleanRut ? leerStorage(`sensometrika_ro_firma_${cleanRut}_${sessionId}`) : null,
           cleanRut ? parseJsonSafe(leerStorage(`sensometrika_ro_firma_${cleanRut}_${sessionId}`)) : null,
           leerStorage(`sensometrika_ro_firma_SINRUT_${sessionId}`),
-          cleanRut ? leerStorage(`smk_ro_${cleanRut}_${sessionId}_firma`) : null,
-          cleanRut ? leerStorage(`sensometrika_ro_firma_${cleanRut}`) : null,
-          bioGuardada?.firma,
-          bioGuardada?.firmaDataUrl,
-          trabGuardado?.firma,
-          trabGuardado?.firmaDataUrl
+          cleanRut ? leerStorage(`smk_ro_${cleanRut}_${sessionId}_firma`) : null
         ];
+        if (esMismaSesionStorage) {
+          candidatos.push(bioGuardada?.firma, bioGuardada?.firmaDataUrl, trabGuardado?.firma, trabGuardado?.firmaDataUrl);
+        }
         for (const c of candidatos) {
           const img = normalizarImagenValida(c);
           if (img) return img;
@@ -1371,7 +1355,6 @@
 
       function mapearModuloDesdeCodigo(modCode, metricsObj) {
         const code = String(modCode || "").toUpperCase();
-        // Ignorar eventos de validación QR para no contaminar módulos evaluados
         if (code.includes("VALIDACION") || code.includes("VALIDAR")) return null;
 
         const m = metricsObj && typeof metricsObj === "object" ? metricsObj : {};
@@ -1403,9 +1386,8 @@
 
       async function hidratarDesdeSupabaseRO() {
         const syncEl = document.getElementById("txtSyncBd");
-        const tieneRutValido = Boolean(cleanRut && cleanRut !== "NOINFORMADO");
-        if (!tieneRutValido && !sessionId) {
-          if (syncEl) syncEl.textContent = "Sin identificador de sesión o RUT";
+        if (!sessionId) {
+          if (syncEl) syncEl.textContent = "Sin identificador de sesión";
           return { ok: false, huboCambios: false };
         }
 
@@ -1437,19 +1419,15 @@
           }
 
           const allFilas = Array.isArray(resp && resp.data) ? resp.data.slice().reverse() : [];
-          const filasSesionExacta = allFilas.filter((f) => {
+          // Filtro estricto por sessionId (y cargoSlug si viene informado) para evitar contaminación cruzada entre sesiones
+          const filas = allFilas.filter((f) => {
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
             const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
-            return Boolean(sessionId && rSes === sessionId);
+            if (!rSes || rSes !== sessionId) return false;
+            const rCargo = String(m.cargo_slug || m.cargo || "").trim();
+            if (rCargo && cargoSlug && resolverCargoSlug(rCargo) !== cargoSlug) return false;
+            return true;
           });
-
-          const filas = filasSesionExacta.length > 0
-            ? filasSesionExacta
-            : allFilas.filter((f) => {
-                const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
-                const rRutClean = limpiarRut(f.evaluated_rut || m.evaluated_rut || m.rut || "");
-                return Boolean(tieneRutValido && rRutClean === cleanRut);
-              });
 
           if (!filas.length) {
             if (syncEl) syncEl.textContent = "Sin registros remotos en sesión";
@@ -1607,19 +1585,15 @@
         document.getElementById("metaBioResumen").textContent = `${cpsCapturados} / 3 Checkpoints${firmaImg ? " + Firma" : " (Sin firma)"}`;
 
         const resMap = parseJsonSafe(leerStorage(`smk_ro_resultados_${sessionId}`)) || {};
-        const resMapRut = cleanRut ? (parseJsonSafe(leerStorage(`smk_ro_resultados_${cleanRut}`)) || {}) : {};
 
+        // Aislado por sessionId: nunca lee resultados globales por RUT de sesiones anteriores
         function leerModuloRO(modId) {
           let combinado = null;
           const candidatos = [
             datosRemotosSupabase.modulos && datosRemotosSupabase.modulos[modId],
             resMap && resMap[modId],
-            resMapRut && resMapRut[modId],
             parseJsonSafe(leerStorage(`smk_ro_${sessionId}_modulo_${modId}`)),
             cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_${sessionId}_modulo_${modId}`)) : null,
-            cleanRut ? parseJsonSafe(leerStorage(`smk_ro_${cleanRut}_modulo_${modId}`)) : null,
-            cleanRut ? parseJsonSafe(leerStorage(`smk_ro_persist_${modId}_${cleanRut}_${cargoSlug}`)) : null,
-            cleanRut ? parseJsonSafe(leerStorage(`smk_ro_persist_${modId}_${cleanRut}`)) : null,
             modId === "test_operacional" ? parseJsonSafe(leerStorage(`smk_ro_${sessionId}_cuestionario`)) : null,
             modId === "test_operacional" ? parseJsonSafe(leerStorage(`smk_ro_${sessionId}_modulo_cuestionario`)) : null
           ].filter((x) => x && typeof x === "object");
@@ -1628,10 +1602,7 @@
             combinado = fusionarMetricasModulo(combinado, obj);
           }
 
-          if (!combinado && candidatos.length > 0) {
-            combinado = candidatos[0];
-          }
-          return combinado;
+          return combinado || null;
         }
 
         function esModuloCompletado(modId, data) {
@@ -1934,7 +1905,6 @@
           if (num >= 0 && num <= 1) return Math.round(num * 100);
           if (num > 1 && num <= 5) return Math.round(((num - 1) / 4) * 100);
           const clamped = Math.max(0, Math.min(100, Math.round(num)));
-          // Si viene un valor claramente desfasado (ej. < 20) cuando el control global es >= 70%, evitar hundir por error de escala
           if (clamped < 20 && typeof fallbackPct === "number" && fallbackPct >= 70) {
             return fallbackPct;
           }
@@ -2438,7 +2408,6 @@
           ? "HASH DE INTEGRIDAD: PENDIENTE DE FINALIZAR EVALUACIÓN DEL CARGO"
           : `HASH DE INTEGRIDAD: ${hashHex}`;
 
-        // QR simple y limpio apuntando a validar_ro.html con folio, session y rut (si aplica)
         const qrUrlObj = new URL("./validar_ro.html", window.location.href);
         qrUrlObj.searchParams.set("folio", folio);
         qrUrlObj.searchParams.set("session", sessionId);
