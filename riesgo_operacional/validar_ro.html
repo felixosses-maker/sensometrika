@@ -225,7 +225,10 @@
 <body>
   <div class="top-bar">
     <a href="ro_informe.html" id="lnkInforme" class="btn-top">← Volver al Informe</a>
-    <button type="button" class="btn-top" id="btnPrint">Imprimir / Guardar</button>
+    <div style="display:flex;gap:6px;">
+      <button type="button" class="btn-top" id="btnReintentar">↻ Consultar</button>
+      <button type="button" class="btn-top" id="btnPrint">Imprimir / Guardar</button>
+    </div>
   </div>
 
   <main class="cert-card">
@@ -234,7 +237,7 @@
     <div class="cert-kicker">Verificación Oficial de Riesgo Operacional</div>
 
     <div class="status-box pendiente" id="statusBox">
-      <span id="statusTitulo">● EVALUACIÓN PENDIENTE / INCOMPLETA</span>
+      <span id="statusTitulo">● CONSULTANDO VERIFICACIÓN RO...</span>
       <span class="status-sub" id="statusSubtitulo">CONTROL: --% · RIESGO: --% · COBERTURA: --%</span>
     </div>
 
@@ -317,6 +320,10 @@
         return null;
       }
 
+      function limpiarRut(v) {
+        return String(v || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
       const CARGOS_TITULOS = {
         conductor_forestal: "Conductor Camión Forestal / Hauling",
         conductor_brigada: "Conductor Camión Brigada (>2.000 L)",
@@ -333,12 +340,16 @@
       const empresaObj = parseJsonSafe(leerStorage("smk_ro_empresa")) || {};
       const ultimoInforme = parseJsonSafe(leerStorage("smk_ro_ultimo_informe")) || {};
 
-      const sessionId = (params.get("session") || leerStorage("smk_ro_session") || trabObj.sessionId || "SESION-RO").trim();
       const folioParam = (params.get("folio") || "").trim();
-      let infGuardado = parseJsonSafe(leerStorage(`smk_ro_${sessionId}_informe`))
-        || (folioParam ? parseJsonSafe(leerStorage(`smk_ro_informe_${folioParam}`)) : null)
-        || (ultimoInforme.sessionId === sessionId ? ultimoInforme : null)
+      const sessionParam = (params.get("session") || params.get("session_id") || "").trim();
+
+      let infGuardado = (folioParam ? parseJsonSafe(leerStorage(`smk_ro_informe_${folioParam}`)) : null)
+        || (sessionParam ? parseJsonSafe(leerStorage(`smk_ro_${sessionParam}_informe`)) : null)
+        || (leerStorage("smk_ro_session") ? parseJsonSafe(leerStorage(`smk_ro_${leerStorage("smk_ro_session")}_informe`)) : null)
+        || (ultimoInforme.folio === folioParam || ultimoInforme.sessionId === sessionParam ? ultimoInforme : null)
         || {};
+
+      const sessionId = (sessionParam || infGuardado.sessionId || leerStorage("smk_ro_session") || trabObj.sessionId || "SESION-RO").trim();
 
       function fmtFecha(d) {
         const dd = String(d.getDate()).padStart(2, "0");
@@ -363,25 +374,16 @@
       function renderizarVerificacion(remoto) {
         const src = remoto || {};
         const folio = folioParam || src.folio || infGuardado.folio || sessionId;
-        const nombre = (params.get("nombre") || "").trim() || src.nombre || infGuardado.nombre || trabObj.nombre || "Trabajador Evaluado";
-        const rut = (params.get("rut") || "").trim() || src.rut || infGuardado.rut || trabObj.rut || "--";
+        const nombre = (params.get("nombre") || params.get("trabajador") || "").trim()
+          || src.nombre || infGuardado.nombre || trabObj.nombre || "Trabajador Evaluado";
+        const rut = (params.get("rut") || "").trim()
+          || src.rut || infGuardado.rut || trabObj.rut || "--";
         const cargoSlug = (params.get("perfilCargo") || params.get("cargo") || "").trim()
-          || src.cargoSlug
-          || infGuardado.cargoSlug
-          || trabObj.cargo
-          || leerStorage("smk_ro_cargo")
-          || "conductor_forestal";
-        const cargoLabel = (params.get("cargo") || params.get("cargoLabel") || "").trim()
-          || src.cargo
-          || infGuardado.cargo
-          || CARGOS_TITULOS[cargoSlug]
-          || cargoSlug;
+          || src.cargoSlug || infGuardado.cargoSlug || trabObj.cargo || leerStorage("smk_ro_cargo") || "conductor_forestal";
+        const cargoLabel = (params.get("cargoLabel") || params.get("cargo_titulo") || "").trim()
+          || src.cargo || infGuardado.cargo || CARGOS_TITULOS[cargoSlug] || cargoSlug;
         const empresa = (params.get("empresa") || "").trim()
-          || src.empresa
-          || infGuardado.empresa
-          || trabObj.empresa
-          || empresaObj.empresa
-          || "Empresa Mandante";
+          || src.empresa || infGuardado.empresa || trabObj.empresa || empresaObj.empresa || "Empresa Mandante";
         const rutEmpresa = (params.get("rutEmpresa") || src.rutEmpresa || infGuardado.rutEmpresa || trabObj.rutEmpresa || empresaObj.rutEmpresa || "").trim();
         const codigoCompra = (params.get("codigoCompra") || src.codigoCompra || infGuardado.codigoCompra || trabObj.codigoCompra || "").trim();
         const correoApr = (params.get("correo_apr") || src.correoEncargado || infGuardado.correoEncargado || trabObj.correoEncargado || "").trim();
@@ -524,6 +526,7 @@
           empresa,
           env: "riesgo_operacional"
         });
+        if (folioParam) qsInf.set("folio", folioParam);
         if (rutEmpresa) qsInf.set("rutEmpresa", rutEmpresa);
         if (codigoCompra) qsInf.set("codigoCompra", codigoCompra);
         if (correoApr) qsInf.set("correo_apr", correoApr);
@@ -564,19 +567,35 @@
         if (!client || typeof client.from !== "function") return null;
 
         try {
-          const resp = await client
+          let query = client
             .from("evaluaciones_pro_b2b")
             .select("*")
-            .eq("module_code", "RO_INFORME_PERICIAL_CONSOLIDADO")
             .order("id", { ascending: false })
-            .limit(40);
+            .limit(120);
+
+          const rutQuery = (params.get("rut") || infGuardado.rut || trabObj.rut || "").trim();
+          if (rutQuery && limpiarRut(rutQuery) && limpiarRut(rutQuery) !== "NOINFORMADO") {
+            query = query.eq("evaluated_rut", rutQuery);
+          }
+
+          const resp = await query;
           const filas = Array.isArray(resp && resp.data) ? resp.data : [];
+
           const match = filas.find((f) => {
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
             const fMatch = folioParam && String(m.folio || "").trim() === folioParam;
-            const sMatch = sessionId && String(m.session_id || "").trim() === sessionId;
-            return fMatch || sMatch;
+            const sMatch = sessionParam && (
+              String(m.session_id || "").trim() === sessionParam ||
+              String(m.session_trabajador || "").trim() === sessionParam
+            );
+            const esConsolidado = String(f.module_code || "").toUpperCase().includes("INFORME_PERICIAL_CONSOLIDADO");
+            return (fMatch || sMatch) && (esConsolidado || fMatch);
+          }) || filas.find((f) => {
+            const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
+            return (folioParam && String(m.folio || "").trim() === folioParam) ||
+              (sessionParam && (String(m.session_id || "").trim() === sessionParam || String(m.session_trabajador || "").trim() === sessionParam));
           });
+
           if (!match) return null;
           const m = (match.metrics && typeof match.metrics === "object") ? match.metrics : {};
           return {
@@ -651,19 +670,28 @@
         }
       };
 
-      if (infoActual.aptitudNum === null || infoActual.hashParam === "--") {
-        consultarRespaldoSupabase().then((remoto) => {
-          if (remoto) {
-            infGuardado = { ...infGuardado, ...remoto };
-            const actualizado = renderizarVerificacion(remoto);
-            registrarVisita(actualizado);
-          } else {
-            registrarVisita(infoActual);
-          }
-        });
-      } else {
-        registrarVisita(infoActual);
+      async function ejecutarConsulta(registrar) {
+        const remoto = await consultarRespaldoSupabase();
+        if (remoto) {
+          infGuardado = { ...infGuardado, ...remoto };
+          const actualizado = renderizarVerificacion(remoto);
+          if (registrar) registrarVisita(actualizado);
+        } else if (registrar) {
+          registrarVisita(infoActual);
+        }
       }
+
+      document.getElementById("btnReintentar").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          await ejecutarConsulta(false);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      ejecutarConsulta(true);
     })();
   </script>
 </body>
