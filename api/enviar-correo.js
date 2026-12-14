@@ -17,8 +17,17 @@ function normalizarListaModulos(modulosRaw, fallbackTexto) {
   return fallbackTexto ? [String(fallbackTexto).trim()] : ['Solución a medida'];
 }
 
+function esTipoEnlaceTrabajador(tipo) {
+  return tipo === 'enlace_trabajador_ro' || tipo === 'b2b_trabajador_link';
+}
+
 function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
-  if (tipo === 'riesgo_operacional' || tipo === 'dashboard_riesgo_operacional' || tipo === 'dashboard_empresa_ro') {
+  if (
+    tipo === 'riesgo_operacional' ||
+    tipo === 'dashboard_riesgo_operacional' ||
+    tipo === 'dashboard_empresa_ro' ||
+    tipo === 'enlace_trabajador_ro'
+  ) {
     return true;
   }
   const combinado = [
@@ -68,9 +77,9 @@ function esContextoPsicosensometrico({ tipo, plan, planNombre, detalles, enlaceE
   );
 }
 
-function describirPlanB2B(planRaw, { esPsico = false } = {}) {
+function describirPlanB2B(planRaw, { esPsico = false, esRiesgo = false } = {}) {
   const p = String(planRaw || '').toUpperCase().trim();
-  if (p.includes('RIESGO')) {
+  if (esRiesgo || p.includes('RIESGO')) {
     return { codigo: 'RIESGO_OPERACIONAL', etiqueta: 'Evaluación de Riesgo Operacional (B2B)' };
   }
   if (esPsico || p.includes('PSICO') || p.includes('SENSOMETRICO')) {
@@ -233,6 +242,7 @@ module.exports = async (req, res) => {
       nombre,
       nombreApr,
       nombreTrabajador,
+      trabajador,
       encargado,
       rut,
       rutTrabajador,
@@ -244,6 +254,9 @@ module.exports = async (req, res) => {
       cupos,
       codigo,
       codigoEmpresa,
+      codigoCompra,
+      sessionId,
+      token,
       tipoDocumento,
       montoTotal,
       monto,
@@ -258,10 +271,11 @@ module.exports = async (req, res) => {
       duracion_minutos
     } = req.body || {};
 
+    const esTrabajadorLink = esTipoEnlaceTrabajador(tipo);
     const esDictamenB2B = tipo === 'b2b_dictamen' || tipo === 'b2b_dictamen_apr';
     const rawDestinatario = esDictamenB2B || soloEncargado
       ? (correo_apr || emailDestino || email || (Array.isArray(to) ? to[0] : to) || '')
-      : (emailDestino || email || correo_apr || (Array.isArray(to) ? to[0] : to) || '');
+      : (emailDestino || email || (esTrabajadorLink ? '' : correo_apr) || correo_apr || (Array.isArray(to) ? to[0] : to) || '');
     const correoFinal = String(rawDestinatario).trim();
 
     if (!correoFinal) {
@@ -270,19 +284,22 @@ module.exports = async (req, res) => {
 
     const enlaceEntrante = linkInforme || enlace || linkAcceso;
     const destinatarioNombre =
-      encargado ||
-      nombreApr ||
+      trabajador ||
       nombreTrabajador ||
       nombre ||
-      (tipo === 'b2b' ||
-      tipo === 'b2b_apr_acceso' ||
-      tipo === 'b2b_acceso' ||
-      tipo === 'consola_empresa' ||
-      tipo === 'riesgo_operacional' ||
-      tipo === 'dashboard_empresa_ro' ||
-      esDictamenB2B
-        ? 'Supervisión Técnica / APR'
-        : 'Evaluado');
+      encargado ||
+      nombreApr ||
+      (esTrabajadorLink
+        ? 'Trabajador(a)'
+        : (tipo === 'b2b' ||
+          tipo === 'b2b_apr_acceso' ||
+          tipo === 'b2b_acceso' ||
+          tipo === 'consola_empresa' ||
+          tipo === 'riesgo_operacional' ||
+          tipo === 'dashboard_empresa_ro' ||
+          esDictamenB2B
+          ? 'Supervisión Técnica / APR'
+          : 'Evaluado'));
     const rutFinal = rutTrabajador || rut || (detalles && detalles.rutTrabajador) || 'N/A';
 
     const esFlujoRiesgo = esContextoRiesgoOperacional({
@@ -306,11 +323,11 @@ module.exports = async (req, res) => {
     const esFlujoB2B =
       esFlujoRiesgo ||
       esFlujoSensometrico ||
+      esTrabajadorLink ||
       tipo === 'b2b' ||
       tipo === 'b2b_apr_acceso' ||
       tipo === 'b2b_acceso' ||
       tipo === 'consola_empresa' ||
-      tipo === 'b2b_trabajador_link' ||
       esDictamenB2B;
 
     const tipoToken = tipo === 'demo' ? 'demo' : (esFlujoB2B ? 'b2b' : 'b2c');
@@ -334,7 +351,7 @@ module.exports = async (req, res) => {
       const matchCustom = enlaceEntranteLimpio.match(/https?:\/\/[^\s\]\)\'\"]+/);
       enlaceFinal = matchCustom ? matchCustom[0] : enlaceEntranteLimpio;
     } else {
-      const generatedToken = crypto.randomUUID();
+      const generatedToken = token || crypto.randomUUID();
       const expiresAt = new Date(Date.now() + minutosVigencia * 60 * 1000).toISOString();
 
       if (SUPABASE_URL && SUPABASE_KEY) {
@@ -364,13 +381,29 @@ module.exports = async (req, res) => {
         }
       }
 
-      if (tipoToken === 'b2b') {
+      if (esTrabajadorLink && esFlujoRiesgo) {
+        const qsTrabajadorRo = new URLSearchParams({
+          mode: 'b2b',
+          rama: 'riesgo_operacional',
+          token: String(generatedToken),
+          ...(sessionId ? { session: String(sessionId) } : {}),
+          ...(rutFinal && rutFinal !== 'N/A' ? { rut: String(rutFinal) } : {}),
+          ...(destinatarioNombre ? { nombre: String(destinatarioNombre), trabajador: String(destinatarioNombre) } : {}),
+          ...(cargo ? { cargo: String(cargo) } : {}),
+          ...(empresa ? { empresa: String(empresa) } : {}),
+          ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa) } : {}),
+          ...(codigoCompra ? { codigoCompra: String(codigoCompra) } : {}),
+          ...(correo_apr ? { correo_apr: String(correo_apr) } : {}),
+          nueva_evaluacion: '1'
+        });
+        enlaceFinal = `${cleanDomain}/riesgo_operacional/verificacion_trabajador.html?${qsTrabajadorRo.toString()}`;
+      } else if (tipoToken === 'b2b') {
         if (esFlujoRiesgo) {
           const qsRiesgo = new URLSearchParams({
             rama: 'riesgo_operacional',
             mode: 'b2b',
             validado: '1',
-            token: generatedToken,
+            token: String(generatedToken),
             ...(empresa ? { empresa: String(empresa) } : {}),
             ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa), rut: String(rutEmpresa) } : {}),
             ...(destinatarioNombre ? { apr: String(destinatarioNombre) } : {}),
@@ -382,7 +415,7 @@ module.exports = async (req, res) => {
           enlaceFinal = `${cleanDomain}/riesgo_operacional/dashboard_empresa.html?${qsRiesgo.toString()}`;
         } else if (esFlujoSensometrico) {
           const qsSensometrico = new URLSearchParams({
-            token: generatedToken,
+            token: String(generatedToken),
             ...(empresa ? { empresa: String(empresa) } : {}),
             ...(rutEmpresa ? { rut: String(rutEmpresa) } : {}),
             ...(destinatarioNombre ? { apr: String(destinatarioNombre) } : {}),
@@ -394,7 +427,7 @@ module.exports = async (req, res) => {
           enlaceFinal = `${cleanDomain}/psico_sensometrico/consola_empresa.html?${qsSensometrico.toString()}`;
         } else {
           const qsConsola = new URLSearchParams({
-            token: generatedToken,
+            token: String(generatedToken),
             mode: 'b2b',
             ...(empresa ? { empresa: String(empresa) } : {}),
             ...(rutEmpresa ? { rut: String(rutEmpresa) } : {}),
@@ -439,22 +472,26 @@ module.exports = async (req, res) => {
       });
     } else if (esDictamenB2B) {
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa Mandante';
-      const trabajadorNombre = nombreTrabajador || nombre || 'Trabajador Evaluado';
+      const trabajadorNombre = nombreTrabajador || trabajador || nombre || 'Trabajador Evaluado';
       const cargoTexto = cargo || (detalles && detalles.cargo) || 'Operador / Conductor';
-      const planInfo = describirPlanB2B(plan, { esPsico: esFlujoSensometrico });
+      const planInfo = describirPlanB2B(plan, { esPsico: esFlujoSensometrico, esRiesgo: esFlujoRiesgo });
       const planTexto = planNombre || planInfo.etiqueta;
       const folioTexto = folio || codigo || `SMK-B2B-${Date.now()}`;
       const dictamenTexto =
         dictamen ||
-        (esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA REGISTRADA' : 'EVALUACIÓN SENSOMÉTRICA REGISTRADA');
+        (esFlujoRiesgo
+          ? 'EVALUACIÓN DE RIESGO OPERACIONAL REGISTRADA'
+          : (esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA REGISTRADA' : 'EVALUACIÓN SENSOMÉTRICA REGISTRADA'));
       const esApto = String(dictamenTexto).toUpperCase().includes('APTO') && !String(dictamenTexto).toUpperCase().includes('NO APTO');
       const colorBadge = esApto ? '#34d399' : '#f87171';
 
       asunto =
         customSubject ||
-        (esFlujoSensometrico
-          ? `Dictamen Psicosensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`
-          : `Dictamen Sensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`);
+        (esFlujoRiesgo
+          ? `Informe de Riesgo Operacional ${folioTexto} · ${trabajadorNombre} (${razonSocial})`
+          : (esFlujoSensometrico
+            ? `Dictamen Psicosensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`
+            : `Dictamen Sensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`));
       htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -463,16 +500,16 @@ module.exports = async (req, res) => {
           <div style="max-width: 580px; margin: 0 auto; background: #091120; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.65);">
             <div style="padding: 24px; text-align: center; border-bottom: 1px solid #15263e; background: #060d19;">
               <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #38bdf8; font-size: 14px;">B2B</span></h1>
-              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">Notificación Pericial ${esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica'} • Prevención de Riesgos</p>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">Notificación Pericial ${esFlujoRiesgo ? 'Riesgo Operacional' : (esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica')} • Prevención de Riesgos</p>
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 20px; color: #38bdf8; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-bottom: 14px;">
-                Informe ${esFlujoSensometrico ? 'Psicosensométrico' : 'Sensométrico'} Consolidado
+                Informe ${esFlujoRiesgo ? 'de Riesgo Operacional' : (esFlujoSensometrico ? 'Psicosensométrico' : 'Sensométrico')} Consolidado
               </span>
 
               <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Informe pericial emitido para ${trabajadorNombre}</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px 0;">
-                Se ha consolidado el resultado de la <strong style="color: #38bdf8;">Evaluación ${esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica'}</strong> correspondiente a <strong style="color: #ffffff;">${razonSocial}</strong>. Este despacho está dirigido exclusivamente a la jefatura / Prevención de Riesgos responsable.
+                Se ha consolidado el resultado de la <strong style="color: #38bdf8;">Evaluación ${esFlujoRiesgo ? 'de Riesgo Operacional' : (esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica')}</strong> correspondiente a <strong style="color: #ffffff;">${razonSocial}</strong>. Este despacho está dirigido exclusivamente a la jefatura / Prevención de Riesgos responsable.
               </p>
 
               <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: left; font-size: 12.5px; line-height: 1.65;">
@@ -486,7 +523,7 @@ module.exports = async (req, res) => {
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
                 <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #0284c7; color: #ffffff; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px;">
-                  Abrir Informe ${esFlujoSensometrico ? 'Psicosensométrico' : 'Sensométrico'} →
+                  Abrir Informe →
                 </a>
                 <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
                   Enlace directo al informe:<br>
@@ -495,31 +532,36 @@ module.exports = async (req, res) => {
               </div>
             </div>
             <div style="padding: 16px; text-align: center; border-top: 1px solid #15263e; background: #060d19; font-size: 10px; color: #64748b;">
-              Sensometrika SpA • Evaluación ${esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica'} Laboral • Chile • contacto@sensometrika.com
+              Sensometrika SpA • Evaluación Laboral • Chile • contacto@sensometrika.com
             </div>
           </div>
         </body>
         </html>
       `;
-    } else if (tipo === 'b2b_trabajador_link') {
+    } else if (esTrabajadorLink) {
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa Mandante';
       const cargoTexto = cargo || (detalles && detalles.cargo) || 'Operador / Conductor';
       const planRawValor = plan || (detalles && detalles.plan) || planNombre || '';
-      const planInfo = describirPlanB2B(planRawValor, { esPsico: esFlujoSensometrico });
+      const planInfo = describirPlanB2B(planRawValor, { esPsico: esFlujoSensometrico, esRiesgo: esFlujoRiesgo });
       const planEtiquetaVisible =
         planNombre && !String(planNombre).toUpperCase().includes('BASICO') && !String(planNombre).toUpperCase().includes('BÁSICO')
           ? String(planNombre).trim()
           : planInfo.etiqueta;
-      const planCodigoVisible =
-        esFlujoSensometrico && (!planRawValor || String(planRawValor).toUpperCase() === 'BASICO')
+      const planCodigoVisible = esFlujoRiesgo
+        ? 'RIESGO_OPERACIONAL'
+        : (esFlujoSensometrico && (!planRawValor || String(planRawValor).toUpperCase() === 'BASICO')
           ? (planNombre ? String(planNombre).trim().toUpperCase() : 'PSICOSENSOMETRICO')
-          : planInfo.codigo;
+          : planInfo.codigo);
       const vigenciaTexto = vigencia || '72 horas o según vigencia de sesión B2B';
 
-      const etiquetaEvaluacion = esFlujoSensometrico ? 'Evaluación Psicosensométrica' : 'Evaluación Sensométrica';
-      const etiquetaEvaluacionMayus = esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA' : 'EVALUACIÓN SENSOMÉTRICA';
+      const etiquetaEvaluacion = esFlujoRiesgo
+        ? 'Evaluación de Riesgo Operacional'
+        : (esFlujoSensometrico ? 'Evaluación Psicosensométrica' : 'Evaluación Sensométrica');
+      const etiquetaEvaluacionMayus = esFlujoRiesgo
+        ? 'EVALUACIÓN DE RIESGO OPERACIONAL'
+        : (esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA' : 'EVALUACIÓN SENSOMÉTRICA');
 
-      asunto = customSubject || `${etiquetaEvaluacion} · ${razonSocial} (${destinatarioNombre})`;
+      asunto = customSubject || `${etiquetaEvaluacion} · ${destinatarioNombre} (${razonSocial})`;
       htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -532,27 +574,27 @@ module.exports = async (req, res) => {
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 20px; color: #38bdf8; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-bottom: 14px;">
-                Enlace de ${etiquetaEvaluacion}
+                Acceso a ${etiquetaEvaluacion} Habilitado
               </span>
 
-              <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">¡Hola, ${destinatarioNombre}!</h2>
+              <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Estimado(a) ${destinatarioNombre}:</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px 0;">
-                La empresa <strong style="color: #ffffff;">${razonSocial}</strong> ha habilitado tu enlace único para rendir tu <strong style="color: #38bdf8;">${etiquetaEvaluacion}</strong> bajo el <strong style="color: #ffffff;">${planEtiquetaVisible}</strong> (${vigenciaTexto}).
+                Hemos habilitado su acceso personal para rendir su <strong style="color: #38bdf8;">${etiquetaEvaluacion}</strong> asignada por <strong style="color: #ffffff;">${razonSocial}</strong> (${planEtiquetaVisible} · ${vigenciaTexto}).
               </p>
 
               <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: left; font-size: 12.5px; line-height: 1.6;">
+                <div><span style="color: #94a3b8;">Trabajador / RUT:</span> <strong style="color: #ffffff;">${destinatarioNombre} (${rutFinal})</strong></div>
+                <div><span style="color: #94a3b8;">Cargo Asignado:</span> <strong style="color: #e2e8f0;">${cargoTexto}</strong></div>
                 <div><span style="color: #94a3b8;">Empresa Mandante:</span> <strong style="color: #ffffff;">${razonSocial}</strong></div>
-                <div><span style="color: #94a3b8;">RUT Evaluado:</span> <strong style="color: #ffffff;">${rutFinal}</strong></div>
-                <div><span style="color: #94a3b8;">Cargo / Perfil:</span> <strong style="color: #e2e8f0;">${cargoTexto}</strong></div>
-                <div><span style="color: #94a3b8;">Plan / Alcance Asignado:</span> <strong style="color: #34d399;">${planCodigoVisible}</strong></div>
+                <div><span style="color: #94a3b8;">Alcance / Código:</span> <strong style="color: #34d399;">${planCodigoVisible}${codigoCompra ? ` · ${codigoCompra}` : ''}</strong></div>
               </div>
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
-                <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #0284c7; color: #ffffff; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px; box-shadow: 0 4px 15px rgba(2, 132, 199, 0.35);">
+                <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #10b981; color: #04101d; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px;">
                   Iniciar ${etiquetaEvaluacion} →
                 </a>
                 <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
-                  Si el botón no abre, haz clic directo en este enlace seguro:<br>
+                  Enlace directo de respaldo:<br>
                   <a href="${enlaceFinal}" target="_blank" style="color: #38bdf8; text-decoration: underline;">${enlaceFinal}</a>
                 </p>
               </div>
