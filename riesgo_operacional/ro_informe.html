@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SENSOMETRIKA | Informe Pericial de Riesgo Operacional (RO)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -721,6 +721,7 @@
         <button type="button" id="btnVolverMenu" class="btn-ui">← Menú Riesgo Operacional</button>
         <button type="button" id="btnResumenTrabajador" class="btn-ui">👤 Vista Trabajador</button>
         <button type="button" id="btnRefrescarTelemetria" class="btn-ui">↻ Sincronizar Datos</button>
+        <button type="button" id="btnCopiarQr" class="btn-ui" disabled>🔗 Copiar Enlace QR</button>
       </div>
       <div class="action-group">
         <span id="txtSyncBd" class="sync-status">Verificando registro RO...</span>
@@ -901,7 +902,7 @@
           <div class="qr-box" id="qrContainer" aria-label="Código QR de verificación del informe RO"></div>
           <div style="display: flex; flex-direction: column; gap: 8px;">
             <div style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">
-              URL de validación vinculada al folio: <strong id="lblUrlQr" style="color: var(--accent-cyan); word-break: break-all;">--</strong>
+              URL de validación vinculada al folio: <a id="lblUrlQr" href="#" target="_blank" rel="noopener" style="color: var(--accent-cyan); font-weight: 700; word-break: break-all;">--</a>
             </div>
             <div class="hash-code" id="lblHashIntegridad">SHA256-PENDIENTE</div>
             <div class="legal-box">
@@ -1255,6 +1256,7 @@
       let estadoPublicacionActual = {
         informeFinalizadoYListo: false,
         folio,
+        qrUrl: "",
         estadoResumenCorto: "SIN EVALUACIÓN",
         catFinalEtiqueta: "SIN EVALUACIÓN",
         pctAptitudFinal: null,
@@ -1395,7 +1397,8 @@
 
       async function hidratarDesdeSupabaseRO() {
         const syncEl = document.getElementById("txtSyncBd");
-        if (!cleanRut && !sessionId) {
+        const tieneRutValido = Boolean(cleanRut && cleanRut !== "NOINFORMADO");
+        if (!tieneRutValido && !sessionId) {
           if (syncEl) syncEl.textContent = "Sin identificador de sesión o RUT";
           return { ok: false, huboCambios: false };
         }
@@ -1416,17 +1419,12 @@
         }
 
         try {
-          let query = client
+          const resp = await client
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
-            .limit(300);
+            .limit(400);
 
-          if (cleanRut && cleanRut !== "NOINFORMADO") {
-            query = query.eq("evaluated_rut", rut);
-          }
-
-          const resp = await query;
           if (resp && resp.error) {
             if (syncEl) syncEl.textContent = "Error al consultar nube (usando caché local)";
             return { ok: false, huboCambios: false };
@@ -1444,7 +1442,7 @@
             : allFilas.filter((f) => {
                 const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
                 const rRutClean = limpiarRut(f.evaluated_rut || m.evaluated_rut || "");
-                return Boolean(cleanRut && rRutClean === cleanRut);
+                return Boolean(tieneRutValido && rRutClean === cleanRut);
               });
 
           if (!filas.length) {
@@ -2327,6 +2325,7 @@
         const dictTituloEl = document.getElementById("lblDictamenTitulo");
         const dictDetEl = document.getElementById("lblDictamenDetalle");
         const btnImprimir = document.getElementById("btnImprimir");
+        const btnCopiarQr = document.getElementById("btnCopiarQr");
         const syncEl = document.getElementById("txtSyncBd");
 
         let dictamenTexto = "";
@@ -2376,6 +2375,7 @@
         document.getElementById("metaEncargado").textContent = correoEncargado || "No registrado";
 
         const informeFinalizadoYListo = bateriaCompleta || esModoInvite;
+        if (btnCopiarQr) btnCopiarQr.disabled = !informeFinalizadoYListo;
 
         const payloadResumen = {
           folio,
@@ -2409,9 +2409,19 @@
           ? "HASH DE INTEGRIDAD: PENDIENTE DE FINALIZAR EVALUACIÓN DEL CARGO"
           : `HASH DE INTEGRIDAD: ${hashHex}`;
 
+        // Ruta real de validación RO para evitar 404 al escanear el QR
+        const qrUrlObj = new URL("./validar_ro.html", window.location.href);
+        qrUrlObj.searchParams.set("folio", folio);
+        qrUrlObj.searchParams.set("session", sessionId);
+        if (cleanRut && cleanRut !== "NOINFORMADO") {
+          qrUrlObj.searchParams.set("rut", rut);
+        }
+        const qrUrl = qrUrlObj.toString();
+
         estadoPublicacionActual = {
           informeFinalizadoYListo,
           folio,
+          qrUrl,
           estadoResumenCorto,
           catFinalEtiqueta: catFinal.etiqueta,
           pctAptitudFinal,
@@ -2420,18 +2430,14 @@
           hashHex
         };
 
-        // URL corta y limpia para máxima nitidez de lectura óptica del QR
-        const qrUrlObj = new URL("./validar.html", window.location.href);
-        qrUrlObj.searchParams.set("folio", folio);
-        qrUrlObj.searchParams.set("session", sessionId);
-        if (cleanRut && cleanRut !== "NOINFORMADO") {
-          qrUrlObj.searchParams.set("rut", rut);
+        const lblUrlQrEl = document.getElementById("lblUrlQr");
+        if (!informeFinalizadoYListo) {
+          lblUrlQrEl.textContent = "No emitido hasta finalizar todos los módulos del cargo";
+          lblUrlQrEl.removeAttribute("href");
+        } else {
+          lblUrlQrEl.textContent = qrUrl;
+          lblUrlQrEl.href = qrUrl;
         }
-        const qrUrl = qrUrlObj.toString();
-
-        document.getElementById("lblUrlQr").textContent = !informeFinalizadoYListo
-          ? "No emitido hasta finalizar todos los módulos del cargo"
-          : qrUrl;
 
         const qrContainer = document.getElementById("qrContainer");
         qrContainer.innerHTML = "";
@@ -2543,6 +2549,30 @@
           }
         }
       }
+
+      document.getElementById("btnCopiarQr").addEventListener("click", async function () {
+        const btn = this;
+        if (!estadoPublicacionActual.informeFinalizadoYListo || !estadoPublicacionActual.qrUrl) return;
+        const urlCopiar = estadoPublicacionActual.qrUrl;
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(urlCopiar);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = urlCopiar;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+          }
+          const orig = btn.textContent;
+          btn.textContent = "✓ Enlace QR Copiado";
+          setTimeout(() => { btn.textContent = orig; }, 1800);
+        } catch (_e) {
+          btn.textContent = "No se pudo copiar";
+          setTimeout(() => { btn.textContent = "🔗 Copiar Enlace QR"; }, 1800);
+        }
+      });
 
       document.getElementById("btnImprimir").addEventListener("click", function () {
         const btn = this;

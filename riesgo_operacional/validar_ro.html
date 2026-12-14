@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SENSOMETRIKA | Verificación Oficial — Riesgo Operacional</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../supabase-telemetry.js" defer></script>
@@ -47,9 +47,14 @@
       cursor: pointer;
     }
 
-    .btn-top:hover {
+    .btn-top:hover:not(:disabled) {
       border-color: #38bdf8;
       color: #ffffff;
+    }
+
+    .btn-top:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
 
     .cert-card {
@@ -347,7 +352,7 @@
       let infGuardado = (folioParam ? parseJsonSafe(leerStorage(`smk_ro_informe_${folioParam}`)) : null)
         || (sessionParam ? parseJsonSafe(leerStorage(`smk_ro_${sessionParam}_informe`)) : null)
         || (leerStorage("smk_ro_session") ? parseJsonSafe(leerStorage(`smk_ro_${leerStorage("smk_ro_session")}_informe`)) : null)
-        || (ultimoInforme.folio === folioParam || ultimoInforme.sessionId === sessionParam ? ultimoInforme : null)
+        || ((folioParam && ultimoInforme.folio === folioParam) || (sessionParam && ultimoInforme.sessionId === sessionParam) ? ultimoInforme : null)
         || {};
 
       const sessionId = (sessionParam || infGuardado.sessionId || leerStorage("smk_ro_session") || trabObj.sessionId || "SESION-RO").trim();
@@ -372,7 +377,7 @@
         return null;
       }
 
-      function renderizarVerificacion(remoto, consultandoNube) {
+      function renderizarVerificacion(remoto, consultandoNube, origenTexto) {
         const src = remoto || {};
         const folio = folioParam || src.folio || infGuardado.folio || sessionId;
         const nombre = (params.get("nombre") || params.get("trabajador") || "").trim()
@@ -518,7 +523,8 @@
         document.getElementById("valFolio").textContent = folio === sessionId ? folio : `${folio} (${sessionId})`;
         document.getElementById("valFechaEmision").textContent = fechaEmisionTexto;
         document.getElementById("valVencimiento").textContent = fechaVencimientoTexto;
-        document.getElementById("valHashLine").textContent = `Dictamen: ${estadoClasificacion} · Vigencia: ${vigenciaMeses}m (${vigenciaDias}d) · Hash: ${hashParam}`;
+        document.getElementById("valHashLine").textContent =
+          `Dictamen: ${estadoClasificacion} · Vigencia: ${vigenciaMeses}m (${vigenciaDias}d)${origenTexto ? ` · Fuente: ${origenTexto}` : ""} · Hash: ${hashParam}`;
 
         const qsInf = new URLSearchParams({
           session: sessionId,
@@ -574,35 +580,26 @@
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
-            .limit(150);
+            .limit(200);
           const filas = Array.isArray(resp && resp.data) ? resp.data : [];
           const rutBuscado = limpiarRut(rutParam || infGuardado.rut || trabObj.rut || "");
 
-          const candidatos = filas.filter((f) => {
+          const esFilaCoincidente = (f) => {
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
             const fMatch = folioParam && String(m.folio || "").trim() === folioParam;
             const sMatch = sessionParam && (
               String(m.session_id || "").trim() === sessionParam ||
               String(m.session_trabajador || "").trim() === sessionParam
             );
-            const rMatch = rutBuscado && limpiarRut(f.evaluated_rut || m.rut || "") === rutBuscado;
-            return fMatch || sMatch || rMatch;
-          });
+            return Boolean(fMatch || sMatch);
+          };
 
-          const match = candidatos.find((f) => {
-            const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
-            const fMatch = folioParam && String(m.folio || "").trim() === folioParam;
-            const sMatch = sessionParam && (
-              String(m.session_id || "").trim() === sessionParam ||
-              String(m.session_trabajador || "").trim() === sessionParam
-            );
-            const esConsolidado = String(f.module_code || "").toUpperCase().includes("INFORME_PERICIAL_CONSOLIDADO");
-            return (fMatch || sMatch) && esConsolidado;
-          }) || candidatos.find((f) => {
-            const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
-            return (folioParam && String(m.folio || "").trim() === folioParam) ||
-              (sessionParam && (String(m.session_id || "").trim() === sessionParam || String(m.session_trabajador || "").trim() === sessionParam));
-          }) || candidatos[0];
+          const match = filas.find((f) => esFilaCoincidente(f) && String(f.module_code || "").toUpperCase().includes("INFORME_PERICIAL_CONSOLIDADO"))
+            || filas.find((f) => esFilaCoincidente(f))
+            || filas.find((f) => {
+              const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
+              return Boolean(rutBuscado && limpiarRut(f.evaluated_rut || m.rut || "") === rutBuscado);
+            });
 
           if (!match) return null;
           const m = (match.metrics && typeof match.metrics === "object") ? match.metrics : {};
@@ -642,9 +639,13 @@
         else logoImg.style.display = "none";
       });
 
-      const infoActual = renderizarVerificacion(null, true);
+      const tieneDatosLocales = Boolean(infGuardado && (infGuardado.folio || infGuardado.pctAptitudFinal !== undefined || infGuardado.estado));
+      const infoActual = renderizarVerificacion(null, true, tieneDatosLocales ? "Caché local" : "Consultando");
 
+      let visitaRegistrada = false;
       const registrarVisita = (dat) => {
+        if (visitaRegistrada) return;
+        visitaRegistrada = true;
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           const p = window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
             company_id: dat.empresa,
@@ -683,10 +684,10 @@
         const remoto = await consultarRespaldoSupabase();
         if (remoto) {
           infGuardado = { ...infGuardado, ...remoto };
-          const actualizado = renderizarVerificacion(remoto, false);
+          const actualizado = renderizarVerificacion(remoto, false, "Nube verificada");
           if (registrar) registrarVisita(actualizado);
         } else {
-          renderizarVerificacion(null, false);
+          renderizarVerificacion(null, false, tieneDatosLocales ? "Caché local" : "Sin registro remoto");
           if (registrar) registrarVisita(infoActual);
         }
       }
@@ -694,6 +695,7 @@
       document.getElementById("btnReintentar").addEventListener("click", async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
+        renderizarVerificacion(null, true, "Consultando...");
         try {
           await ejecutarConsulta(false);
         } finally {
