@@ -459,16 +459,62 @@
   <script>
     (function () {
       const urlParams = new URLSearchParams(window.location.search || "");
-      const trabGuardado = (() => {
-        try { return JSON.parse(localStorage.getItem("smk_ro_trabajador") || "null") || {}; } catch (_e) { return {}; }
-      })();
 
-      const sessionId = (urlParams.get("session") || trabGuardado.sessionId || localStorage.getItem("smk_ro_session") || "SESION_RO_GENERAL").trim();
-      const rut = decodeURIComponent(urlParams.get("rut") || trabGuardado.rut || localStorage.getItem("smk_ro_rut") || "No Informado");
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        if (typeof raw === "object") return raw;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      function leerStorage(key) {
+        if (!key) return null;
+        try {
+          const l = localStorage.getItem(key);
+          if (l !== null && l !== "") return l;
+        } catch (_e) {}
+        try {
+          const s = sessionStorage.getItem(key);
+          if (s !== null && s !== "") return s;
+        } catch (_e) {}
+        return null;
+      }
+
+      function guardarStorage(key, val) {
+        if (!key) return;
+        const str = typeof val === "string" ? val : JSON.stringify(val);
+        try { localStorage.setItem(key, str); } catch (_e) {}
+        try { sessionStorage.setItem(key, str); } catch (_e) {}
+      }
+
+      const trabGuardado = parseJsonSafe(leerStorage("smk_ro_trabajador")) || {};
+      const sessionId = (urlParams.get("session") || trabGuardado.sessionId || leerStorage("smk_ro_session") || "SESION_RO_GENERAL").trim();
+      const esMismaSesion = Boolean(trabGuardado.sessionId && trabGuardado.sessionId === sessionId);
+
+      const rut = decodeURIComponent(
+        urlParams.get("rut")
+        || (esMismaSesion ? trabGuardado.rut : "")
+        || leerStorage("smk_ro_rut")
+        || "No Informado"
+      );
       const cleanRut = String(rut).replace(/[^0-9Kk]/g, "").toUpperCase();
-      const nombre = decodeURIComponent(urlParams.get("nombre") || trabGuardado.nombre || localStorage.getItem("smk_ro_nombre") || "Evaluado Operacional");
-      const empresa = decodeURIComponent(urlParams.get("empresa") || trabGuardado.empresa || localStorage.getItem("smk_ro_empresa_nombre") || "Empresa Mandante");
-      const rawCargo = (urlParams.get("cargo") || trabGuardado.cargo || localStorage.getItem("smk_ro_cargo") || "conductor_forestal").trim();
+      const nombre = decodeURIComponent(
+        urlParams.get("nombre")
+        || (esMismaSesion ? trabGuardado.nombre : "")
+        || leerStorage("smk_ro_nombre")
+        || "Evaluado Operacional"
+      );
+      const empresa = decodeURIComponent(
+        urlParams.get("empresa")
+        || (esMismaSesion ? trabGuardado.empresa : "")
+        || leerStorage("smk_ro_empresa_nombre")
+        || "Empresa Mandante"
+      );
+      const rawCargo = (
+        urlParams.get("cargo")
+        || (esMismaSesion ? trabGuardado.cargo : "")
+        || leerStorage("smk_ro_cargo")
+        || "conductor_forestal"
+      ).trim();
 
       const NOMBRES_CARGO = {
         conductor_forestal: "Conductor Camión Forestal / Hauling",
@@ -486,11 +532,67 @@
       const cargoTitulo = NOMBRES_CARGO[cargoSlug];
       document.getElementById("pillCargo").textContent = cargoTitulo;
 
-      // Bloque Base Transversal (28 ítems: D1, D2, D3, D4 + VC)
-      // Nota: inv = true significa que mayor acuerdo (5) = mejor control/seguridad.
-      // inv = false significa que mayor acuerdo (5) = mayor propensión al riesgo/impulsividad/fatiga (se invierte al puntuar control).
+      async function capturarFotoCheckpointSilenciosa() {
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+          const video = document.createElement("video");
+          video.muted = true;
+          video.playsInline = true;
+          video.srcObject = stream;
+          await video.play();
+          await new Promise((r) => setTimeout(r, 280));
+          const canvas = document.createElement("canvas");
+          canvas.width = video.videoWidth || 320;
+          canvas.height = video.videoHeight || 240;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+          stream.getTracks().forEach((t) => t.stop());
+          return dataUrl;
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      function registrarCheckpoint2(imagenDataUrl = null) {
+        const ahoraIso = new Date().toISOString();
+        const ahoraFmt = new Date().toLocaleString("es-CL", { hour12: false });
+        const etapasKey = `smk_ro_biometria_3etapas_${sessionId}`;
+        const etapas = parseJsonSafe(leerStorage(etapasKey)) || {};
+        const existente = parseJsonSafe(leerStorage(`smk_ro_${sessionId}_cp2`)) || etapas.cp2 || null;
+
+        const imagenFinal = imagenDataUrl || (existente && existente.imagen) || null;
+        const payloadCp2 = {
+          imagen: imagenFinal,
+          timestamp: ahoraFmt,
+          timestampIso: ahoraIso,
+          sessionId,
+          cleanRut,
+          rut,
+          checkpoint: "cp2",
+          estadoCamara: imagenFinal ? "OK" : "REGISTRADO_SIN_CAMARA",
+          completado: true
+        };
+
+        guardarStorage(`smk_ro_${sessionId}_cp2`, payloadCp2);
+        if (cleanRut) {
+          guardarStorage(`sensometrika_cp2_${cleanRut}_${sessionId}`, payloadCp2);
+        }
+        etapas.cp2 = payloadCp2;
+        guardarStorage(etapasKey, etapas);
+
+        const bioActual = parseJsonSafe(leerStorage("smk_ro_biometria")) || {};
+        if (!bioActual.sessionId || bioActual.sessionId === sessionId) {
+          bioActual.sessionId = sessionId;
+          bioActual.cp2 = payloadCp2;
+          guardarStorage("smk_ro_biometria", bioActual);
+        }
+
+        return payloadCp2;
+      }
+
       const ITEMS_BASE = [
-        // D1: Autocontrol, Impulsividad y Conducta Precavida
         { id: "D1_01", dim: "D1", inv: false, texto: "Cuando aparece una señal o aviso repentino, suelo reaccionar de inmediato antes de analizar por completo el entorno." },
         { id: "D1_02", dim: "D1", inv: false, texto: "En tareas que exigen calma y precisión, me cuesta mantener la paciencia si el ritmo de avance se vuelve lento." },
         { id: "D1_03", dim: "D1", inv: true,  texto: "Antes de ejecutar una maniobra o tarea crítica, verifico siempre las condiciones de peligro aunque tome unos segundos más." },
@@ -498,7 +600,6 @@
         { id: "D1_05", dim: "D1", inv: false, texto: "En situaciones de rutina o espera prolongada, a veces actúo por impulso solo para romper la monotonía." },
         { id: "D1_06", dim: "D1", inv: true,  texto: "Logro contener el impulso de responder rápido cuando la instrucción exige esperar una señal o confirmación exacta." },
 
-        // D2: Tolerancia a Presión, Emociones y Resolución de Contingencias
         { id: "D2_01", dim: "D2", inv: false, texto: "Si cometo un error menor en medio de una tarea, me cuesta recuperar rápido la concentración y la calma." },
         { id: "D2_02", dim: "D2", inv: true,  texto: "Ante imprevistos o fallas en terreno, mantengo una respuesta moderada y evalúo alternativas antes de actuar." },
         { id: "D2_03", dim: "D2", inv: false, texto: "Cuando recibo presiones externas o comentarios tensos, me cuesta evitar que la frustración afecte mi desempeño." },
@@ -506,7 +607,6 @@
         { id: "D2_05", dim: "D2", inv: false, texto: "Cuando surgen diferencias con compañeros o terceros en faena, tiendo a responder de forma impulsiva." },
         { id: "D2_06", dim: "D2", inv: true,  texto: "Gestiono mis emociones en momentos de tensión aunque eso implique bajar temporalmente el ritmo de mi rutina." },
 
-        // D3: Gestión de Fatiga, Vigilia y Atención Sostenida
         { id: "D3_01", dim: "D3", inv: false, texto: "En jornadas extensas o repetitivas, noto que mi atención se dispersa por momentos sin darme cuenta." },
         { id: "D3_02", dim: "D3", inv: true,  texto: "Planifico mis tiempos de descanso y traslado para iniciar el turno en condiciones óptimas de alerta." },
         { id: "D3_03", dim: "D3", inv: false, texto: "A veces continúo operando con cansancio acumulado para no detener la actividad ni avisar a mi jefatura." },
@@ -514,7 +614,6 @@
         { id: "D3_05", dim: "D3", inv: false, texto: "Cuando estoy muy concentrado en una meta rápida, suelo pasar por alto señales secundarias del entorno." },
         { id: "D3_06", dim: "D3", inv: true,  texto: "Mantengo atención constante sobre cambios visuales, sonoros o del terreno durante toda la jornada." },
 
-        // D4: Adecuación a Normas, Reporte y Negociación ante Presiones
         { id: "D4_01", dim: "D4", inv: true,  texto: "Respeto los procedimientos y restricciones de seguridad incluso cuando nadie está supervisando directamente." },
         { id: "D4_02", dim: "D4", inv: false, texto: "Si una norma vuelve más lenta la operación, a veces prefiero buscar un atajo práctico para cumplir a tiempo." },
         { id: "D4_03", dim: "D4", inv: true,  texto: "Sostengo el cumplimiento normativo y planteo reparos cuando recibo presiones para omitir un paso de seguridad." },
@@ -522,14 +621,12 @@
         { id: "D4_05", dim: "D4", inv: false, texto: "Ante tareas nuevas sin protocolo claro, prefiero improvisar sobre la marcha antes que detenerme a consultar." },
         { id: "D4_06", dim: "D4", inv: true,  texto: "Priorizo el resguardo de la integridad personal y del equipo por sobre la continuidad productiva cuando hay riesgo." },
 
-        // VC: Consistencia y Validez de Respuesta
         { id: "VC_01", dim: "VC", inv: true,  texto: "He respondido cada pregunta leyendo con atención lo que ocurre realmente en mi trabajo habitual." },
         { id: "VC_02", dim: "VC", inv: false, texto: "Nunca en toda mi vida laboral he sentido cansancio, apuro ni distracción en ninguna tarea." },
         { id: "VC_03", dim: "VC", inv: true,  texto: "En cualquier puesto operativo existen momentos en que es necesario detenerse y verificar antes de seguir." },
         { id: "VC_04", dim: "VC", inv: false, texto: "Jamás he cometido un error mínimo ni he tenido que corregir una maniobra en toda mi experiencia." }
       ];
 
-      // 8 Ítems específicos por cargo (sub-escalas RO: Presión [P], Entorno [E], Fatiga/Contingencia [F])
       const ITEMS_POR_CARGO = {
         conductor_forestal: [
           { id: "RO_CF01", dim: "RO", sub: "E", inv: true,  texto: "En caminos ripiados con polvo o visibilidad reducida, reduzco la velocidad aunque retrase el ciclo de carga." },
@@ -629,7 +726,7 @@
 
       const storageKeyProgreso = `smk_ro_${sessionId}_cuestionario_progreso`;
       try {
-        const prev = JSON.parse(localStorage.getItem(storageKeyProgreso) || "null");
+        const prev = JSON.parse(leerStorage(storageKeyProgreso) || "null");
         if (prev && typeof prev === "object") {
           Object.assign(respuestas, prev);
         }
@@ -698,7 +795,7 @@
         const itemId = input.name;
         const val = parseInt(input.value, 10);
         respuestas[itemId] = val;
-        try { localStorage.setItem(storageKeyProgreso, JSON.stringify(respuestas)); } catch (_e) {}
+        guardarStorage(storageKeyProgreso, respuestas);
 
         const card = document.getElementById(`card_${itemId}`);
         if (card) {
@@ -732,8 +829,6 @@
 
         todosLosItems.forEach((it) => {
           const raw = respuestas[it.id];
-          // Puntuación orientada a CONTROL / SEGURIDAD (1 a 5):
-          // Si inv=true, 5 es óptimo (5). Si inv=false, 1 es óptimo (6 - raw).
           const valControl = it.inv ? raw : (6 - raw);
           if (grupos[it.dim]) grupos[it.dim].push(valControl);
           if (it.dim === "RO" && it.sub && subsRO[it.sub]) {
@@ -758,12 +853,10 @@
         const entornoPct = promPct(subsRO.E);
         const fatigaPct = promPct(subsRO.F);
 
-        // Detección de patrones mecánicos (todas las respuestas idénticas) o VC bajo
         const valoresUnicos = new Set(Object.values(respuestas));
         const patronMecanico = valoresUnicos.size <= 1;
         const alertaConsistencia = patronMecanico || vcPct < 55;
 
-        // Puntaje global de control conductual (0-100)
         const puntajeGlobal = Math.round(
           (d1Pct * 0.20) +
           (d2Pct * 0.20) +
@@ -775,6 +868,8 @@
         const propensionRiesgoPct = 100 - puntajeGlobal;
 
         return {
+          sessionId,
+          rut,
           modulo: "test_operacional",
           cargoSlug,
           cargoTitulo,
@@ -837,35 +932,31 @@
 
         const btn = this;
         btn.disabled = true;
-        btn.textContent = "Guardando resultados...";
+        btn.textContent = "Guardando resultados y checkpoint CP2...";
 
+        const fotoCp2 = await capturarFotoCheckpointSilenciosa();
+        const cp2Payload = registrarCheckpoint2(fotoCp2);
         const resultado = calcularResultadosCuestionario();
 
-        // Guardar en localStorage bajo todas las claves esperadas por ro_menu.html y ro_informe.html
-        try {
-          localStorage.setItem(`smk_ro_${sessionId}_modulo_test_operacional`, JSON.stringify(resultado));
-          localStorage.setItem(`smk_ro_${sessionId}_cuestionario`, JSON.stringify(resultado));
-          if (cleanRut) {
-            localStorage.setItem(`smk_ro_${cleanRut}_${sessionId}_modulo_test_operacional`, JSON.stringify(resultado));
-            localStorage.setItem(`smk_ro_${cleanRut}_modulo_test_operacional`, JSON.stringify(resultado));
-            localStorage.setItem(`sensometrika_test_operacional_${cleanRut}_${sessionId}`, "true");
-          }
-          const resMap = JSON.parse(localStorage.getItem(`smk_ro_resultados_${sessionId}`) || "{}");
-          resMap.test_operacional = resultado;
-          localStorage.setItem(`smk_ro_resultados_${sessionId}`, JSON.stringify(resMap));
-        } catch (_e) {}
+        guardarStorage(`smk_ro_${sessionId}_modulo_test_operacional`, resultado);
+        guardarStorage(`smk_ro_${sessionId}_cuestionario`, resultado);
+        if (cleanRut) {
+          guardarStorage(`smk_ro_${cleanRut}_${sessionId}_modulo_test_operacional`, resultado);
+          guardarStorage(`sensometrika_test_operacional_${cleanRut}_${sessionId}`, "true");
+        }
+        const resMap = parseJsonSafe(leerStorage(`smk_ro_resultados_${sessionId}`)) || {};
+        resMap.test_operacional = resultado;
+        guardarStorage(`smk_ro_resultados_${sessionId}`, resMap);
 
-        // Mostrar resumen en pantalla
         const resBox = document.getElementById("boxResultado");
         resBox.style.display = "flex";
         document.getElementById("gridResumen").innerHTML = `
           <div class="metric-cell"><span>Control Conductual</span><strong>${resultado.puntaje}%</strong></div>
           <div class="metric-cell"><span>Propensión Riesgo</span><strong>${resultado.propensionRiesgoPct}%</strong></div>
           <div class="metric-cell"><span>Apego a Normas (D4)</span><strong>${resultado.dimensiones.D4.score}%</strong></div>
-          <div class="metric-cell"><span>Validez (VC)</span><strong>${resultado.dimensiones.VC.score}% ${resultado.alertaConsistencia ? "⚠" : "✓"}</strong></div>
+          <div class="metric-cell"><span>Checkpoint CP2</span><strong>${cp2Payload.imagen ? "Foto + Hora ✓" : "Hora ✓"}</strong></div>
         `;
 
-        // Sincronizar con Supabase
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           try {
             await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
@@ -878,7 +969,10 @@
               metrics: {
                 ...resultado,
                 session_id: sessionId,
-                session_trabajador: sessionId
+                session_trabajador: sessionId,
+                checkpoint_registrado: "cp2",
+                cp2: cp2Payload,
+                timestamp_cp2: cp2Payload.timestamp
               },
               is_valid_test: !resultado.alertaConsistencia
             });
