@@ -682,20 +682,25 @@
       }
 
       const urlParams = new URLSearchParams(window.location.search);
+      function obtenerParamSeguro(clave) {
+        const v = urlParams.get(clave);
+        return v ? String(v).trim() : "";
+      }
+
       const usrPsico = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
 
-      const rutUrl = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
+      const rutUrl = obtenerParamSeguro("rut");
       const cleanRutUrl = normalizarRut(rutUrl);
       const cleanRutUsr = normalizarRut(usrPsico.rut || "");
-      const sessionUrl = (urlParams.get("session") || "").trim();
-      const inviteIdParam = (urlParams.get("invite_id") || "").trim();
-      const modeParam = (urlParams.get("mode") || "").trim();
-      const planParam = (urlParams.get("plan") || "").trim();
-      const ordenParam = (urlParams.get("orden") || "").trim();
-      const blocksParam = (urlParams.get("blocks") || "").trim();
-      const maxModParam = (urlParams.get("max_mod") || "").trim();
-      const correoAprUrl = (urlParams.get("correo_apr") || urlParams.get("correoEncargado") || "").trim();
-      const hdvArchivoParam = (urlParams.get("hdv_archivo") || "").trim();
+      const sessionUrl = obtenerParamSeguro("session");
+      const inviteIdParam = obtenerParamSeguro("invite_id");
+      const modeParam = obtenerParamSeguro("mode");
+      const planParam = obtenerParamSeguro("plan");
+      const ordenParam = obtenerParamSeguro("orden");
+      const blocksParam = obtenerParamSeguro("blocks");
+      const maxModParam = obtenerParamSeguro("max_mod");
+      const correoAprUrl = obtenerParamSeguro("correo_apr") || obtenerParamSeguro("correoEncargado");
+      const hdvArchivoParam = obtenerParamSeguro("hdv_archivo");
 
       const usrPsicoCoincide = Boolean(
         usrPsico
@@ -785,37 +790,29 @@
         || (usrPsicoCoincide ? usrPsico : {})
         || {};
 
-      const fallbackNombre = decodeURIComponent(
-        urlParams.get("nombre")
+      const fallbackNombre = obtenerParamSeguro("nombre")
         || idSesionConfirmado.nombre
         || (usrPsicoCoincide ? usrPsico.nombre : "")
-        || "Evaluado"
-      );
-      const fallbackRut = decodeURIComponent(
-        rutUrl
+        || "Evaluado";
+      const fallbackRut = rutUrl
         || idSesionConfirmado.rut
         || (usrPsicoCoincide ? usrPsico.rut : "")
-        || "--"
-      );
-      const fallbackCargo = decodeURIComponent(
-        urlParams.get("cargo")
+        || "--";
+      const fallbackCargo = obtenerParamSeguro("cargo")
         || idSesionConfirmado.cargo
         || (usrPsicoCoincide ? usrPsico.cargo : "")
-        || "--"
-      );
-      const fallbackEmpresa = decodeURIComponent(
-        urlParams.get("empresa")
+        || "--";
+      const fallbackEmpresa = obtenerParamSeguro("empresa")
         || idSesionConfirmado.empresa
         || (usrPsicoCoincide ? usrPsico.empresa : "")
-        || "Empresa Mandante"
-      );
+        || "Empresa Mandante";
       const perfilCargo = (
-        urlParams.get("perfilCargo")
+        obtenerParamSeguro("perfilCargo")
         || idSesionConfirmado.perfilCargo
         || (usrPsicoCoincide ? usrPsico.perfilCargo : "")
         || "conductor"
       ).toLowerCase();
-      const cupos = urlParams.get("cupos")
+      const cupos = obtenerParamSeguro("cupos")
         || idSesionConfirmado.cupos
         || (usrPsicoCoincide ? usrPsico.cupos : "")
         || "";
@@ -1072,7 +1069,7 @@
       };
 
       window.abrirGuiaPsico = function (forzar = false) {
-        if (sesionCerradaPostInforme && !forzar) return;
+        if (sesionCerradaPostInforme) return;
         if (!forzar && localStorage.getItem(keyGuiaPsico) === "true") return;
         document.getElementById("guiaPsicoKicker").textContent = `${String(fallbackEmpresa).toUpperCase()} • INICIO DE EVALUACIÓN (${etiquetaPerfil.toUpperCase()})`;
         document.getElementById("guiaPsicoTitulo").textContent = `Hola ${String(fallbackNombre).toUpperCase()}, guía para su evaluación`;
@@ -1587,15 +1584,20 @@
         e.target.value = "";
         if (rawFiles.length === 0) return;
 
-        const archivosValidos = rawFiles.filter(f => f.size <= MAX_ARCHIVO_HDV_BYTES).slice(0, MAX_FOTOS_HDV);
+        const archivosValidos = rawFiles.filter(f => f.size <= MAX_ARCHIVO_HDV_BYTES);
         if (archivosValidos.length === 0) {
           estadoEnvioEl.textContent = "Cada archivo de HDV debe pesar máximo 5 MB.";
           estadoEnvioEl.className = "estado-envio-informe warn";
           return;
         }
 
+        const esPdfNuevo = archivosValidos.some(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+        const seleccionados = esPdfNuevo
+          ? [archivosValidos.find(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name))]
+          : archivosValidos.slice(0, MAX_FOTOS_HDV);
+
         const adjuntos = [];
-        for (const f of archivosValidos) {
+        for (const f of seleccionados) {
           const dataUrl = await new Promise((resolve, reject) => {
             const r = new FileReader();
             r.onload = () => resolve(r.result);
@@ -1605,7 +1607,7 @@
           adjuntos.push({
             nombre: f.name,
             tipo: f.type || "application/octet-stream",
-            esFoto: String(f.type || "").startsWith("image/"),
+            esFoto: !esPdfNuevo && String(f.type || "").startsWith("image/"),
             tamanoKb: Math.max(1, Math.round(f.size / 1024)),
             dataUrl
           });

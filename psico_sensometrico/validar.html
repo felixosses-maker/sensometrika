@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SENSOMETRIKA | Verificación Oficial — Psicosensométrico</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
@@ -331,6 +331,11 @@
       const DIAS_POR_VIGENCIA = { 3: 90, 6: 180, 9: 270, 12: 365 };
       const params = new URLSearchParams(window.location.search);
 
+      function getParam(key) {
+        const v = params.get(key);
+        return v !== null ? String(v).trim() : "";
+      }
+
       function escaparTexto(str) {
         const div = document.createElement("div");
         div.textContent = String(str ?? "");
@@ -406,35 +411,35 @@
         return inicio;
       }
 
-      const folioParam = (params.get("folio") || params.get("session") || localStorage.getItem("smk_psico_session") || "").trim();
+      const folioParam = getParam("folio") || getParam("session") || (localStorage.getItem("smk_psico_session") || "").trim();
       const informeGuardado = (folioParam ? parseJsonSafe(localStorage.getItem(`smk_psico_informe_${folioParam}`)) : null)
         || parseJsonSafe(localStorage.getItem("smk_psico_ultimo_informe"))
         || {};
 
       const folioMostrar = folioParam || informeGuardado.folio || "SESION_PSICO_LOCAL";
-      const nombre = (params.get("nombre") || informeGuardado.nombre || "Trabajador Evaluado").trim();
-      const rut = (params.get("rut") || informeGuardado.rut || "--").trim();
-      const cargo = (params.get("cargo") || informeGuardado.cargo || "Operador / Conductor").trim();
-      const perfilCargo = (params.get("perfilCargo") || informeGuardado.perfilCargo || cargo).trim();
-      const empresa = (params.get("empresa") || informeGuardado.empresa || "Empresa Mandante").trim();
-      const correoEncargado = (params.get("correo_apr") || informeGuardado.correoEncargado || "").trim();
-      const hashParam = (params.get("hash") || informeGuardado.hash || "--").trim();
-      const estadoParam = (params.get("estado") || informeGuardado.estado || "CON OBSERVACIONES").toUpperCase().trim();
+      const nombre = getParam("nombre") || informeGuardado.nombre || "Trabajador Evaluado";
+      const rut = getParam("rut") || informeGuardado.rut || "--";
+      const cargo = getParam("cargo") || informeGuardado.cargo || "Operador / Conductor";
+      const perfilCargo = getParam("perfilCargo") || informeGuardado.perfilCargo || cargo;
+      const empresa = getParam("empresa") || informeGuardado.empresa || "Empresa Mandante";
+      const correoEncargado = getParam("correo_apr") || informeGuardado.correoEncargado || "";
+      const hashParam = getParam("hash") || informeGuardado.hash || "--";
+      const estadoInicial = (getParam("estado") || informeGuardado.estado || "CON OBSERVACIONES").toUpperCase();
 
-      const riesgoPct = params.get("riesgoPct") ?? informeGuardado.pctRiesgoEvaluacion ?? null;
-      const aptitudPct = params.get("aptitudPct") ?? informeGuardado.indiceAptitudEvaluacion ?? null;
-      const coberturaPct = params.get("coberturaPct") ?? informeGuardado.pctCobertura ?? null;
-      const vigenciaMotivo = (params.get("vigenciaMotivo") || informeGuardado.vigenciaMotivo || "Asignación automática del simulador").trim();
+      const riesgoRaw = params.has("riesgoPct") ? getParam("riesgoPct") : (informeGuardado.pctRiesgoEvaluacion ?? "");
+      const aptitudRaw = params.has("aptitudPct") ? getParam("aptitudPct") : (informeGuardado.indiceAptitudEvaluacion ?? "");
+      const coberturaRaw = params.has("coberturaPct") ? getParam("coberturaPct") : (informeGuardado.pctCobertura ?? "");
+      const vigenciaMotivo = getParam("vigenciaMotivo") || informeGuardado.vigenciaMotivo || "Asignación automática del simulador";
 
       const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
-      const sessionId = (params.get("session") || informeGuardado.sessionId || folioMostrar).trim();
+      const sessionId = getParam("session") || informeGuardado.sessionId || folioMostrar;
       const claveVigenciaGuardada = `smk_psico_vigencia_meses_${cleanRut || "SINRUT"}_${sessionId}`;
 
-      function resolverVigenciaAutomatica() {
-        const deQuery = normalizarMeses(params.get("vigenciaMeses") || params.get("meses"));
+      function resolverVigenciaAutomatica(estadoActual) {
+        const deQuery = normalizarMeses(getParam("vigenciaMeses") || getParam("meses"));
         if (deQuery) return deQuery;
 
-        const desdeDias = inferirMesesDesdeDias(params.get("vigenciaDias") || informeGuardado.vigenciaDias);
+        const desdeDias = inferirMesesDesdeDias(getParam("vigenciaDias") || informeGuardado.vigenciaDias);
         if (desdeDias) return desdeDias;
 
         const desdeInforme = normalizarMeses(informeGuardado.vigenciaMeses);
@@ -443,30 +448,15 @@
         const guardado = normalizarMeses(localStorage.getItem(claveVigenciaGuardada));
         if (guardado) return guardado;
 
-        const riesgoNum = Number(riesgoPct);
-        if (estadoParam.includes("OBSERV") || estadoParam.includes("EVALU") || estadoParam.includes("REPROB") || (!Number.isNaN(riesgoNum) && riesgoNum > 35)) {
+        const riesgoNum = Number(riesgoRaw);
+        if (estadoActual.includes("OBSERV") || estadoActual.includes("EVALU") || estadoActual.includes("REPROB") || (!Number.isNaN(riesgoNum) && riesgoRaw !== "" && riesgoNum > 35)) {
           return 6;
         }
         return 12;
       }
 
-      const vigenciaMeses = resolverVigenciaAutomatica();
-      localStorage.setItem(claveVigenciaGuardada, String(vigenciaMeses));
-
-      const vencimientoExplicito = parseFechaChilena(params.get("vence") || informeGuardado.fechaVencimiento, true);
-      const emisionExplicita = parseFechaChilena(params.get("emision") || informeGuardado.fechaEmision, false);
-
-      const vencimientoDate = vencimientoExplicito
-        || calcularVencimientoCalendario(emisionExplicita || new Date(), vigenciaMeses);
-      const fechaEmisionDate = emisionExplicita
-        || restarMesesCalendario(vencimientoDate, vigenciaMeses);
-
-      const tieneFolioValido = /^SMK-\d{4,}$/i.test(folioMostrar) || Boolean(sessionId && sessionId !== "SESION_PSICO_LOCAL");
-      const tieneHashValido = /^SMK-SHA-[A-Z0-9-]+$/i.test(hashParam);
-      const tieneRutValido = cleanRut.length >= 7;
-      const esEstadoNoHabilitado = estadoParam.includes("SIN EVALU") || estadoParam.includes("PENDIENTE") || estadoParam.includes("EN EVALU");
-      const esEstadoReprobado = estadoParam.includes("REPROB") || estadoParam.includes("NO APTO");
-      const esEstadoAprobado = estadoParam.includes("APROB") && !esEstadoReprobado;
+      const vencimientoExplicito = parseFechaChilena(getParam("vence") || informeGuardado.fechaVencimiento, true);
+      const emisionExplicita = parseFechaChilena(getParam("emision") || informeGuardado.fechaEmision, false);
 
       async function notificarAlertaEncargado(configVig) {
         if (!correoEncargado) return;
@@ -512,6 +502,19 @@
       }
 
       function renderizarEstadoVigencia(registroBd = null) {
+        let estadoParam = estadoInicial;
+        if (registroBd && typeof registroBd.aprobado === "boolean" && !params.has("estado")) {
+          estadoParam = registroBd.aprobado ? "APROBADO" : "NO APTO";
+        }
+
+        const vigenciaMeses = resolverVigenciaAutomatica(estadoParam);
+        localStorage.setItem(claveVigenciaGuardada, String(vigenciaMeses));
+
+        const vencimientoDate = vencimientoExplicito
+          || calcularVencimientoCalendario(emisionExplicita || new Date(), vigenciaMeses);
+        const fechaEmisionDate = emisionExplicita
+          || restarMesesCalendario(vencimientoDate, vigenciaMeses);
+
         const vigenciaDias = DIAS_POR_VIGENCIA[vigenciaMeses] || vigenciaMeses * 30;
         const diasAnticipacion = vigenciaMeses === 3 ? 15 : 30;
         const alertaDate = new Date(vencimientoDate.getTime() - diasAnticipacion * 24 * 60 * 60 * 1000);
@@ -523,6 +526,13 @@
         const estaVencida = ahora.getTime() > vencimientoDate.getTime();
         const enVentanaAlerta = !estaVencida && ahora.getTime() >= alertaDate.getTime();
 
+        const tieneFolioValido = /^SMK-\d{4,}$/i.test(folioMostrar) || Boolean(sessionId && sessionId !== "SESION_PSICO_LOCAL");
+        const tieneHashValido = /^SMK-SHA-[A-Z0-9-]+$/i.test(hashParam);
+        const tieneRutValido = cleanRut.length >= 7;
+        const esEstadoNoHabilitado = estadoParam.includes("SIN EVALU") || estadoParam.includes("PENDIENTE") || estadoParam.includes("EN EVALU");
+        const esEstadoReprobado = estadoParam.includes("REPROB") || estadoParam.includes("NO APTO");
+        const esEstadoAprobado = (estadoParam.includes("APROB") || estadoParam.includes("DEMO EJECUTIVA")) && !esEstadoReprobado;
+
         const etiquetaMeses = vigenciaMeses === 12 ? "1 Año (12 meses · ~365d)" : `${vigenciaMeses} Meses (~${vigenciaDias}d)`;
         document.getElementById("valTrabajador").textContent = nombre.toUpperCase();
         document.getElementById("valRut").textContent = rut;
@@ -532,9 +542,9 @@
         document.getElementById("valFolio").textContent = folioMostrar;
 
         const partesMetricas = [];
-        if (riesgoPct !== null && riesgoPct !== "") partesMetricas.push(`Riesgo ${riesgoPct}%`);
-        if (aptitudPct !== null && aptitudPct !== "") partesMetricas.push(`Aptitud ${aptitudPct}%`);
-        if (coberturaPct !== null && coberturaPct !== "") partesMetricas.push(`Cob. ${coberturaPct}%`);
+        if (riesgoRaw !== "") partesMetricas.push(`Riesgo ${riesgoRaw}%`);
+        if (aptitudRaw !== "") partesMetricas.push(`Aptitud ${aptitudRaw}%`);
+        if (coberturaRaw !== "") partesMetricas.push(`Cob. ${coberturaRaw}%`);
         document.getElementById("valMetricasResumen").textContent = partesMetricas.length > 0 ? partesMetricas.join(" · ") : "Registrado en folio";
 
         document.getElementById("valFechaEmision").textContent = fmtFecha(fechaEmisionDate);
@@ -589,7 +599,7 @@
           statusTitulo.textContent = "✓ EVALUACIÓN PSICOSENSOMÉTRICA APROBADA";
           statusSub.textContent = `${fuenteVerif} · VIGENCIA AUTO ${vigenciaMeses}M (${diasRestantes}d RESTANTES)`;
           verdictPill.className = "verdict-pill";
-          verdictPill.textContent = "✓ APROBADO";
+          verdictPill.textContent = `✓ ${estadoParam}`;
         } else {
           statusBox.className = "status-box observaciones";
           statusTitulo.textContent = "● DICTAMEN CON OBSERVACIONES / CONTRASTE";

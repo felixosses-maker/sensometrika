@@ -624,7 +624,7 @@
       <div class="row-2">
         <div class="field">
           <label for="inpRut">RUT</label>
-          <input id="inpRut" type="text" placeholder="Ej: 12.876.344-1">
+          <input id="inpRut" type="text" maxlength="12" autocomplete="off" placeholder="Ej: 12.876.344-1">
         </div>
         <div class="field">
           <label for="inpCargo">Cargo / Función</label>
@@ -765,6 +765,11 @@
 
       const urlParams = new URLSearchParams(window.location.search);
 
+      function obtenerParamSeguro(clave) {
+        const val = urlParams.get(clave);
+        return val ? String(val).trim() : "";
+      }
+
       function parseJsonSafe(raw) {
         if (!raw) return null;
         try { return JSON.parse(raw); } catch (_e) { return null; }
@@ -783,6 +788,36 @@
       function limpiarRut(r) {
         if (SyncCore && typeof SyncCore.limpiarRut === "function") return SyncCore.limpiarRut(r);
         return String(r || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
+      function formatearRutChileno(r) {
+        if (SyncCore && typeof SyncCore.formatearRutChileno === "function") return SyncCore.formatearRutChileno(r);
+        const limpio = limpiarRut(r);
+        if (!limpio) return "";
+        if (limpio.length === 1) return limpio;
+        const cuerpo = limpio.slice(0, -1).slice(0, 8).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+        return `${cuerpo}-${limpio.slice(-1)}`;
+      }
+
+      function calcularDvRut(cuerpoNumStr) {
+        let suma = 0;
+        let mult = 2;
+        for (let i = cuerpoNumStr.length - 1; i >= 0; i--) {
+          suma += parseInt(cuerpoNumStr.charAt(i), 10) * mult;
+          mult = mult === 7 ? 2 : mult + 1;
+        }
+        const resto = 11 - (suma % 11);
+        if (resto === 11) return "0";
+        if (resto === 10) return "K";
+        return String(resto);
+      }
+
+      function esRutValido(rutValor) {
+        const limpio = limpiarRut(rutValor);
+        if (!/^[0-9]{7,8}[0-9K]$/.test(limpio)) return false;
+        const cuerpo = limpio.slice(0, -1);
+        const dv = limpio.slice(-1);
+        return calcularDvRut(cuerpo) === dv;
       }
 
       function sanitizarParteClave(val) {
@@ -839,21 +874,22 @@
       });
 
       const sesionGuardada = parseJsonSafe(localStorage.getItem("sensometrika_sesion")) || {};
-      const tokenParam = urlParams.get("token") || sesionGuardada.token || "";
-      const correoAprParam = urlParams.get("correo_apr") || sesionGuardada.correo_apr || "";
-      const rutEmpresaParam = urlParams.get("rutEmpresa") || sesionGuardada.rutEmpresa || "";
-      const perfilCargoParam = urlParams.get("perfilCargo")
+      const tokenParam = obtenerParamSeguro("token") || sesionGuardada.token || "";
+      const correoAprParam = obtenerParamSeguro("correo_apr") || sesionGuardada.correo_apr || "";
+      const rutEmpresaParam = obtenerParamSeguro("rutEmpresa") || sesionGuardada.rutEmpresa || "";
+      const codigoCompraParam = obtenerParamSeguro("codigoCompra") || sesionGuardada.codigoCompra || "";
+      const perfilCargoParam = obtenerParamSeguro("perfilCargo")
         || sesionGuardada.perfilCargo
         || localStorage.getItem("sensometrika_cargo_perfil")
         || "conductor";
-      const cuposParam = urlParams.get("cupos")
+      const cuposParam = obtenerParamSeguro("cupos")
         || sesionGuardada.cantidadEvaluaciones
         || localStorage.getItem("sensometrika_b2b_cupos")
         || "";
 
-      const rutUrlParam = urlParams.get("rut") ? decodeURIComponent(urlParams.get("rut")) : "";
+      const rutUrlParam = obtenerParamSeguro("rut");
       const cleanRutUrl = limpiarRut(rutUrlParam);
-      const sessionUrlParam = urlParams.get("session") || "";
+      const sessionUrlParam = obtenerParamSeguro("session");
 
       function crearEnvFallback() {
         const sessionId = sessionUrlParam
@@ -932,7 +968,7 @@
 
       const rutReferenciaSesion = cleanRutUrl || limpiarRut(identidadSesionActual?.rut) || "SINRUT";
       const planScopeActual = sanitizarParteClave(
-        [urlParams.get("mode"), urlParams.get("plan"), urlParams.get("orden"), urlParams.get("blocks"), urlParams.get("max_mod")]
+        [obtenerParamSeguro("mode"), obtenerParamSeguro("plan"), obtenerParamSeguro("orden"), obtenerParamSeguro("blocks"), obtenerParamSeguro("max_mod")]
           .filter(Boolean)
           .join("_") || "DEFAULT"
       );
@@ -949,13 +985,13 @@
         || identidadSesionActual?.hdv
         || null;
 
-      const hdvReqParam = urlParams.get("hdv_req");
+      const hdvReqParam = obtenerParamSeguro("hdv_req");
       const requiereHdv = hdvReqParam === "1"
         || hdvReqParam === "true"
         || Boolean(hdvPrevioGuardado && hdvPrevioGuardado.requerido);
 
-      const hdvEstadoUrl = urlParams.get("hdv_estado") || (hdvPrevioGuardado && hdvPrevioGuardado.estado) || "PENDIENTE_CARGA";
-      const hdvArchivoUrl = urlParams.get("hdv_archivo") || (hdvPrevioGuardado && hdvPrevioGuardado.archivoNombre) || "";
+      const hdvEstadoUrl = obtenerParamSeguro("hdv_estado") || (hdvPrevioGuardado && hdvPrevioGuardado.estado) || "PENDIENTE_CARGA";
+      const hdvArchivoUrl = obtenerParamSeguro("hdv_archivo") || (hdvPrevioGuardado && hdvPrevioGuardado.archivoNombre) || "";
       const yaCargadoEnConsola = Boolean(
         hdvArchivoUrl || (hdvPrevioGuardado && hdvPrevioGuardado.cargadoEnConsola)
       );
@@ -963,11 +999,11 @@
       let adjuntosHdv = Array.isArray(hdvPrevioGuardado?.adjuntos) ? [...hdvPrevioGuardado.adjuntos] : [];
 
       function construirUrlMenuDesdeRegistro(reg) {
-        const nombreReg = (reg && reg.nombre) || (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "");
+        const nombreReg = (reg && reg.nombre) || obtenerParamSeguro("nombre") || "";
         const rutReg = (reg && reg.rut) || rutUrlParam || "";
-        const cargoReg = (reg && reg.cargo) || (urlParams.get("cargo") ? decodeURIComponent(urlParams.get("cargo")) : "") || sesionGuardada.cargo || "Conductor Forestal";
+        const cargoReg = (reg && reg.cargo) || obtenerParamSeguro("cargo") || sesionGuardada.cargo || "Conductor Forestal";
         const perfilReg = (reg && reg.perfilCargo) || perfilCargoParam || "conductor";
-        const empresaReg = (reg && reg.empresa) || (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "") || sesionGuardada.empresa || "Empresa Mandante";
+        const empresaReg = (reg && reg.empresa) || obtenerParamSeguro("empresa") || sesionGuardada.empresa || "Empresa Mandante";
         const sesionReg = (reg && reg.session) || sesionBaseEfectiva;
         const cleanRegRut = limpiarRut(rutReg || "") || "SINRUT";
         const latReg = (reg && reg.latenciaEquipoMs)
@@ -1011,11 +1047,12 @@
           qs.set("hdv_estado", estadoHdvUrlFinal);
           if (archivoHdvUrlFinal) qs.set("hdv_archivo", archivoHdvUrlFinal);
         }
-        if (urlParams.get("mode")) qs.set("mode", urlParams.get("mode"));
-        if (urlParams.get("plan")) qs.set("plan", urlParams.get("plan"));
-        if (urlParams.get("orden")) qs.set("orden", urlParams.get("orden"));
-        if (urlParams.get("blocks")) qs.set("blocks", urlParams.get("blocks"));
-        if (urlParams.get("max_mod")) qs.set("max_mod", urlParams.get("max_mod"));
+        if (obtenerParamSeguro("mode")) qs.set("mode", obtenerParamSeguro("mode"));
+        if (obtenerParamSeguro("plan")) qs.set("plan", obtenerParamSeguro("plan"));
+        if (obtenerParamSeguro("orden")) qs.set("orden", obtenerParamSeguro("orden"));
+        if (obtenerParamSeguro("blocks")) qs.set("blocks", obtenerParamSeguro("blocks"));
+        if (obtenerParamSeguro("max_mod")) qs.set("max_mod", obtenerParamSeguro("max_mod"));
+        if (codigoCompraParam) qs.set("codigoCompra", String(codigoCompraParam));
         if (tokenParam) qs.set("token", String(tokenParam));
         if (correoAprParam) qs.set("correo_apr", String(correoAprParam));
         if (rutEmpresaParam) qs.set("rutEmpresa", String(rutEmpresaParam));
@@ -1049,27 +1086,34 @@
       const inpEmpresa = document.getElementById("inpEmpresa");
       const chkConsentimiento = document.getElementById("chkConsentimiento");
 
-      const nombreInicial = (urlParams.get("nombre") ? decodeURIComponent(urlParams.get("nombre")) : "")
+      const nombreInicial = obtenerParamSeguro("nombre")
         || (esReingresoEnCurso ? identidadSesionActual?.nombre : "")
         || "";
       const rutInicial = rutUrlParam
         || (esReingresoEnCurso ? identidadSesionActual?.rut : "")
         || "";
-      const cargoInicial = (urlParams.get("cargo") ? decodeURIComponent(urlParams.get("cargo")) : "")
+      const cargoInicial = obtenerParamSeguro("cargo")
         || (esReingresoEnCurso ? identidadSesionActual?.cargo : "")
         || sesionGuardada.cargo
         || localStorage.getItem("sensometrika_cargo")
         || "";
-      const empresaInicial = (urlParams.get("empresa") ? decodeURIComponent(urlParams.get("empresa")) : "")
+      const empresaInicial = obtenerParamSeguro("empresa")
         || (esReingresoEnCurso ? identidadSesionActual?.empresa : "")
         || sesionGuardada.empresa
         || localStorage.getItem("sensometrika_b2b_empresa")
         || "";
 
       if (nombreInicial) inpNombre.value = nombreInicial;
-      if (rutInicial) inpRut.value = rutInicial;
+      if (rutInicial) inpRut.value = formatearRutChileno(rutInicial) || rutInicial;
       if (cargoInicial) inpCargo.value = cargoInicial;
       if (empresaInicial) inpEmpresa.value = empresaInicial;
+
+      inpRut.addEventListener("input", (e) => {
+        const formateado = formatearRutChileno(e.target.value);
+        e.target.value = formateado;
+        const pos = formateado.length;
+        requestAnimationFrame(() => e.target.setSelectionRange(pos, pos));
+      });
 
       const secHdvTrabajador = document.getElementById("secHdvTrabajador");
       const selHdvDeclaracion = document.getElementById("selHdvDeclaracion");
@@ -1557,7 +1601,9 @@
 
       document.getElementById("btnValidarContinuar").addEventListener("click", async () => {
         const nombre = inpNombre.value.trim();
-        const rut = inpRut.value.trim();
+        const rutFormateado = formatearRutChileno(inpRut.value);
+        inpRut.value = rutFormateado || inpRut.value.trim();
+        const rut = rutFormateado || inpRut.value.trim();
         const cargo = inpCargo.value.trim() || "Conductor Forestal";
         const empresa = inpEmpresa.value.trim() || "Empresa Mandante";
         const acepto = chkConsentimiento.checked;
@@ -1566,6 +1612,13 @@
           mostrarAvisoSimulador(
             "Por favor ingresa Nombre Completo y RUT del trabajador.",
             "Datos Incompletos"
+          );
+          return;
+        }
+        if (!esRutValido(rut)) {
+          mostrarAvisoSimulador(
+            "Ingresa un RUT chileno válido con dígito verificador correcto (Ej. 12.876.344-1).",
+            "RUT Inválido"
           );
           return;
         }
@@ -1658,6 +1711,7 @@
           cargo,
           empresa,
           rutEmpresa: rutEmpresaParam,
+          codigoCompra: codigoCompraParam,
           correo_apr: correoAprParam,
           token: tokenParam,
           perfilCargo: perfilCargoParam,
@@ -1698,6 +1752,7 @@
               nombre,
               cargo,
               empresa,
+              codigoCompra: codigoCompraParam,
               sessionId,
               runScope: runScopeFinal,
               estado: estadoAGuardar,
@@ -1757,6 +1812,7 @@
                 metrics: {
                   cargo,
                   perfil_cargo: perfilCargoParam,
+                  codigo_compra: codigoCompraParam,
                   session_id: sesionId,
                   es_reingreso: esReingresoEnCurso,
                   modulos_ya_hechos: modulosYaHechos,
@@ -1771,7 +1827,7 @@
                   hdv_adjuntos_count: payloadHdv ? payloadHdv.totalAdjuntos : 0,
                   hdv_fotos_count: payloadHdv ? payloadHdv.cantidadFotos : 0,
                   tiene_foto: Boolean(fotoCapturadaEnPaso),
-                  tiene_firma: Boolean(firmaUrl || tieneFirma),
+                  tiene_firma: Boolean(firmaUrl),
                   consentimiento: true
                 },
                 integrity_hash: "SHA256_VERIF_IDENTIDAD_PSICO_OK",
