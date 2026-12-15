@@ -1267,12 +1267,24 @@
         if (!val) return "";
         if (typeof val === "string") {
           const s = val.trim();
-          if (/^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(s)) return s;
           if (/^https:\/\//i.test(s)) return s;
+          if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(s)) {
+            const limpio = s.replace(/\s+/g, "");
+            if (limpio.length > 80) return limpio;
+          }
           return "";
         }
         if (typeof val === "object") {
-          const cand = val.imagen || val.foto || val.fotoRostroDataUrl || val.firmaDataUrl || val.dataUrl || val.src || val.url || val.firma || "";
+          const cand = val.imagen
+            || val.foto
+            || val.fotoRostroDataUrl
+            || val.firmaDataUrl
+            || val.dataUrl
+            || val.src
+            || val.url
+            || val.firma
+            || val.image
+            || "";
           return normalizarImagenValida(cand);
         }
         return "";
@@ -1297,7 +1309,6 @@
         return null;
       }
 
-      // Aislado estrictamente por sessionId para no mezclar capturas de otras sesiones
       function buscarCheckpointRO(num) {
         const hito = `cp${num}`;
         const etapasSesion = parseJsonSafe(leerStorage(`smk_ro_biometria_3etapas_${sessionId}`)) || {};
@@ -1332,7 +1343,6 @@
         return null;
       }
 
-      // Aislado estrictamente por sessionId para no mezclar firma de otras sesiones
       function buscarFirmaRO() {
         const candidatos = [
           datosRemotosSupabase.firma,
@@ -1384,6 +1394,24 @@
         return merged;
       }
 
+      function aplicarCheckpointDesdeObjeto(cpKey, num, rawCp, fallbackTs) {
+        if (!rawCp) return false;
+        const img = normalizarImagenValida(rawCp);
+        const tsReal = (typeof rawCp === "object" && (rawCp.timestamp || rawCp.fecha || rawCp.ts || rawCp.hora))
+          || fallbackTs
+          || `CP${num} · Telemetría`;
+
+        if (img) {
+          datosRemotosSupabase.checkpoints[cpKey] = { img, ts: tsReal };
+          return true;
+        }
+        if (!datosRemotosSupabase.checkpoints[cpKey]) {
+          datosRemotosSupabase.checkpoints[cpKey] = { img: "", ts: tsReal };
+          return true;
+        }
+        return false;
+      }
+
       async function hidratarDesdeSupabaseRO() {
         const syncEl = document.getElementById("txtSyncBd");
         if (!sessionId) {
@@ -1411,7 +1439,7 @@
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
-            .limit(400);
+            .limit(500);
 
           if (resp && resp.error) {
             if (syncEl) syncEl.textContent = "Error al consultar nube (usando caché local)";
@@ -1419,14 +1447,12 @@
           }
 
           const allFilas = Array.isArray(resp && resp.data) ? resp.data.slice().reverse() : [];
-          // Filtro estricto por sessionId (y cargoSlug si viene informado) para evitar contaminación cruzada entre sesiones
           const filas = allFilas.filter((f) => {
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
-            const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
-            if (!rSes || rSes !== sessionId) return false;
-            const rCargo = String(m.cargo_slug || m.cargo || "").trim();
-            if (rCargo && cargoSlug && resolverCargoSlug(rCargo) !== cargoSlug) return false;
-            return true;
+            const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
+            if (rSes && rSes === sessionId) return true;
+            if (!rSes && cleanRut && limpiarRut(f.evaluated_rut || m.rut || "") === cleanRut) return true;
+            return false;
           });
 
           if (!filas.length) {
@@ -1447,30 +1473,39 @@
               huboCambios = true;
             }
 
+            const bio3 = (m.biometria_3etapas && typeof m.biometria_3etapas === "object") ? m.biometria_3etapas : null;
+
             ["cp1", "cp2", "cp3"].forEach((cpKey, idx) => {
               const num = idx + 1;
-              const candImg = normalizarImagenValida(
-                m[cpKey] || m[`${cpKey}_img`] || m[`${cpKey}_foto`] || m.foto || m.imagen || (modCode.includes(cpKey.toUpperCase()) ? (f.foto_url || f.image_url) : "")
-              );
+              const fuenteCp = m[cpKey]
+                || (bio3 && bio3[cpKey])
+                || m[`${cpKey}_img`]
+                || m[`${cpKey}_foto`]
+                || m[`foto_${cpKey}`]
+                || (modCode.includes(cpKey.toUpperCase()) ? (m.foto || m.imagen || f.foto_url || f.image_url || m) : null);
+
               const tsReal = m[`timestamp_${cpKey}`] || m[`${cpKey}_ts`] || m.timestamp || tsStr || "";
-              if (candImg) {
-                datosRemotosSupabase.checkpoints[cpKey] = {
-                  img: candImg,
-                  ts: tsReal || `CP${num} · Telemetría`
-                };
-                huboCambios = true;
+              if (fuenteCp) {
+                const objConTs = typeof fuenteCp === "object"
+                  ? { ...fuenteCp, timestamp: fuenteCp.timestamp || tsReal }
+                  : { imagen: fuenteCp, timestamp: tsReal };
+                if (aplicarCheckpointDesdeObjeto(cpKey, num, objConTs, tsReal)) {
+                  huboCambios = true;
+                }
               } else if (modCode.includes(`CP${num}`) || modCode.includes(`CHECKPOINT_${num}`)) {
-                if (!datosRemotosSupabase.checkpoints[cpKey]) {
-                  datosRemotosSupabase.checkpoints[cpKey] = {
-                    img: "",
-                    ts: tsReal || `CP${num} registrado`
-                  };
+                if (aplicarCheckpointDesdeObjeto(cpKey, num, { timestamp: tsReal, completado: true }, tsReal)) {
                   huboCambios = true;
                 }
               }
             });
 
-            const firmaCand = normalizarImagenValida(m.firma || m.firmaDataUrl || m.firma_img || (modCode.includes("FIRMA") ? (f.firma_url || f.imagen) : ""));
+            const firmaCand = normalizarImagenValida(
+              m.firma
+              || m.firmaDataUrl
+              || m.firma_img
+              || m.firma_imagen
+              || (modCode.includes("FIRMA") ? (f.firma_url || f.imagen) : "")
+            );
             if (firmaCand) {
               datosRemotosSupabase.firma = firmaCand;
               huboCambios = true;
@@ -1545,8 +1580,10 @@
         const cp2 = buscarCheckpointRO(2);
         const cp3 = buscarCheckpointRO(3);
         const firmaImg = buscarFirmaRO();
-        const cpsCapturados = [cp1, cp2, cp3].filter((c) => c && (c.img || c.ts)).length;
-        const tieneBiometriaBase = Boolean((cp1 && (cp1.img || cp1.ts)) || cpsCapturados >= 1) && Boolean(firmaImg);
+
+        const cpsConImagen = [cp1, cp2, cp3].filter((c) => c && c.img).length;
+        const cpsRegistrados = [cp1, cp2, cp3].filter((c) => c && (c.img || c.ts)).length;
+        const tieneBiometriaBase = Boolean(cp1 && cp1.img) && Boolean(firmaImg);
 
         function renderBioCard(etiqueta, registro, esFirma, hitoCodigo) {
           const etiquetaSafe = escaparHtml(etiqueta);
@@ -1582,11 +1619,10 @@
           renderBioCard("Firma Digital", firmaImg, true, "FIRMA")
         ].join("");
 
-        document.getElementById("metaBioResumen").textContent = `${cpsCapturados} / 3 Checkpoints${firmaImg ? " + Firma" : " (Sin firma)"}`;
+        document.getElementById("metaBioResumen").textContent = `${cpsConImagen} / 3 Checkpoints${firmaImg ? " + Firma" : " (Sin firma)"}`;
 
         const resMap = parseJsonSafe(leerStorage(`smk_ro_resultados_${sessionId}`)) || {};
 
-        // Aislado por sessionId: nunca lee resultados globales por RUT de sesiones anteriores
         function leerModuloRO(modId) {
           let combinado = null;
           const candidatos = [
@@ -1855,7 +1891,7 @@
           `;
         }).join("") + `
           <tr>
-            <td><strong>Custodia Biométrica (${cpsCapturados}/3 CP · ${firmaImg ? "Firma OK" : "Sin firma"}) · Calibración Equipo (${escaparHtml(estadoCalibracionTxt)})</strong></td>
+            <td><strong>Custodia Biométrica (${cpsConImagen}/3 CP fotográficos · ${firmaImg ? "Firma OK" : "Sin firma"}) · Calibración Equipo (${escaparHtml(estadoCalibracionTxt)})</strong></td>
             <td><strong>Control</strong></td>
             <td>${hayAlgunaEjecucion ? (ajusteCustodiaPct > 0 ? "-" + ajusteCustodiaPct + "% cust." : "0% desc.") : "--"}</td>
             <td><strong>${hayAlgunaEjecucion ? (ajusteCustodiaPct > 0 ? "-" + ajusteCustodiaPct + " pts" : "0 pts") : "--"}</strong></td>
@@ -2127,7 +2163,7 @@
             dictamen: dic2
           });
 
-          const evFatiga = `${mVig ? `PVT: ${mVig.completado ? mVig.principal + " (" + mVig.errores + ")" : "Pend."}` : "PVT no asignado"} · Bio: ${cpsCapturados}/3 (${firmaImg ? "Firma OK" : "Sin firma"})`;
+          const evFatiga = `${mVig ? `PVT: ${mVig.completado ? mVig.principal + " (" + mVig.errores + ")" : "Pend."}` : "PVT no asignado"} · Bio: ${cpsConImagen}/3 (${firmaImg ? "Firma OK" : "Sin firma"})`;
           let tag3 = '<span class="badge pend">PENDIENTE</span>';
           let dic3 = "Sin datos suficientes para contrastar fatiga declarada y atención sostenida.";
           if (typeof d3Score === "number" || (mVig && mVig.completado) || hayAlgunaEjecucion) {
@@ -2135,13 +2171,13 @@
             const fatigaReal = Boolean((mVig && mVig.alerta) || faltaBioInicial);
             if (d3Alto && fatigaReal) {
               tag3 = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
-              dic3 = `Reporte de vigilia favorable (${fmtPct(d3Score)}), pero PVT o custodia biométrica (${cpsCapturados}/3) reflejan signos de fatiga/desatención.`;
+              dic3 = `Reporte de vigilia favorable (${fmtPct(d3Score)}), pero PVT o custodia biométrica (${cpsConImagen}/3) reflejan signos de fatiga/desatención.`;
             } else if (!d3Alto && fatigaReal) {
               tag3 = '<span class="badge crit">RIESGO CONFIRMADO</span>';
               dic3 = `Indicador de fatiga D3 (${fmtPct(d3Score)}) alineado con lapsos atencionales o falta de registro biométrico; verificar descanso previo a turno.`;
             } else {
               tag3 = '<span class="badge ok">CONCORDANTE</span>';
-              dic3 = `Sostenimiento atencional y trazabilidad biométrica (${cpsCapturados}/3${firmaImg ? " + firma" : ""}) concordantes con D3 (${fmtPct(d3Score)}).`;
+              dic3 = `Sostenimiento atencional y trazabilidad biométrica (${cpsConImagen}/3${firmaImg ? " + firma" : ""}) concordantes con D3 (${fmtPct(d3Score)}).`;
             }
           }
           filas.push({
@@ -2248,7 +2284,7 @@
         }
         if (faltaBioInicial) {
           recomendacionesDetalle.push({
-            lead: `Custodia biométrica (${cpsCapturados}/3 checkpoints${firmaImg ? " + firma" : " · sin firma"}):`,
+            lead: `Custodia biométrica (${cpsConImagen}/3 checkpoints fotográficos${firmaImg ? " + firma" : " · sin firma"}):`,
             body: " asegurar captura biométrica inicial (CP1) y firma digital para máxima trazabilidad pericial."
           });
         }
@@ -2301,7 +2337,7 @@
         document.getElementById("txtConclusionEjecutiva").textContent = conclusionTxt;
 
         document.getElementById("lblCompletitudPill").textContent =
-          `COBERTURA CARGO: ${pctCobertura}% (${modulosCompletadosCount}/${totalModulosCargo}) · BIO ${cpsCapturados}/3`;
+          `COBERTURA CARGO: ${pctCobertura}% (${modulosCompletadosCount}/${totalModulosCargo}) · BIO ${cpsConImagen}/3`;
         document.getElementById("lblPorcentajeFinalDestacado").textContent = typeof pctAptitudFinal === "number"
           ? `CONTROL FINAL: ${pctAptitudFinal}% · RIESGO: ${pctRiesgoFinal}%`
           : "CONTROL FINAL: --% · RIESGO: --%";
@@ -2392,7 +2428,7 @@
           pctRiesgoFinal,
           pctCobertura,
           latenciaEquipoMs,
-          biometria: cpsCapturados,
+          biometria: cpsConImagen,
           firmaPresente: Boolean(firmaImg),
           modulos: listaModulos.map((m) => ({ id: m.id, peso: m.pesoCargo, rend: m.rendimientoPct, aporte: m.aportePonderado, c: m.completado }))
         };
@@ -2531,7 +2567,7 @@
                 vigencia_meses: vigenciaAuto.meses,
                 vigencia_dias: vigenciaAuto.dias,
                 fecha_vencimiento: fechaVencimientoStr,
-                biometria_checkpoints: cpsCapturados,
+                biometria_checkpoints: cpsConImagen,
                 firma_presente: Boolean(firmaImg),
                 cp1: cp1 ? { imagen: cp1.img || null, timestamp: cp1.ts } : null,
                 cp2: cp2 ? { imagen: cp2.img || null, timestamp: cp2.ts } : null,
