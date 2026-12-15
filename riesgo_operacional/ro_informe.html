@@ -1267,10 +1267,14 @@
         if (!val) return "";
         if (typeof val === "string") {
           const s = val.trim();
-          if (/^https:\/\//i.test(s)) return s;
-          if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(s)) {
+          if (/^https?:\/\//i.test(s)) return s;
+          if (/^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(s)) {
             const limpio = s.replace(/\s+/g, "");
-            if (limpio.length > 80) return limpio;
+            if (limpio.length > 40) return limpio;
+          }
+          const base64Puro = s.replace(/\s+/g, "");
+          if (/^[A-Za-z0-9+/=]{60,}$/.test(base64Puro)) {
+            return `data:image/jpeg;base64,${base64Puro}`;
           }
           return "";
         }
@@ -1278,12 +1282,22 @@
           const cand = val.imagen
             || val.foto
             || val.fotoRostroDataUrl
+            || val.foto_rostro_data_url
+            || val.foto_base64
+            || val.fotoBase64
+            || val.imagen_base64
+            || val.imagenBase64
             || val.firmaDataUrl
+            || val.firma_data_url
             || val.dataUrl
+            || val.data_url
             || val.src
             || val.url
             || val.firma
             || val.image
+            || val.captura
+            || val.rostro
+            || val.evidencia
             || "";
           return normalizarImagenValida(cand);
         }
@@ -1298,12 +1312,19 @@
         }
         if (typeof item === "object") {
           const img = normalizarImagenValida(item);
-          const horaReal = item.timestamp || item.fecha || item.ts || item.hora || item.fechaRegistro || item.created_at || "";
+          const horaReal = item.timestamp
+            || item.fecha
+            || item.ts
+            || item.hora
+            || item.fechaRegistro
+            || item.fecha_registro
+            || item.created_at
+            || "";
           if (img) {
             return { img, ts: horaReal || `CP${num} · Verificado` };
           }
-          if (horaReal || item.estadoCamara || item.completado) {
-            return { img: "", ts: horaReal || `CP${num} · ${item.estadoCamara || "Registrado"}` };
+          if (horaReal || item.estadoCamara || item.estado_camara || item.completado || item.capturado) {
+            return { img: "", ts: horaReal || `CP${num} · ${item.estadoCamara || item.estado_camara || "Registrado"}` };
           }
         }
         return null;
@@ -1449,9 +1470,17 @@
           const allFilas = Array.isArray(resp && resp.data) ? resp.data.slice().reverse() : [];
           const filas = allFilas.filter((f) => {
             const m = (f.metrics && typeof f.metrics === "object") ? f.metrics : {};
-            const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
+            const rSes = String(
+              m.session_trabajador
+              || m.session_id
+              || m.session
+              || m.sessionId
+              || f.session_id
+              || f.sessionId
+              || ""
+            ).trim();
             if (rSes && rSes === sessionId) return true;
-            if (!rSes && cleanRut && limpiarRut(f.evaluated_rut || m.rut || "") === cleanRut) return true;
+            if (cleanRut && limpiarRut(f.evaluated_rut || m.rut || "") === cleanRut) return true;
             return false;
           });
 
@@ -1473,21 +1502,33 @@
               huboCambios = true;
             }
 
-            const bio3 = (m.biometria_3etapas && typeof m.biometria_3etapas === "object") ? m.biometria_3etapas : null;
+            const bio3 = (m.biometria_3etapas && typeof m.biometria_3etapas === "object")
+              ? m.biometria_3etapas
+              : ((m.biometria && typeof m.biometria === "object") ? m.biometria : null);
 
             ["cp1", "cp2", "cp3"].forEach((cpKey, idx) => {
               const num = idx + 1;
               const fuenteCp = m[cpKey]
-                || (bio3 && bio3[cpKey])
+                || m[cpKey.toUpperCase()]
+                || (bio3 && (bio3[cpKey] || bio3[cpKey.toUpperCase()]))
                 || m[`${cpKey}_img`]
                 || m[`${cpKey}_foto`]
+                || m[`${cpKey}_data`]
+                || m[`${cpKey}_imagen`]
                 || m[`foto_${cpKey}`]
-                || (modCode.includes(cpKey.toUpperCase()) ? (m.foto || m.imagen || f.foto_url || f.image_url || m) : null);
+                || m[`imagen_${cpKey}`]
+                || (modCode.includes(cpKey.toUpperCase()) ? (m.foto || m.imagen || m.captura || m.dataUrl || f.foto_url || f.image_url || m) : null);
 
-              const tsReal = m[`timestamp_${cpKey}`] || m[`${cpKey}_ts`] || m.timestamp || tsStr || "";
+              const tsReal = m[`timestamp_${cpKey}`]
+                || m[`${cpKey}_ts`]
+                || m[`${cpKey}_hora`]
+                || m.timestamp
+                || tsStr
+                || "";
+
               if (fuenteCp) {
                 const objConTs = typeof fuenteCp === "object"
-                  ? { ...fuenteCp, timestamp: fuenteCp.timestamp || tsReal }
+                  ? { ...fuenteCp, timestamp: fuenteCp.timestamp || fuenteCp.fecha || fuenteCp.ts || tsReal }
                   : { imagen: fuenteCp, timestamp: tsReal };
                 if (aplicarCheckpointDesdeObjeto(cpKey, num, objConTs, tsReal)) {
                   huboCambios = true;
@@ -1502,9 +1543,12 @@
             const firmaCand = normalizarImagenValida(
               m.firma
               || m.firmaDataUrl
+              || m.firma_data_url
               || m.firma_img
               || m.firma_imagen
-              || (modCode.includes("FIRMA") ? (f.firma_url || f.imagen) : "")
+              || m.firma_base64
+              || (bio3 && bio3.firma)
+              || (modCode.includes("FIRMA") ? (f.firma_url || f.imagen || m.dataUrl) : "")
             );
             if (firmaCand) {
               datosRemotosSupabase.firma = firmaCand;
@@ -1582,7 +1626,6 @@
         const firmaImg = buscarFirmaRO();
 
         const cpsConImagen = [cp1, cp2, cp3].filter((c) => c && c.img).length;
-        const cpsRegistrados = [cp1, cp2, cp3].filter((c) => c && (c.img || c.ts)).length;
         const tieneBiometriaBase = Boolean(cp1 && cp1.img) && Boolean(firmaImg);
 
         function renderBioCard(etiqueta, registro, esFirma, hitoCodigo) {
