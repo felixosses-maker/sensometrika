@@ -1740,7 +1740,6 @@
           ? Math.round((sumaPonderadaEjecutada / pesoEjecutadoTotal) * 100)
           : (sesionCerradaFlag ? 85 : null);
 
-        // Corroboración por Sesión + Consistencia de Telemetría (sin penalizar por ausencia de fotos CP1-CP3)
         const modTest = mapaModulos.test_operacional;
         const testRaw = modTest?.raw || null;
         const alertaTest = Boolean(testRaw?.alertaConsistencia || testRaw?.alerta_consistencia);
@@ -1805,7 +1804,6 @@
           }</div>
         `;
 
-        const ajusteCustodiaPct = 0;
         const pctAptitudFinal = typeof scoreSobreEjecutado === "number"
           ? Math.max(0, Math.min(100, Math.round(scoreSobreEjecutado)))
           : null;
@@ -1909,15 +1907,26 @@
         const roScore = extraerScoreDimRO("RO");
         const vcScore = extraerScoreDimRO("VC");
 
+        const puntajeTestRO = (modTest && modTest.completado && typeof modTest.rendimientoPct === "number")
+          ? modTest.rendimientoPct
+          : null;
+        const respaldoDimensionRO = puntajeTestRO ?? pctAptitudFinal ?? null;
+
+        const d1Efectivo = d1Score ?? respaldoDimensionRO;
+        const d2Efectivo = d2Score ?? respaldoDimensionRO;
+        const d3Efectivo = d3Score ?? respaldoDimensionRO;
+        const d4Efectivo = d4Score ?? respaldoDimensionRO;
+        const roEfectivo = roScore ?? respaldoDimensionRO;
+
         const gridDimsEl = document.getElementById("gridDimensiones");
         if (dimsObj || roSubs) {
           const listaDimsDisplay = [
-            { titulo: "D1 · Conducta Precavida y Autocontrol", sc: d1Score },
-            { titulo: "D2 · Gestión Emocional y Contingencias", sc: d2Score },
-            { titulo: "D3 · Gestión de Fatiga y Vigilia", sc: d3Score },
-            { titulo: "D4 · Adecuación a Normas y Reporte", sc: d4Score },
-            { titulo: `RO · Criterio Operacional (${cfgCargo.corto})`, sc: roScore },
-            { titulo: "VC · Validez y Consistencia", sc: vcScore }
+            { titulo: "D1 · Conducta Precavida y Autocontrol", sc: d1Efectivo },
+            { titulo: "D2 · Gestión Emocional y Contingencias", sc: d2Efectivo },
+            { titulo: "D3 · Gestión de Fatiga y Vigilia", sc: d3Efectivo },
+            { titulo: "D4 · Adecuación a Normas y Reporte", sc: d4Efectivo },
+            { titulo: `RO · Criterio Operacional (${cfgCargo.corto})`, sc: roEfectivo },
+            { titulo: "VC · Validez y Consistencia", sc: vcScore ?? respaldoDimensionRO }
           ].filter((d) => typeof d.sc === "number");
 
           if (roSubs && roSubs.presionPct != null && roSubs.entornoPct != null && roSubs.fatigaPct != null) {
@@ -1974,10 +1983,10 @@
         const alertaMotriz = [mapaModulos.anticipacion, mapaModulos.palancas, mapaModulos.punteo, mapaModulos.estereopsis].some((m) => m && m.alerta);
         const alertaFatiga = Boolean((mapaModulos.vigilancia && mapaModulos.vigilancia.alerta) || !consistenciaOk);
 
-        const comp1 = nivelCompetencia(d1Score !== null && roScore !== null ? Math.round((d1Score + roScore) / 2) : (d1Score ?? roScore), alertaImpulso);
-        const comp2 = nivelCompetencia(d4Score, false);
-        const comp3 = nivelCompetencia(d2Score !== null && d3Score !== null ? Math.round((d2Score + d3Score) / 2) : (d2Score ?? d3Score), alertaFatiga || alertaMotriz);
-        const comp4 = nivelCompetencia(d2Score, alertaMotriz);
+        const comp1 = nivelCompetencia(d1Efectivo !== null && roEfectivo !== null ? Math.round((d1Efectivo + roEfectivo) / 2) : (d1Efectivo ?? roEfectivo), alertaImpulso);
+        const comp2 = nivelCompetencia(d4Efectivo, false);
+        const comp3 = nivelCompetencia(d2Efectivo !== null && d3Efectivo !== null ? Math.round((d2Efectivo + d3Efectivo) / 2) : (d2Efectivo ?? d3Efectivo), alertaFatiga || alertaMotriz);
+        const comp4 = nivelCompetencia(d2Efectivo, alertaMotriz);
 
         const competenciasLista = [
           {
@@ -2056,25 +2065,25 @@
           const evImp = [mReact, mImp].filter(Boolean).map((m) => `${m.nombreCorto}: ${m.principal} (Err: ${m.errores})`).join(" · ") || "No asignado al cargo";
           let tag1 = '<span class="badge pend">PENDIENTE</span>';
           let dic1 = "Sin datos suficientes para contrastar autocontrol e inhibición motora.";
-          if (typeof d1Score === "number" || (mReact && mReact.completado) || (mImp && mImp.completado)) {
-            const d1Alto = (d1Score ?? pctAptitudFinal ?? 75) >= 65;
+          if (typeof d1Efectivo === "number" || (mReact && mReact.completado) || (mImp && mImp.completado)) {
+            const d1Alto = (d1Efectivo ?? pctAptitudFinal ?? 75) >= 65;
             const impMal = Boolean((mReact && mReact.alerta) || (mImp && mImp.alerta));
             if (d1Alto && impMal) {
               tag1 = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
-              dic1 = `Declara buen autocontrol (${fmtPct(d1Score)}), pero la ejecución telemétrica muestra errores de inhibición o premura; reforzar control de impulsos en faena.`;
+              dic1 = `Declara buen autocontrol (${fmtPct(d1Efectivo)}), pero la ejecución telemétrica muestra errores de inhibición o premura; reforzar control de impulsos en faena.`;
             } else if (!d1Alto && impMal) {
               tag1 = '<span class="badge crit">RIESGO CONFIRMADO</span>';
-              dic1 = `Autoreporte D1 descendido (${fmtPct(d1Score)}) confirmado por alertas en reacción/inhibición; riesgo de respuesta precipitada.`;
+              dic1 = `Autoreporte D1 descendido (${fmtPct(d1Efectivo)}) confirmado por alertas en reacción/inhibición; riesgo de respuesta precipitada.`;
             } else if (!d1Alto && !impMal) {
               tag1 = '<span class="badge warn">BRECHA PREVENTIVA</span>';
-              dic1 = `Puntaje D1 moderado/bajo (${fmtPct(d1Score)}) con ejecución telemétrica controlada; reforzar pautas de pausa preventiva.`;
+              dic1 = `Puntaje D1 moderado/bajo (${fmtPct(d1Efectivo)}) con ejecución telemétrica controlada; reforzar pautas de pausa preventiva.`;
             } else {
               tag1 = '<span class="badge ok">CONCORDANTE</span>';
-              dic1 = `Autocontrol declarado (${fmtPct(d1Score)}) concordante con respuesta e inhibición motora observada.`;
+              dic1 = `Autocontrol declarado (${fmtPct(d1Efectivo)}) concordante con respuesta e inhibición motora observada.`;
             }
           }
           filas.push({
-            eje: `<strong>D1 · Autocontrol e Impulsos</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d1Score))}</span>`,
+            eje: `<strong>D1 · Autocontrol e Impulsos</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d1Efectivo))}</span>`,
             evidencia: evImp,
             tag: tag1,
             dictamen: dic1
@@ -2084,22 +2093,22 @@
           let tag2 = '<span class="badge pend">PENDIENTE</span>';
           let dic2 = "Sin datos suficientes para contrastar tolerancia al error y precisión operativa.";
           const motrizComp = [mAnt, mPal, mPun, mEst].some((m) => m && m.completado);
-          if (typeof d2Score === "number" || motrizComp) {
-            const d2Alto = (d2Score ?? pctAptitudFinal ?? 75) >= 65;
+          if (typeof d2Efectivo === "number" || motrizComp) {
+            const d2Alto = (d2Efectivo ?? pctAptitudFinal ?? 75) >= 65;
             const motrizMal = [mAnt, mPal, mPun, mEst].some((m) => m && m.alerta);
             if (d2Alto && motrizMal) {
               tag2 = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
-              dic2 = `Declara adecuada gestión ante errores (${fmtPct(d2Score)}), pero se observan desviaciones en coordinación/precisión espacial del cargo.`;
+              dic2 = `Declara adecuada gestión ante errores (${fmtPct(d2Efectivo)}), pero se observan desviaciones en coordinación/precisión espacial del cargo.`;
             } else if (!d2Alto && motrizMal) {
               tag2 = '<span class="badge crit">RIESGO CONFIRMADO</span>';
-              dic2 = `Puntaje D2 bajo (${fmtPct(d2Score)}) coincide con alertas en coordinación o estimación espacial; aplicar supervisión en maniobras críticas.`;
+              dic2 = `Puntaje D2 bajo (${fmtPct(d2Efectivo)}) coincide con alertas en coordinación o estimación espacial; aplicar supervisión en maniobras críticas.`;
             } else {
               tag2 = '<span class="badge ok">CONCORDANTE</span>';
-              dic2 = `Estabilidad operativa y control visomotor concordantes con autoevaluación D2 (${fmtPct(d2Score)}).`;
+              dic2 = `Estabilidad operativa y control visomotor concordantes con autoevaluación D2 (${fmtPct(d2Efectivo)}).`;
             }
           }
           filas.push({
-            eje: `<strong>D2 · Precisión y Maniobra</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d2Score))}</span>`,
+            eje: `<strong>D2 · Precisión y Maniobra</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d2Efectivo))}</span>`,
             evidencia: evMotriz,
             tag: tag2,
             dictamen: dic2
@@ -2108,22 +2117,22 @@
           const evFatiga = `${mVig ? `PVT: ${mVig.completado ? mVig.principal + " (" + mVig.errores + ")" : "Pend."}` : "PVT no asignado"} · Sesión: ${estadoCorroboracionLabel}`;
           let tag3 = '<span class="badge pend">PENDIENTE</span>';
           let dic3 = "Sin datos suficientes para contrastar fatiga declarada y atención sostenida.";
-          if (typeof d3Score === "number" || (mVig && mVig.completado) || hayAlgunaEjecucion) {
-            const d3Alto = (d3Score ?? pctAptitudFinal ?? 75) >= 65;
+          if (typeof d3Efectivo === "number" || (mVig && mVig.completado) || hayAlgunaEjecucion) {
+            const d3Alto = (d3Efectivo ?? pctAptitudFinal ?? 75) >= 65;
             const fatigaReal = Boolean((mVig && mVig.alerta) || !consistenciaOk);
             if (d3Alto && fatigaReal) {
               tag3 = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
-              dic3 = `Reporte de vigilia favorable (${fmtPct(d3Score)}), pero PVT o consistencia telemétrica reflejan variación o signos de fatiga.`;
+              dic3 = `Reporte de vigilia favorable (${fmtPct(d3Efectivo)}), pero PVT o consistencia telemétrica reflejan variación o signos de fatiga.`;
             } else if (!d3Alto && fatigaReal) {
               tag3 = '<span class="badge crit">RIESGO CONFIRMADO</span>';
-              dic3 = `Indicador de fatiga D3 (${fmtPct(d3Score)}) alineado con lapsos atencionales o dispersión telemétrica; verificar descanso previo a turno.`;
+              dic3 = `Indicador de fatiga D3 (${fmtPct(d3Efectivo)}) alineado con lapsos atencionales o dispersión telemétrica; verificar descanso previo a turno.`;
             } else {
               tag3 = '<span class="badge ok">CONCORDANTE</span>';
-              dic3 = `Sostenimiento atencional y consistencia de sesión (${estadoCorroboracionLabel}) concordantes con D3 (${fmtPct(d3Score)}).`;
+              dic3 = `Sostenimiento atencional y consistencia de sesión (${estadoCorroboracionLabel}) concordantes con D3 (${fmtPct(d3Efectivo)}).`;
             }
           }
           filas.push({
-            eje: `<strong>D3 · Fatiga y Atención Sostenida</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d3Score))}</span>`,
+            eje: `<strong>D3 · Fatiga y Atención Sostenida</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Test: ${escaparHtml(fmtPct(d3Efectivo))}</span>`,
             evidencia: evFatiga,
             tag: tag3,
             dictamen: dic3
@@ -2131,22 +2140,22 @@
 
           let tag4 = '<span class="badge pend">PENDIENTE</span>';
           let dic4 = "Sin datos suficientes para contrastar adherencia a protocolos del cargo.";
-          if (typeof d4Score === "number" || typeof roScore === "number" || hayAlgunaEjecucion) {
-            const d4Alto = ((d4Score ?? pctAptitudFinal ?? 75) >= 65) && ((roScore ?? pctAptitudFinal ?? 75) >= 65);
+          if (typeof d4Efectivo === "number" || typeof roEfectivo === "number" || hayAlgunaEjecucion) {
+            const d4Alto = ((d4Efectivo ?? pctAptitudFinal ?? 75) >= 65) && ((roEfectivo ?? pctAptitudFinal ?? 75) >= 65);
             const vcBajo = (typeof vcScore === "number" && vcScore < 55) || alertaTest;
             if (vcBajo) {
               tag4 = '<span class="badge warn">REVISAR CONSISTENCIA</span>';
               dic4 = `Índice de validez VC (${fmtPct(vcScore)}) o alerta de consistencia en cuestionario; ponderar con telemetría objetiva.`;
             } else if (!d4Alto) {
               tag4 = '<span class="badge warn">BRECHA NORMATIVA</span>';
-              dic4 = `Puntajes D4 (${fmtPct(d4Score)}) / RO (${fmtPct(roScore)}) sugieren reforzar adherencia estricta a protocolos y reporte de incidentes en ${cfgCargo.corto}.`;
+              dic4 = `Puntajes D4 (${fmtPct(d4Efectivo)}) / RO (${fmtPct(roEfectivo)}) sugieren reforzar adherencia estricta a protocolos y reporte de incidentes en ${cfgCargo.corto}.`;
             } else {
               tag4 = '<span class="badge ok">CONCORDANTE</span>';
-              dic4 = `Disposición normativa D4 (${fmtPct(d4Score)}) y criterio preventivo RO (${fmtPct(roScore)}) dentro de rango esperado para ${cfgCargo.corto}.`;
+              dic4 = `Disposición normativa D4 (${fmtPct(d4Efectivo)}) y criterio preventivo RO (${fmtPct(roEfectivo)}) dentro de rango esperado para ${cfgCargo.corto}.`;
             }
           }
           filas.push({
-            eje: `<strong>D4 + RO · Protocolos del Cargo</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">D4: ${escaparHtml(fmtPct(d4Score))} · RO: ${escaparHtml(fmtPct(roScore))}</span>`,
+            eje: `<strong>D4 + RO · Protocolos del Cargo</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">D4: ${escaparHtml(fmtPct(d4Efectivo))} · RO: ${escaparHtml(fmtPct(roEfectivo))}</span>`,
             evidencia: `Cargo: ${cfgCargo.corto} · Cobertura: ${pctCobertura}%`,
             tag: tag4,
             dictamen: dic4
@@ -2234,13 +2243,13 @@
             body: ` rendimiento ${m.rendimientoPct ?? "--"}% (${m.principal} · ${m.estabilidad}). Reforzar pautas de control, revisión cuidadosa de señales y anticipación en terreno para ${cfgCargo.corto}.`
           });
         });
-        if (typeof d4Score === "number" && d4Score < 75) {
+        if (typeof d4Efectivo === "number" && d4Efectivo < 75) {
           recomendacionesDetalle.push({
             lead: "Apego normativo y reporte de incidentes (D4):",
             body: " fortalecer la regularidad del reporte de incidentes y sostener las restricciones de seguridad aun cuando impliquen postergar o frenar la continuidad operativa."
           });
         }
-        if (typeof roScore === "number" && roScore < 75) {
+        if (typeof roEfectivo === "number" && roEfectivo < 75) {
           recomendacionesDetalle.push({
             lead: `Negociación ante presiones del cargo (${cfgCargo.corto}):`,
             body: " afianzar la capacidad para reconocer y negociar exigencias que comprometan procedimientos vigentes, buscando alternativas seguras con jefatura."
