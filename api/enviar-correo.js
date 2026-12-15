@@ -21,12 +21,25 @@ function esTipoEnlaceTrabajador(tipo) {
   return tipo === 'enlace_trabajador_ro' || tipo === 'b2b_trabajador_link';
 }
 
+function esTipoInformePericial(tipo) {
+  return (
+    tipo === 'b2b_dictamen' ||
+    tipo === 'b2b_dictamen_apr' ||
+    tipo === 'ro_dictamen_apr' ||
+    tipo === 'ro_informe_pericial' ||
+    tipo === 'informe_pericial_ro'
+  );
+}
+
 function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
   if (
     tipo === 'riesgo_operacional' ||
     tipo === 'dashboard_riesgo_operacional' ||
     tipo === 'dashboard_empresa_ro' ||
-    tipo === 'enlace_trabajador_ro'
+    tipo === 'enlace_trabajador_ro' ||
+    tipo === 'ro_dictamen_apr' ||
+    tipo === 'ro_informe_pericial' ||
+    tipo === 'informe_pericial_ro'
   ) {
     return true;
   }
@@ -48,7 +61,8 @@ function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceE
     combinado.includes('RIESGO_OPERACIONAL') ||
     combinado.includes('RIESGO OPERACIONAL') ||
     combinado.includes('RIESGO') ||
-    combinado.includes('/RIESGO_OPERACIONAL/')
+    combinado.includes('/RIESGO_OPERACIONAL/') ||
+    combinado.includes('RO_INFORME')
   );
 }
 
@@ -261,18 +275,22 @@ module.exports = async (req, res) => {
       montoTotal,
       monto,
       vigencia,
+      fechaVencimiento,
       dictamen,
+      pctAptitudFinal,
+      pctRiesgoFinal,
       folio,
       enlace,
       linkAcceso,
       linkInforme,
+      urlValidacion,
       subject: customSubject,
       detalles,
       duracion_minutos
     } = req.body || {};
 
     const esTrabajadorLink = esTipoEnlaceTrabajador(tipo);
-    const esDictamenB2B = tipo === 'b2b_dictamen' || tipo === 'b2b_dictamen_apr';
+    const esDictamenB2B = esTipoInformePericial(tipo);
     const rawDestinatario = esDictamenB2B || soloEncargado
       ? (correo_apr || emailDestino || email || (Array.isArray(to) ? to[0] : to) || '')
       : (emailDestino || email || (esTrabajadorLink ? '' : correo_apr) || correo_apr || (Array.isArray(to) ? to[0] : to) || '');
@@ -472,26 +490,50 @@ module.exports = async (req, res) => {
       });
     } else if (esDictamenB2B) {
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa Mandante';
+      const rutEmpTexto = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
       const trabajadorNombre = nombreTrabajador || trabajador || nombre || 'Trabajador Evaluado';
       const cargoTexto = cargo || (detalles && detalles.cargo) || 'Operador / Conductor';
       const planInfo = describirPlanB2B(plan, { esPsico: esFlujoSensometrico, esRiesgo: esFlujoRiesgo });
       const planTexto = planNombre || planInfo.etiqueta;
-      const folioTexto = folio || codigo || `SMK-B2B-${Date.now()}`;
+      const folioTexto = folio || codigo || token || `SMK-B2B-${Date.now()}`;
       const dictamenTexto =
         dictamen ||
         (esFlujoRiesgo
-          ? 'EVALUACIÓN DE RIESGO OPERACIONAL REGISTRADA'
+          ? 'INFORME PERICIAL DE RIESGO OPERACIONAL EMITIDO'
           : (esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA REGISTRADA' : 'EVALUACIÓN SENSOMÉTRICA REGISTRADA'));
-      const esApto = String(dictamenTexto).toUpperCase().includes('APTO') && !String(dictamenTexto).toUpperCase().includes('NO APTO');
+      const esApto =
+        (String(dictamenTexto).toUpperCase().includes('APTO') ||
+          String(dictamenTexto).toUpperCase().includes('CONTROLADO') ||
+          String(dictamenTexto).toUpperCase().includes('APROBADO')) &&
+        !String(dictamenTexto).toUpperCase().includes('NO APTO') &&
+        !String(dictamenTexto).toUpperCase().includes('CRÍTICO');
       const colorBadge = esApto ? '#34d399' : '#f87171';
+
+      const metricaExtraHtml =
+        pctAptitudFinal != null || pctRiesgoFinal != null
+          ? `<div><span style="color: #94a3b8;">Control / Riesgo:</span> <strong style="color: #e2e8f0;">${pctAptitudFinal ?? '--%'} Control / ${pctRiesgoFinal ?? '--%'} Riesgo</strong></div>`
+          : '';
+      const vigenciaExtraHtml = fechaVencimiento || vigencia
+        ? `<div><span style="color: #94a3b8;">Vigencia:</span> <strong style="color: #e2e8f0;">${fechaVencimiento || vigencia}</strong></div>`
+        : '';
+      const sesionExtraHtml = sessionId
+        ? `<div><span style="color: #94a3b8;">Sesión:</span> <strong style="color: #94a3b8;">${sessionId}</strong></div>`
+        : '';
+      const validarExtraHtml = urlValidacion
+        ? `<p style="font-size: 11px; color: #64748b; margin: 12px 0 0 0; word-break: break-all;">
+             Verificación oficial (QR):<br>
+             <a href="${urlValidacion}" target="_blank" style="color: #34d399; text-decoration: underline;">${urlValidacion}</a>
+           </p>`
+        : '';
 
       asunto =
         customSubject ||
         (esFlujoRiesgo
-          ? `Informe de Riesgo Operacional ${folioTexto} · ${trabajadorNombre} (${razonSocial})`
+          ? `Informe Pericial de Riesgo Operacional · ${trabajadorNombre} (${rutFinal})`
           : (esFlujoSensometrico
             ? `Dictamen Psicosensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`
             : `Dictamen Sensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`));
+
       htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -500,35 +542,39 @@ module.exports = async (req, res) => {
           <div style="max-width: 580px; margin: 0 auto; background: #091120; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.65);">
             <div style="padding: 24px; text-align: center; border-bottom: 1px solid #15263e; background: #060d19;">
               <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #38bdf8; font-size: 14px;">B2B</span></h1>
-              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">Notificación Pericial ${esFlujoRiesgo ? 'Riesgo Operacional' : (esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica')} • Prevención de Riesgos</p>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">${esFlujoRiesgo ? 'Informe Pericial · Riesgo Operacional' : (esFlujoSensometrico ? 'Notificación Pericial Psicosensométrica' : 'Notificación Pericial Sensométrica')}</p>
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 20px; color: #38bdf8; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-bottom: 14px;">
-                Informe ${esFlujoRiesgo ? 'de Riesgo Operacional' : (esFlujoSensometrico ? 'Psicosensométrico' : 'Sensométrico')} Consolidado
+                ${esFlujoRiesgo ? 'Informe Pericial de Riesgo Operacional' : (esFlujoSensometrico ? 'Informe Psicosensométrico Consolidado' : 'Informe Sensométrico Consolidado')}
               </span>
 
               <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Informe pericial emitido para ${trabajadorNombre}</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px 0;">
-                Se ha consolidado el resultado de la <strong style="color: #38bdf8;">Evaluación ${esFlujoRiesgo ? 'de Riesgo Operacional' : (esFlujoSensometrico ? 'Psicosensométrica' : 'Sensométrica')}</strong> correspondiente a <strong style="color: #ffffff;">${razonSocial}</strong>. Este despacho está dirigido exclusivamente a la jefatura / Prevención de Riesgos responsable.
+                Se encuentra disponible el <strong style="color: #38bdf8;">${esFlujoRiesgo ? 'Informe Pericial de Riesgo Operacional' : (esFlujoSensometrico ? 'Dictamen Psicosensométrico' : 'Dictamen Sensométrico')}</strong> correspondiente a <strong style="color: #ffffff;">${razonSocial} (${rutEmpTexto})</strong>.
               </p>
 
               <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: left; font-size: 12.5px; line-height: 1.65;">
                 <div><span style="color: #94a3b8;">Folio Certificado:</span> <strong style="color: #38bdf8;">${folioTexto}</strong></div>
                 <div><span style="color: #94a3b8;">Trabajador / RUT:</span> <strong style="color: #ffffff;">${trabajadorNombre} (${rutFinal})</strong></div>
                 <div><span style="color: #94a3b8;">Cargo Operativo:</span> <strong style="color: #e2e8f0;">${cargoTexto}</strong></div>
-                <div><span style="color: #94a3b8;">Empresa Mandante:</span> <strong style="color: #ffffff;">${razonSocial}</strong></div>
-                <div><span style="color: #94a3b8;">Plan / Alcance:</span> <strong style="color: #e2e8f0;">${planTexto}</strong></div>
+                <div><span style="color: #94a3b8;">Empresa / RUT:</span> <strong style="color: #ffffff;">${razonSocial} (${rutEmpTexto})</strong></div>
+                <div><span style="color: #94a3b8;">Alcance:</span> <strong style="color: #e2e8f0;">${planTexto}${codigoCompra ? ` · ${codigoCompra}` : ''}</strong></div>
                 <div><span style="color: #94a3b8;">Dictamen:</span> <strong style="color: ${colorBadge};">${dictamenTexto}</strong></div>
+                ${metricaExtraHtml}
+                ${vigenciaExtraHtml}
+                ${sesionExtraHtml}
               </div>
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
-                <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #0284c7; color: #ffffff; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px;">
-                  Abrir Informe →
+                <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #10b981; color: #04101d; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px;">
+                  ${esFlujoRiesgo ? 'Ver Informe Pericial RO →' : 'Abrir Informe →'}
                 </a>
                 <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
-                  Enlace directo al informe:<br>
+                  Enlace directo al informe pericial:<br>
                   <a href="${enlaceFinal}" target="_blank" style="color: #38bdf8; text-decoration: underline;">${enlaceFinal}</a>
                 </p>
+                ${validarExtraHtml}
               </div>
             </div>
             <div style="padding: 16px; text-align: center; border-top: 1px solid #15263e; background: #060d19; font-size: 10px; color: #64748b;">
