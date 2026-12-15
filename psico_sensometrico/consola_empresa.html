@@ -202,6 +202,7 @@
       font-weight: 900;
       color: var(--text-main);
       font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
     }
 
     .kpi-val.cyan { color: var(--accent-cyan); }
@@ -908,6 +909,27 @@
             return `${cuerpo}-${limpio.slice(-1)}`;
           };
 
+      function calcularDvRut(cuerpoNumStr) {
+        let suma = 0;
+        let mult = 2;
+        for (let i = cuerpoNumStr.length - 1; i >= 0; i--) {
+          suma += parseInt(cuerpoNumStr.charAt(i), 10) * mult;
+          mult = mult === 7 ? 2 : mult + 1;
+        }
+        const resto = 11 - (suma % 11);
+        if (resto === 11) return "0";
+        if (resto === 10) return "K";
+        return String(resto);
+      }
+
+      function esRutValido(rutValor) {
+        const limpio = limpiarRut(rutValor);
+        if (!/^[0-9]{7,8}[0-9K]$/.test(limpio)) return false;
+        const cuerpo = limpio.slice(0, -1);
+        const dv = limpio.slice(-1);
+        return calcularDvRut(cuerpo) === dv;
+      }
+
       function escaparHtml(str) {
         const ampCode = String.fromCharCode(38);
         const comillaDoble = String.fromCharCode(34);
@@ -1345,12 +1367,25 @@
       }
 
       function perteneceAEmpresaActual(reg) {
-        if (!rutEmpresaLimpio) return true;
         const rutRegEmp = limpiarRut((reg && (reg.rutEmpresa || reg.rut_empresa || reg.empresaRut)) || "");
-        if (rutRegEmp) return rutRegEmp === rutEmpresaLimpio;
         const empFilaNorm = String((reg && (reg.empresa || reg.company_id)) || "").trim().toLowerCase();
         const empresaActualNorm = String(empresaData.razonSocial || "").trim().toLowerCase();
-        return Boolean(empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm);
+        const sesEmpReg = String((reg && reg.empresaSessionId) || "").trim();
+        const sesEmpActual = String(empresaData.sessionId || "").trim();
+
+        if (rutEmpresaLimpio && rutRegEmp) {
+          return rutRegEmp === rutEmpresaLimpio;
+        }
+        if (!rutEmpresaLimpio && rutRegEmp) {
+          return false;
+        }
+        if (sesEmpActual && sesEmpReg) {
+          return sesEmpReg === sesEmpActual;
+        }
+        if (empresaActualNorm && empresaActualNorm !== "empresa mandante" && empFilaNorm) {
+          return empFilaNorm === empresaActualNorm;
+        }
+        return !rutRegEmp && !empFilaNorm;
       }
 
       function fusionarEmisionesRemotasEnNomina(filas) {
@@ -1589,9 +1624,10 @@
               anotaciones: reg.hdv.anotaciones ?? null,
               archivoNombre: reg.hdv.archivoNombre || "",
               cargadoEnConsola: Boolean(reg.hdv.archivoNombre),
+              hdvPendiente: reg.hdv.estado === "PENDIENTE_CARGA" && !reg.hdv.archivoNombre,
               fechaCarga: reg.hdv.fechaCarga || reg.fechaEmision
             }
-          : { requerido: false };
+          : { requerido: false, hdvPendiente: false };
 
         if (SyncCore) {
           SyncCore.guardarHdvConsolidado(reg.rut, reg.sessionId, hdvPayload);
@@ -1633,13 +1669,13 @@
         const lote = obtenerLotePorCodigo(compraEval);
 
         if (lote) {
-          const emitidosLote = nominaEmp.filter(function (r) { return extraerCodigoCompra(r, "") === lote.codigoCompra; });
-          const libresLote = Math.max(0, (parseInt(lote.cupos, 10) || 0) - emitidosLote.length);
+          const emitidosLote = nominaEmp.filter(function (r) { return extraerCodigoCompra(r, "") === lote.codigoCompra; }).length;
+          const libresLote = Math.max(0, (parseInt(lote.cupos, 10) || 0) - emitidosLote);
           if (libresLote <= 0) return 0;
 
           const cLote = (lote.cargos || []).find(function (c) { return c.cargo === cargoNombre; });
           if (cLote && (parseInt(cLote.asignados, 10) || 0) > 0) {
-            const usadosCargoLote = emitidosLote.filter(function (r) { return r.cargo === cargoNombre; }).length;
+            const usadosCargoLote = nominaEmp.filter(function (r) { return extraerCodigoCompra(r, "") === lote.codigoCompra && r.cargo === cargoNombre; }).length;
             return Math.max(0, Math.min(libresLote, (parseInt(cLote.asignados, 10) || 0) - usadosCargoLote));
           }
           return libresLote;
@@ -1740,6 +1776,7 @@
 
       function construirEnlaceTrabajador(reg) {
         const base = obtenerBaseUrlCarpeta();
+        const hdvPend = Boolean(reg.requiereHdv && (!reg.hdv || (reg.hdv.estado === "PENDIENTE_CARGA" && !reg.hdv.archivoNombre)));
         const params = new URLSearchParams({
           env: "psicosensometrico",
           mode: "b2b",
@@ -1753,7 +1790,8 @@
           codigoCompra: reg.codigoCompra || "",
           correo_apr: empresaData.correoApr,
           nueva_evaluacion: "1",
-          hdv_req: reg.requiereHdv ? "1" : "0"
+          hdv_req: reg.requiereHdv ? "1" : "0",
+          hdv_pendiente: hdvPend ? "1" : "0"
         });
         if (reg.requiereHdv && reg.hdv) {
           params.set("hdv_estado", reg.hdv.estado || "PENDIENTE_CARGA");
@@ -1769,6 +1807,7 @@
 
       function construirEnlaceInforme(reg) {
         const base = obtenerBaseUrlCarpeta();
+        const hdvPend = Boolean(reg.requiereHdv && (!reg.hdv || (reg.hdv.estado === "PENDIENTE_CARGA" && !reg.hdv.archivoNombre)));
         const params = new URLSearchParams({
           env: "psicosensometrico",
           mode: "b2b",
@@ -1781,7 +1820,8 @@
           rutEmpresa: reg.rutEmpresa || empresaData.rutEmpresa,
           codigoCompra: reg.codigoCompra || "",
           correo_apr: empresaData.correoApr,
-          hdv_req: reg.requiereHdv ? "1" : "0"
+          hdv_req: reg.requiereHdv ? "1" : "0",
+          hdv_pendiente: hdvPend ? "1" : "0"
         });
         if (reg.requiereHdv && reg.hdv) {
           params.set("hdv_estado", reg.hdv.estado || "PENDIENTE_CARGA");
@@ -2217,7 +2257,7 @@
           const correoTexto = reg.canalCorreo || (correoOk ? "Enviado (sensometrika.com)" : "Pendiente / Reintentar");
 
           const hdvBadge = reg.requiereHdv
-            ? `<span style="display:block;font-size:0.66rem;color:${(reg.hdv && reg.hdv.estado) === "PENDIENTE_CARGA" ? "#fbbf24" : "#34d399"};margin-top:3px;">HDV: ${escaparHtml((reg.hdv && reg.hdv.estado) || "PENDIENTE_CARGA")}${(reg.hdv && reg.hdv.archivoNombre) ? " · " + escaparHtml(reg.hdv.archivoNombre) : ""}</span>`
+            ? `<span style="display:block;font-size:0.66rem;color:${(reg.hdv && reg.hdv.estado) === "PENDIENTE_CARGA" && !(reg.hdv && reg.hdv.archivoNombre) ? "#fbbf24" : "#34d399"};margin-top:3px;">HDV: ${escaparHtml((reg.hdv && reg.hdv.estado) || "PENDIENTE_CARGA")}${(reg.hdv && reg.hdv.archivoNombre) ? " · " + escaparHtml(reg.hdv.archivoNombre) : ""}</span>`
             : `<span style="display:block;font-size:0.66rem;color:var(--text-muted);margin-top:3px;">HDV: No aplica</span>`;
 
           const compraBadge = reg.codigoCompra
@@ -2296,7 +2336,7 @@
             } else {
               mostrarModal(
                 "Reenvío Pendiente ⚠",
-                `No se confirmó el envío automático a <strong>${escaparHtml(reg.correo)}</strong> (${escaparHtml(res.error)}). Puedes usar <strong>Mailto</strong>, <strong>WA</strong> o <strong>Copiar</strong>.`
+                `No se confirmó el envío automático a <strong>${escaparHtml(reg.correo)}</strong> (${escaparHtml(res.error)}). Puedes usar <a href="${escaparHtml(armarMailtoTrabajador(reg))}" style="color:#38bdf8;font-weight:700;">Mailto</a>, <strong>WA</strong> o <strong>Copiar</strong>.`
               );
             }
           });
@@ -2345,6 +2385,15 @@
         const correo = document.getElementById("inpCorreoTrabajador").value.trim();
         const telefono = document.getElementById("inpTelefonoTrabajador").value.trim();
 
+        if (!nombre) {
+          mostrarModal("Dato Requerido", "Ingresa el nombre completo del trabajador.");
+          return;
+        }
+        if (!esRutValido(rut)) {
+          mostrarModal("RUT Inválido", "Ingresa un RUT chileno válido con dígito verificador correcto (Ej. 16.543.210-K).");
+          return;
+        }
+
         const dispCargo = obtenerCuposCargoDisponibles(cargo, codigoCompraSeleccionado);
         if (dispCargo <= 0) {
           mostrarModal("Cupo del Cargo Agotado", `No quedan cupos disponibles para el perfil <strong>${escaparHtml(cargo)}</strong>.`);
@@ -2371,6 +2420,7 @@
           estado: hdvEstadoVal,
           anotaciones: hdvAnotsNum,
           archivoNombre: (archivoHdvCargado && archivoHdvCargado.nombre) || "",
+          cargadoEnConsola: Boolean(archivoHdvCargado && archivoHdvCargado.nombre),
           fechaCarga: (archivoHdvCargado && archivoHdvCargado.fechaCarga) || new Date().toLocaleString("es-CL", { hour12: false })
         } : null;
 
@@ -2437,7 +2487,7 @@
         } else {
           mostrarModal(
             "Enlace Generado · Correo Pendiente ⚠",
-            `Se generó el enlace para <strong>${escaparHtml(nombre)}</strong> (código <strong>${escaparHtml(codCompraAsignado)}</strong>) y se descontó <strong>1 cupo</strong>, pero el correo automático no se confirmó (${escaparHtml(resCorreo.error)}). Puedes reenviarlo desde la nómina o usar <strong>Mailto / WA</strong>.`
+            `Se generó el enlace para <strong>${escaparHtml(nombre)}</strong> (código <strong>${escaparHtml(codCompraAsignado)}</strong>) y se descontó <strong>1 cupo</strong>, pero el correo automático no se confirmó (${escaparHtml(resCorreo.error)}). Puedes reenviarlo desde la nómina o usar <a href="${escaparHtml(armarMailtoTrabajador(nuevoReg))}" style="color:#38bdf8;font-weight:700;">Mailto / WA</a>.`
           );
         }
       });
@@ -2474,7 +2524,7 @@
         } else {
           mostrarModal(
             "Error al Enviar Correo ⚠",
-            `No se pudo enviar el correo a <strong>${escaparHtml(ultimoRegistroActual.correo)}</strong> (${escaparHtml(res.error)}).`
+            `No se pudo enviar el correo a <strong>${escaparHtml(ultimoRegistroActual.correo)}</strong> (${escaparHtml(res.error)}). También puedes usar <a href="${escaparHtml(armarMailtoTrabajador(ultimoRegistroActual))}" style="color:#38bdf8;font-weight:700;">Mailto</a>.`
           );
         }
       });
