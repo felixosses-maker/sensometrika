@@ -866,9 +866,25 @@
       </section>
 
       <section class="section-card">
-        <div class="section-title">4. Competencias Conductuales, Triangulación Pericial y Recomendaciones</div>
+        <div class="section-title">4. Competencias Conductuales, Desvíos / Brechas, Triangulación y Recomendaciones</div>
         <div class="section-subtitle">Puntajes por Dimensión Conductual y Riesgo del Cargo</div>
         <div class="meta-grid" id="gridDimensiones"></div>
+
+        <div class="section-subtitle" id="subtituloBrechasDesvios">Registro de Desvíos / Brechas respecto a Umbral Preventivo (75%) y Consistencia del Cuestionario</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Eje / Dimensión / Subescala</th>
+                <th>Puntaje / Estado</th>
+                <th>Umbral Ref.</th>
+                <th>Brecha / Desvío</th>
+                <th>Diagnóstico / Consistencia</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyBrechasDesvios"></tbody>
+          </table>
+        </div>
 
         <div class="section-subtitle">Perfil de Competencias Conductuales Observables (Integración Conducta + Telemetría)</div>
         <div class="table-wrap">
@@ -1743,6 +1759,7 @@
         const modTest = mapaModulos.test_operacional;
         const testRaw = modTest?.raw || null;
         const alertaTest = Boolean(testRaw?.alertaConsistencia || testRaw?.alerta_consistencia);
+        const patronMecanicoTest = Boolean(testRaw?.patronMecanico || testRaw?.patron_mecanico);
 
         const modulosConDispersion = listaModulos.filter((m) => m.completado && typeof m.sigma === "number");
         const maxDispersionMs = modulosConDispersion.length
@@ -1917,6 +1934,85 @@
         const d3Efectivo = d3Score ?? respaldoDimensionRO;
         const d4Efectivo = d4Score ?? respaldoDimensionRO;
         const roEfectivo = roScore ?? respaldoDimensionRO;
+        const vcEfectivo = vcScore ?? respaldoDimensionRO;
+
+        const UMBRAL_REF_PCT = 75;
+        const motivosConsistenciaArr = [];
+        if (patronMecanicoTest) motivosConsistenciaArr.push("Patrón mecánico / respuesta uniforme en ítems");
+        if (typeof vcScore === "number" && vcScore < 55) motivosConsistenciaArr.push(`Validez VC baja (${vcScore}% < 55%)`);
+        if (alertaTest && !motivosConsistenciaArr.length) motivosConsistenciaArr.push("Indicador de consistencia activado en cuestionario");
+
+        const candidatosBrecha = [
+          { eje: "D1 · Conducta Precavida y Autocontrol", score: d1Efectivo },
+          { eje: "D2 · Gestión Emocional y Contingencias", score: d2Efectivo },
+          { eje: "D3 · Gestión de Fatiga y Vigilia", score: d3Efectivo },
+          { eje: "D4 · Adecuación a Normas y Reporte", score: d4Efectivo },
+          { eje: `RO · Criterio Operacional (${cfgCargo.corto})`, score: roEfectivo },
+          { eje: "VC · Validez y Consistencia", score: vcEfectivo },
+          { eje: "RO Subescala · Presión de Tiempo / Producción", score: numeroValido(roSubs && roSubs.presionPct) },
+          { eje: "RO Subescala · Entorno y Condiciones Críticas", score: numeroValido(roSubs && roSubs.entornoPct) },
+          { eje: "RO Subescala · Fatiga y Sostenimiento", score: numeroValido(roSubs && roSubs.fatigaPct) }
+        ]
+          .filter((it) => typeof it.score === "number" && !Number.isNaN(it.score))
+          .map((it) => {
+            const sc = Math.max(0, Math.min(100, Math.round(it.score)));
+            const brecha = Math.max(0, UMBRAL_REF_PCT - sc);
+            return { ...it, score: sc, brecha };
+          })
+          .sort((a, b) => b.brecha - a.brecha || a.score - b.score);
+
+        const brechasActivas = candidatosBrecha.filter((b) => b.brecha > 0);
+        const tbodyBrechasEl = document.getElementById("tbodyBrechasDesvios");
+        const subtituloBrechasEl = document.getElementById("subtituloBrechasDesvios");
+
+        if (subtituloBrechasEl) {
+          subtituloBrechasEl.textContent = `Registro de Desvíos / Brechas (Umbral ${UMBRAL_REF_PCT}%) · Consistencia Cuestionario: ${
+            alertaTest ? "ALERTA DETECTADA" : (modTest && modTest.completado ? "SIN ALERTA" : "PENDIENTE")
+          }`;
+        }
+
+        const filaConsistenciaHtml = `
+          <tr>
+            <td><strong>Consistencia y Validez del Cuestionario RO</strong></td>
+            <td>${typeof vcScore === "number" ? `${vcScore}% (VC)` : (modTest && modTest.completado ? "Evaluado" : "Pendiente")}</td>
+            <td><strong>≥ 55% VC</strong></td>
+            <td>${alertaTest ? '<span class="badge warn">ALERTA ACTIVA</span>' : (modTest && modTest.completado ? '<span class="badge ok">0 / Sin alerta</span>' : '<span class="badge pend">--</span>')}</td>
+            <td>${escaparHtml(
+              !modTest || !modTest.completado
+                ? "Cuestionario aún no registrado en la sesión."
+                : (alertaTest
+                    ? `Revisar consistencia: ${motivosConsistenciaArr.join("; ")}.`
+                    : "Respuestas coherentes y sin patrón mecánico detectado.")
+            )}</td>
+          </tr>
+        `;
+
+        if (candidatosBrecha.length > 0) {
+          tbodyBrechasEl.innerHTML = filaConsistenciaHtml + candidatosBrecha.map((b) => {
+            const esCritica = b.brecha >= 25 || b.score < 50;
+            const badgeHtml = b.brecha === 0
+              ? '<span class="badge ok">0 pts · EN META</span>'
+              : `<span class="badge ${esCritica ? "crit" : "warn"}">-${b.brecha} pts · ${esCritica ? "BRECHA ALTA" : "BRECHA"}</span>`;
+            const diagTxt = b.brecha === 0
+              ? `Cumple umbral de referencia (${b.score}% ≥ ${UMBRAL_REF_PCT}%).`
+              : `Desvío de ${b.brecha} puntos porcentuales bajo el umbral de ${UMBRAL_REF_PCT}%; priorizar refuerzo preventivo en este eje.`;
+            return `
+              <tr>
+                <td><strong>${escaparHtml(b.eje)}</strong></td>
+                <td><strong>${b.score}%</strong></td>
+                <td>${UMBRAL_REF_PCT}%</td>
+                <td>${badgeHtml}</td>
+                <td>${escaparHtml(diagTxt)}</td>
+              </tr>
+            `;
+          }).join("");
+        } else {
+          tbodyBrechasEl.innerHTML = filaConsistenciaHtml + `
+            <tr>
+              <td colspan="5">Sin puntajes dimensionales registrados aún en la sesión para calcular brechas.</td>
+            </tr>
+          `;
+        }
 
         const gridDimsEl = document.getElementById("gridDimensiones");
         if (dimsObj || roSubs) {
@@ -1946,10 +2042,11 @@
               `;
             }
             const nivel = d.sc >= 75 ? "ALTO" : d.sc >= 55 ? "MEDIO" : "BAJO";
+            const br = Math.max(0, UMBRAL_REF_PCT - d.sc);
             return `
               <div class="meta-item">
                 <span>${escaparHtml(d.titulo)}</span>
-                <strong>${d.sc}/100 (${d.sc}%) · NIVEL ${escaparHtml(nivel)}</strong>
+                <strong>${d.sc}/100 (${d.sc}%) · NIVEL ${escaparHtml(nivel)}${br > 0 ? ` · Brecha -${br}%` : " · En meta"}</strong>
               </div>
             `;
           }).join("");
@@ -2200,19 +2297,23 @@
 
         const fechaVencimientoStr = venceDate.toLocaleDateString("es-CL");
 
+        const resumenBrechasTexto = brechasActivas.length
+          ? ` Brechas sobre umbral ${UMBRAL_REF_PCT}%: ${brechasActivas.slice(0, 4).map((b) => `${b.eje.split("·")[0].trim()} (-${b.brecha} pts)`).join(", ")}.`
+          : "";
+
         let recomendacionCuerpo = "Complete los módulos asignados al cargo para emitir la recomendación final.";
         if (!hayAlgunaEjecucion) {
           recomendacionCuerpo = `Iniciar y completar la batería asignada al cargo ${cfgCargo.titulo} dentro de la sesión asignada antes de iniciar tareas críticas.`;
         } else if (!bateriaCompleta) {
-          recomendacionCuerpo = `(Evaluación Parcial) Completar los ${totalModulosCargo - modulosCompletadosCount} módulo(s) pendientes del cargo ${cfgCargo.corto} para consolidar el dictamen definitivo. Con el avance actual (${pctAptitudFinal}% control / ${pctRiesgoFinal}% riesgo), se mantiene en seguimiento.`;
+          recomendacionCuerpo = `(Evaluación Parcial) Completar los ${totalModulosCargo - modulosCompletadosCount} módulo(s) pendientes del cargo ${cfgCargo.corto} para consolidar el dictamen definitivo. Con el avance actual (${pctAptitudFinal}% control / ${pctRiesgoFinal}% riesgo), se mantiene en seguimiento.${resumenBrechasTexto}`;
         } else if (pctAptitudFinal >= 85) {
-          recomendacionCuerpo = `(${catFinal.etiqueta}) Habilitación preventiva estándar para ${cfgCargo.titulo}, proyectando afianzar su capacidad para negociar exigencias que comprometan el cumplimiento normativo y sostener control de fatiga previo a turno (${vigenciaAuto.meses === 6 ? "6 meses" : "1 año"}).`;
+          recomendacionCuerpo = `(${catFinal.etiqueta}) Habilitación preventiva estándar para ${cfgCargo.titulo}, proyectando afianzar su capacidad para negociar exigencias que comprometan el cumplimiento normativo y sostener control de fatiga previo a turno (${vigenciaAuto.meses === 6 ? "6 meses" : "1 año"}).${resumenBrechasTexto}`;
         } else if (pctAptitudFinal >= 70) {
-          recomendacionCuerpo = `(${catFinal.etiqueta}) Operación habilitada con seguimiento preventivo por supervisión directa, reforzando la regularidad del reporte de incidentes y el resguardo ante presiones operativas en ${cfgCargo.corto}.`;
+          recomendacionCuerpo = `(${catFinal.etiqueta}) Operación habilitada con seguimiento preventivo por supervisión directa, reforzando la regularidad del reporte de incidentes y el resguardo ante presiones operativas en ${cfgCargo.corto}.${resumenBrechasTexto}`;
         } else if (pctAptitudFinal >= 50) {
-          recomendacionCuerpo = `(${catFinal.etiqueta}) Aplicar medidas de control operacional en faena (pausas programadas, briefing previo, supervisión de maniobras y validación estricta de restricciones de seguridad) y reevaluar en 6 meses.`;
+          recomendacionCuerpo = `(${catFinal.etiqueta}) Aplicar medidas de control operacional en faena (pausas programadas, briefing previo, supervisión de maniobras y validación estricta de restricciones de seguridad) y reevaluar en 6 meses.${resumenBrechasTexto}`;
         } else {
-          recomendacionCuerpo = `(${catFinal.etiqueta}) No asignar tareas operativas críticas de ${cfgCargo.corto} sin intervención preventiva previa, revisión con Prevención de Riesgos (APR) y nueva evaluación de control.`;
+          recomendacionCuerpo = `(${catFinal.etiqueta}) No asignar tareas operativas críticas de ${cfgCargo.corto} sin intervención preventiva previa, revisión con Prevención de Riesgos (APR) y nueva evaluación de control.${resumenBrechasTexto}`;
         }
         document.getElementById("lblRecomendacionDictamen").innerHTML =
           `<strong>Recomendación Principal:</strong> ${escaparHtml(recomendacionCuerpo)}`;
@@ -2243,22 +2344,19 @@
             body: ` rendimiento ${m.rendimientoPct ?? "--"}% (${m.principal} · ${m.estabilidad}). Reforzar pautas de control, revisión cuidadosa de señales y anticipación en terreno para ${cfgCargo.corto}.`
           });
         });
-        if (typeof d4Efectivo === "number" && d4Efectivo < 75) {
+        if (brechasActivas.length > 0) {
+          const detalleBrechas = brechasActivas
+            .map((b) => `${b.eje} (${b.score}% vs ${UMBRAL_REF_PCT}%, desvío -${b.brecha} pts)`)
+            .join("; ");
           recomendacionesDetalle.push({
-            lead: "Apego normativo y reporte de incidentes (D4):",
-            body: " fortalecer la regularidad del reporte de incidentes y sostener las restricciones de seguridad aun cuando impliquen postergar o frenar la continuidad operativa."
-          });
-        }
-        if (typeof roEfectivo === "number" && roEfectivo < 75) {
-          recomendacionesDetalle.push({
-            lead: `Negociación ante presiones del cargo (${cfgCargo.corto}):`,
-            body: " afianzar la capacidad para reconocer y negociar exigencias que comprometan procedimientos vigentes, buscando alternativas seguras con jefatura."
+            lead: `Desvíos y brechas registradas (Umbral ${UMBRAL_REF_PCT}%):`,
+            body: ` ${detalleBrechas}. Enfocar coaching operacional y verificación en faena sobre estos ejes.`
           });
         }
         if (alertaTest) {
           recomendacionesDetalle.push({
-            lead: "Consistencia en Cuestionario RO:",
-            body: " se detectó alerta de consistencia o validez en el cuestionario; realizar entrevista breve de verificación con jefatura o APR."
+            lead: "Alerta de consistencia en Cuestionario RO:",
+            body: ` ${motivosConsistenciaArr.join("; ")}. Realizar validación breve con jefatura o APR para confirmar consistencia de respuestas.`
           });
         }
         if (recomendacionesDetalle.length === 0) {
@@ -2271,17 +2369,24 @@
           .map((r) => `<li><strong>${escaparHtml(r.lead)}</strong>${escaparHtml(r.body)}</li>`)
           .join("");
 
+        const notaBrechasConclusion = brechasActivas.length
+          ? ` Se registran brechas bajo el umbral de ${UMBRAL_REF_PCT}% en: ${brechasActivas.map((b) => `${b.eje.split("·")[0].trim()} (-${b.brecha} pts)`).join(", ")}.`
+          : "";
+        const notaConsistenciaConclusion = alertaTest
+          ? ` Se observa alerta de consistencia en cuestionario (${motivosConsistenciaArr.join("; ")}), sujeta a revisión de supervisión.`
+          : "";
+
         let conclusionTxt = "";
         if (!hayAlgunaEjecucion) {
           conclusionTxt = `Evaluación pendiente para ${nombre}, RUT ${rut}, postulante o titular del cargo ${cfgCargo.titulo} en ${empresa}. Aún no se registran pruebas ejecutadas en la sesión activa.`;
         } else if (!bateriaCompleta) {
-          conclusionTxt = `En base a los resultados parciales registrados (${pctCobertura}% de cobertura), ${nombre}, RUT ${rut}, registra un índice preliminar de ${pctAptitudFinal}% de control operacional para el cargo de ${cfgCargo.titulo} en ${empresa}, quedando pendiente el cierre de los módulos restantes para emitir su dictamen definitivo.`;
+          conclusionTxt = `En base a los resultados parciales registrados (${pctCobertura}% de cobertura), ${nombre}, RUT ${rut}, registra un índice preliminar de ${pctAptitudFinal}% de control operacional para el cargo de ${cfgCargo.titulo} en ${empresa}, quedando pendiente el cierre de los módulos restantes para emitir su dictamen definitivo.${notaBrechasConclusion}${notaConsistenciaConclusion}`;
         } else if ((pctAptitudFinal ?? 0) >= 70) {
-          conclusionTxt = `En base a los resultados de la evaluación telemétrica, trazabilidad de sesión y factores humanos (${pctAptitudFinal}% de control operacional · ${catFinal.etiqueta}), se considera que ${nombre}, RUT ${rut}, actualmente da cuenta de las conductas y capacidades necesarias para sostener un desempeño seguro en condiciones laborales de riesgo, concluyéndose que se encuentra HABILITADO PREVENTIVAMENTE (${catFinal.etiqueta}) para ejercer el cargo de ${cfgCargo.titulo} en ${empresa}, con vigencia hasta el ${fechaVencimientoStr}.`;
+          conclusionTxt = `En base a los resultados de la evaluación telemétrica, trazabilidad de sesión y factores humanos (${pctAptitudFinal}% de control operacional · ${catFinal.etiqueta}), se considera que ${nombre}, RUT ${rut}, actualmente da cuenta de las conductas y capacidades necesarias para sostener un desempeño seguro en condiciones laborales de riesgo, concluyéndose que se encuentra HABILITADO PREVENTIVAMENTE (${catFinal.etiqueta}) para ejercer el cargo de ${cfgCargo.titulo} en ${empresa}, con vigencia hasta el ${fechaVencimientoStr}.${notaBrechasConclusion}${notaConsistenciaConclusion}`;
         } else if ((pctAptitudFinal ?? 0) >= 50) {
-          conclusionTxt = `En base a los resultados de la evaluación (${pctAptitudFinal}% de control operacional · ${catFinal.etiqueta}), ${nombre}, RUT ${rut}, presenta brechas preventivas que requieren medidas de control operacional, supervisión directa y reevaluación semestral para desempeñar el cargo de ${cfgCargo.titulo} en ${empresa} (vigencia condicionada hasta el ${fechaVencimientoStr}).`;
+          conclusionTxt = `En base a los resultados de la evaluación (${pctAptitudFinal}% de control operacional · ${catFinal.etiqueta}), ${nombre}, RUT ${rut}, presenta brechas preventivas que requieren medidas de control operacional, supervisión directa y reevaluación semestral para desempeñar el cargo de ${cfgCargo.titulo} en ${empresa} (vigencia condicionada hasta el ${fechaVencimientoStr}).${notaBrechasConclusion}${notaConsistenciaConclusion}`;
         } else {
-          conclusionTxt = `En base a los resultados de la evaluación (${pctAptitudFinal}% de control operacional · ${catFinal.etiqueta}), se considera que ${nombre}, RUT ${rut}, actualmente NO alcanza el nivel de control requerido para condiciones laborales críticas, concluyéndose que se encuentra NO APTO PREVENTIVAMENTE para ejercer de forma autónoma el cargo de ${cfgCargo.titulo} en ${empresa} sin intervención y reevaluación previa.`;
+          conclusionTxt = `En base a los resultados de la evaluación (${pctAptitudFinal}% de control operacional · ${catFinal.etiqueta}), se considera que ${nombre}, RUT ${rut}, actualmente NO alcanza el nivel de control requerido para condiciones laborales críticas, concluyéndose que se encuentra NO APTO PREVENTIVAMENTE para ejercer de forma autónoma el cargo de ${cfgCargo.titulo} en ${empresa} sin intervención y reevaluación previa.${notaBrechasConclusion}${notaConsistenciaConclusion}`;
         }
         document.getElementById("txtConclusionEjecutiva").textContent = conclusionTxt;
 
@@ -2378,6 +2483,8 @@
           pctCobertura,
           latenciaEquipoMs,
           corroboracion: estadoCorroboracionLabel,
+          alertaConsistenciaCuestionario: alertaTest,
+          brechasCount: brechasActivas.length,
           firmaPresente: Boolean(firmaImg),
           modulos: listaModulos.map((m) => ({ id: m.id, peso: m.pesoCargo, rend: m.rendimientoPct, aporte: m.aportePonderado, c: m.completado }))
         };
@@ -2471,6 +2578,15 @@
             pctAptitudFinal,
             pctRiesgoFinal,
             pctCobertura,
+            umbralReferenciaPct: UMBRAL_REF_PCT,
+            alertaConsistenciaCuestionario: alertaTest,
+            motivosConsistenciaCuestionario: motivosConsistenciaArr,
+            brechasDetectadas: brechasActivas.map((b) => ({
+              eje: b.eje,
+              score: b.score,
+              umbral: UMBRAL_REF_PCT,
+              brechaPts: b.brecha
+            })),
             vigenciaMeses: vigenciaAuto.meses,
             vigenciaDias: vigenciaAuto.dias,
             vigenciaMotivo: vigenciaAuto.motivo,
@@ -2513,6 +2629,15 @@
                 pct_aptitud_final: pctAptitudFinal,
                 pct_riesgo_final: pctRiesgoFinal,
                 pct_cobertura: pctCobertura,
+                umbral_referencia_pct: UMBRAL_REF_PCT,
+                alerta_consistencia_cuestionario: alertaTest,
+                motivos_consistencia_cuestionario: motivosConsistenciaArr,
+                brechas_detectadas: brechasActivas.map((b) => ({
+                  eje: b.eje,
+                  score: b.score,
+                  umbral: UMBRAL_REF_PCT,
+                  brecha_pts: b.brecha
+                })),
                 vigencia_meses: vigenciaAuto.meses,
                 vigencia_dias: vigenciaAuto.dias,
                 fecha_vencimiento: fechaVencimientoStr,
