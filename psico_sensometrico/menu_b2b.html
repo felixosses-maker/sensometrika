@@ -19,6 +19,7 @@
       --accent-sky: #38bdf8;
       --accent-green: #10b981;
       --accent-amber: #f59e0b;
+      --accent-red: #ef4444;
       --text-primary: #f8fafc;
       --text-secondary: #cbd5e1;
       --text-muted: #94a3b8;
@@ -190,6 +191,32 @@
       color: var(--text-muted);
     }
 
+    .sesion-bloqueada-banner {
+      display: none;
+      background: rgba(239, 68, 68, 0.1);
+      border: 1.5px solid rgba(239, 68, 68, 0.45);
+      border-radius: 14px;
+      padding: 12px 14px;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .sesion-bloqueada-banner.visible {
+      display: flex;
+    }
+
+    .sesion-bloqueada-tit {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: #fca5a5;
+    }
+
+    .sesion-bloqueada-txt {
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+      line-height: 1.38;
+    }
+
     .hdv-pendiente-card {
       background: rgba(245, 158, 11, 0.08);
       border: 1.5px solid rgba(245, 158, 11, 0.5);
@@ -271,6 +298,11 @@
       background: #07101d;
     }
 
+    .mod-card.quemado.sesion-cerrada-mod {
+      border-color: rgba(239, 68, 68, 0.38);
+      background: #120911;
+    }
+
     .mod-card.sin-telemetria {
       border-color: rgba(245, 158, 11, 0.55);
       background: rgba(245, 158, 11, 0.05);
@@ -319,6 +351,12 @@
       background: rgba(245, 158, 11, 0.16);
       color: #fcd34d;
       border: 1px solid rgba(245, 158, 11, 0.45);
+    }
+
+    .mod-badge.locked {
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.45);
     }
 
     .btn-informe {
@@ -570,6 +608,13 @@
       </div>
     </section>
 
+    <section class="sesion-bloqueada-banner" id="boxSesionBloqueada">
+      <div class="sesion-bloqueada-tit">🔒 Sesión Finalizada y Bloqueada para Reingreso</div>
+      <div class="sesion-bloqueada-txt">
+        Esta evaluación ya fue cerrada/emitida en esta sesión. Los módulos quedan bloqueados para evitar reingresos o duplicidad de registros.
+      </div>
+    </section>
+
     <section class="hdv-pendiente-card" id="boxHdvMenu">
       <div class="hdv-pendiente-tit" id="lblHdvMenuTitulo">⚠ HDV del Conductor Pendiente</div>
       <div class="hdv-pendiente-txt" id="lblHdvMenuTexto">
@@ -755,7 +800,6 @@
       );
       const runScope = `${rutKey}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
-      // Aislamiento estricto por sesión activa (solo variantes de la misma sesión, nunca de otras sesiones del RUT)
       const sesionesEstricas = Array.from(new Set([
         sessionId,
         sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_")
@@ -800,13 +844,45 @@
         return sesionesEstricas.includes(String(regSession).trim());
       }
 
-      function estaVerificadoParaSesion() {
-        if (!sessionId) return false;
-        const postFlag =
+      function estaSesionCerradaOBloqueada() {
+        if (urlParams.get("postInforme") === "1") return true;
+        if (
           localStorage.getItem(clavePostInformeDirecta) === "true" ||
           localStorage.getItem(claveBloqueadoDirecta) === "true" ||
-          localStorage.getItem(clavePostInformeScoped) === "true";
-        if (postFlag) return true;
+          localStorage.getItem(clavePostInformeScoped) === "true" ||
+          localStorage.getItem(`smk_psico_${sessionId}_cerrada`) === "true" ||
+          localStorage.getItem(`smk_psico_${rutKey}_${sessionId}_cerrada`) === "true"
+        ) {
+          return true;
+        }
+
+        const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"));
+        if (
+          sesGlobal &&
+          sesionesEstricas.includes(String(sesGlobal.session || sesGlobal.sessionId || "").trim()) &&
+          (sesGlobal.cerrada === true || sesGlobal.bloqueada === true || sesGlobal.informeListo === true)
+        ) {
+          return true;
+        }
+
+        const nomina = parseJsonSafe(localStorage.getItem("smk_psico_consola_nomina"));
+        if (Array.isArray(nomina)) {
+          const encontrada = nomina.find((item) => {
+            if (!item || typeof item !== "object") return false;
+            const sItem = String(item.sessionId || item.session || "").trim();
+            return sItem && sesionesEstricas.includes(sItem);
+          });
+          if (encontrada && (encontrada.estado === "EJECUTADO" || encontrada.estadoEnlace === "EJECUTADO" || encontrada.informeListo === true)) {
+            return true;
+          }
+        }
+
+        return false;
+      }
+
+      function estaVerificadoParaSesion() {
+        if (!sessionId) return false;
+        if (estaSesionCerradaOBloqueada()) return true;
 
         const verifFlag = localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_verificado`) === "true";
         const idSesion = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_identidad`));
@@ -920,10 +996,22 @@
         );
       }
 
+      function moduloBloqueadoPorRendicionEnSesion(modId) {
+        const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
+        for (const pref of prefijosScope) {
+          for (const cid of candidatosId) {
+            if (localStorage.getItem(`${pref}_modulo_${cid}_quemado`) === "true") return true;
+            if (localStorage.getItem(`${pref}_${cid}_quemado`) === "true") return true;
+            const modObj = parseJsonSafe(localStorage.getItem(`${pref}_modulo_${cid}`));
+            if (modObj && typeof modObj === "object" && modObj.quemado === true) return true;
+          }
+        }
+        return false;
+      }
+
       function moduloTieneTelemetriaEnSesion(modId) {
         const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
 
-        // 1. Sesión consolidada solo si coincide exactamente sessionId
         const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"));
         if (
           sesGlobal
@@ -940,7 +1028,6 @@
           }
         }
 
-        // 2. Claves explícitamente ligadas a rut + sessionId / scope de esta sesión
         for (const cid of candidatosId) {
           for (const rKey of rutEstricto) {
             for (const scKey of scopesEstricos) {
@@ -1011,7 +1098,7 @@
       function rehidratarMapaRendidos(estadosArr) {
         const mapa = {};
         estadosArr.forEach((m) => {
-          if (m.tieneTelemetria) mapa[m.id] = true;
+          if (m.tieneTelemetria || m.quemadoPorRendicion) mapa[m.id] = true;
         });
         for (const pref of prefijosScope) {
           try {
@@ -1386,6 +1473,7 @@
       const listaEl = document.getElementById("listaModulos");
       const btnInforme = document.getElementById("btnVerInforme");
       const estadoEnvioEl = document.getElementById("estadoEnvioInforme");
+      const boxSesionBloqueada = document.getElementById("boxSesionBloqueada");
       const keyAutoEnvio = `smk_psico_auto_envio_apr_${runScope}`;
       const keyIntentoEnvio = `smk_psico_intento_envio_apr_${runScope}`;
       const boxHdvMenu = document.getElementById("boxHdvMenu");
@@ -1395,20 +1483,29 @@
 
       let enviandoInformeEnCurso = false;
       let cerrandoSesionEnCurso = false;
+      let sesionCerradaActual = false;
       let estadosModulosActuales = [];
       let totalRequeridosActual = MODULOS.length;
       let conTelemetriaCountActual = 0;
       let todosConTelemetriaActual = false;
 
       function calcularEstadosModulos() {
+        sesionCerradaActual = estaSesionCerradaOBloqueada();
+        if (boxSesionBloqueada) {
+          boxSesionBloqueada.classList.toggle("visible", sesionCerradaActual);
+        }
+
         const arr = MODULOS.map((m) => {
           const tieneTelemetria = moduloTieneTelemetriaEnSesion(m.id);
+          const quemadoPorRendicion = moduloBloqueadoPorRendicionEnSesion(m.id);
           const marcadoSinDatos = !tieneTelemetria && moduloMarcadoEnSesion(m.id);
+          const quemado = Boolean(tieneTelemetria || quemadoPorRendicion || sesionCerradaActual);
           return {
             ...m,
             tieneTelemetria,
+            quemadoPorRendicion,
             marcadoSinDatos,
-            quemado: tieneTelemetria
+            quemado
           };
         });
         rehidratarMapaRendidos(arr);
@@ -1437,9 +1534,19 @@
           let cardExtraClass = "";
 
           if (m.tieneTelemetria) {
-            descTexto = "Telemetría registrada en esta sesión (módulo completado).";
+            descTexto = "Telemetría registrada en esta sesión (módulo rendido y bloqueado).";
             badgeClase = "done";
-            badgeTexto = "✓ TELEMETRÍA OK";
+            badgeTexto = "✓ RENDIDO";
+          } else if (m.quemadoPorRendicion) {
+            descTexto = "Módulo ya ejecutado en esta sesión (bloqueado para reingreso).";
+            badgeClase = "locked";
+            badgeTexto = "🔒 BLOQUEADO";
+            cardExtraClass = "sesion-cerrada-mod";
+          } else if (sesionCerradaActual) {
+            descTexto = "Sesión finalizada y cerrada: reingreso bloqueado.";
+            badgeClase = "locked";
+            badgeTexto = "🔒 CERRADO";
+            cardExtraClass = "sesion-cerrada-mod";
           } else if (m.marcadoSinDatos) {
             descTexto = "Marcado sin telemetría real en esta sesión: ejecute para capturar métricas.";
             badgeClase = "warn";
@@ -1536,6 +1643,7 @@
             sesConsolidada.session = sessionId;
             sesConsolidada.sessionId = sessionId;
             sesConsolidada.cerrada = true;
+            sesConsolidada.bloqueada = true;
             sesConsolidada.informeListo = true;
             try {
               localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesConsolidada));
@@ -1693,11 +1801,20 @@
             boxHdvMenu.classList.remove("resuelto");
             lblHdvMenuTitulo.textContent = "⚠ HDV del Conductor Pendiente";
             lblHdvMenuTexto.textContent = "El archivo de HDV quedó pendiente: el cierre no se habilitará hasta subir el archivo PDF o hasta 3 fotos y finalizar el proceso.";
-            inpHdvMenuArchivo.style.display = "block";
-            inpHdvMenuArchivo.disabled = false;
+            inpHdvMenuArchivo.style.display = sesionCerradaActual ? "none" : "block";
+            inpHdvMenuArchivo.disabled = sesionCerradaActual;
           }
         } else {
           boxHdvMenu.classList.remove("visible");
+        }
+
+        if (sesionCerradaActual) {
+          btnInforme.disabled = true;
+          btnInforme.setAttribute("aria-disabled", "true");
+          btnInforme.textContent = "🔒 Sesión Finalizada y Cerrada";
+          estadoEnvioEl.textContent = "Sesión cerrada: no es posible reingresar a módulos ni reenviar cierre desde este menú.";
+          estadoEnvioEl.className = "estado-envio-informe warn";
+          return;
         }
 
         if (!todosConTelemetriaActual) {
@@ -1741,7 +1858,7 @@
       listaEl.addEventListener("click", (e) => {
         const card = e.target.closest(".mod-card");
         if (!card) return;
-        if (card.dataset.quemado === "1") {
+        if (card.dataset.quemado === "1" || sesionCerradaActual) {
           e.preventDefault();
           e.stopPropagation();
           return;
@@ -1756,6 +1873,10 @@
       });
 
       inpHdvMenuArchivo.addEventListener("change", async (e) => {
+        if (sesionCerradaActual) {
+          e.target.value = "";
+          return;
+        }
         const rawFiles = Array.from(e.target.files || []);
         e.target.value = "";
         if (rawFiles.length === 0) return;
@@ -1808,7 +1929,7 @@
       });
 
       btnInforme.addEventListener("click", async () => {
-        if (cerrandoSesionEnCurso) return;
+        if (cerrandoSesionEnCurso || sesionCerradaActual) return;
         if (!todosConTelemetriaActual || !tieneRespaldoHdvValido()) return;
 
         cerrandoSesionEnCurso = true;
@@ -1820,6 +1941,9 @@
           localStorage.setItem(clavePostInformeDirecta, "true");
           localStorage.setItem(claveBloqueadoDirecta, "true");
           localStorage.setItem(clavePostInformeScoped, "true");
+          localStorage.setItem(`smk_psico_${sessionId}_cerrada`, "true");
+          localStorage.setItem(`smk_psico_${rutKey}_${sessionId}_cerrada`, "true");
+          localStorage.setItem("sensometrika_session_burned", "true");
 
           const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
           sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
