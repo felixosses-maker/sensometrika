@@ -549,6 +549,7 @@
 
     table {
       width: 100%;
+      min-width: 620px;
       border-collapse: collapse;
       font-size: 0.77rem;
     }
@@ -1937,14 +1938,43 @@
         </tr>
       `).join("");
 
-      function obtenerScoreDim(dimObj, claves) {
+      function obtenerScoreDim(dimObj, claves, testMeta) {
         if (!dimObj) return null;
+        const escalaEsRiesgo = Boolean(
+          testMeta?.modoRiesgo === true ||
+          testMeta?.esRiesgo === true ||
+          (testMeta?.subescalasRiesgo && typeof testMeta.subescalasRiesgo === "object")
+        );
+
         for (const k of claves) {
           const val = dimObj[k];
-          if (typeof val === "number") {
-            return val <= 5 ? Math.max(0, Math.min(100, Math.round(((val - 1) / 4) * 100))) : Math.max(0, Math.min(100, Math.round(val)));
+          if (val === undefined || val === null) continue;
+
+          if (typeof val === "object") {
+            if (typeof val.adecuacion === "number") return Math.max(0, Math.min(100, Math.round(val.adecuacion)));
+            if (typeof val.riesgoPct === "number") return Math.max(0, Math.min(100, Math.round(100 - val.riesgoPct)));
+            if (typeof val.desvioPct === "number") return Math.max(0, Math.min(100, Math.round(100 - val.desvioPct)));
+            if (typeof val.score === "number") {
+              const s = val.score;
+              if (s > 5) return Math.max(0, Math.min(100, Math.round(escalaEsRiesgo ? (100 - s) : s)));
+              const pct = s <= 1 ? Math.round(s * 100) : Math.round((s / 4) * 100);
+              return Math.max(0, Math.min(100, escalaEsRiesgo ? (100 - pct) : pct));
+            }
           }
-          if (val && typeof val.score === "number") return Math.max(0, Math.min(100, Math.round(val.score)));
+
+          if (typeof val === "number") {
+            if (val > 5) {
+              return Math.max(0, Math.min(100, Math.round(escalaEsRiesgo ? (100 - val) : val)));
+            }
+            if (escalaEsRiesgo) {
+              const riesgoPct = val <= 1 ? Math.round(val * 100) : Math.round((Math.max(0, Math.min(4, val)) / 4) * 100);
+              return Math.max(0, Math.min(100, 100 - riesgoPct));
+            }
+            if (val >= 1 && val <= 5) {
+              return Math.max(0, Math.min(100, Math.round(((val - 1) / 4) * 100)));
+            }
+            return Math.max(0, Math.min(100, Math.round(val * 100)));
+          }
         }
         return null;
       }
@@ -1963,12 +1993,12 @@
         ? testData.trazabilidad
         : null;
 
-      const d1Score = dimsObj ? (obtenerScoreDim(dimsObj, ["autocontrol_impulsividad", "D1_autocontrol_impulsividad", "D1"]) ?? 50) : null;
-      const d2Score = dimsObj ? (obtenerScoreDim(dimsObj, ["tolerancia_frustracion_error", "D2_tolerancia_errores", "D2"]) ?? 50) : null;
-      const d3Score = dimsObj ? (obtenerScoreDim(dimsObj, ["gestion_fatiga_distraccion", "D3_fatiga_distraccion", "D3"]) ?? 50) : null;
-      const d4Score = dimsObj ? (obtenerScoreDim(dimsObj, ["disciplina_apego_normas", "D4_disciplina_normas", "D4"]) ?? 50) : null;
-      const roScore = dimsObj ? obtenerScoreDim(dimsObj, ["RO_riesgo_cargo", "riesgo_cargo", "RO"]) : null;
-      const vcScore = dimsObj ? obtenerScoreDim(dimsObj, ["VC_consistencia", "consistencia", "VC"]) : null;
+      const d1Score = dimsObj ? (obtenerScoreDim(dimsObj, ["autocontrol_impulsividad", "D1_autocontrol_impulsividad", "D1"], testData) ?? 75) : null;
+      const d2Score = dimsObj ? (obtenerScoreDim(dimsObj, ["tolerancia_frustracion_error", "D2_tolerancia_errores", "D2"], testData) ?? 75) : null;
+      const d3Score = dimsObj ? (obtenerScoreDim(dimsObj, ["gestion_fatiga_distraccion", "D3_fatiga_distraccion", "D3"], testData) ?? 75) : null;
+      const d4Score = dimsObj ? (obtenerScoreDim(dimsObj, ["disciplina_apego_normas", "D4_disciplina_normas", "D4"], testData) ?? 75) : null;
+      const roScore = dimsObj ? obtenerScoreDim(dimsObj, ["RO_riesgo_cargo", "riesgo_cargo", "RO"], testData) : null;
+      const vcScore = dimsObj ? obtenerScoreDim(dimsObj, ["VC_consistencia", "consistencia", "VC"], testData) : null;
 
       const d3Efectivo = typeof d3Score === "number"
         ? d3Score
@@ -2107,7 +2137,7 @@
         let d1Tag = '<span class="badge pend">PENDIENTE</span>';
         let d1Dictamen = "Sin datos suficientes para contrastar autocontrol y reacción.";
         if (typeof d1Score === "number" || mReact.completado) {
-          const d1Alto = (d1Score ?? 60) >= 65;
+          const d1Alto = (d1Score ?? 65) >= 65;
           const reactMal = mReact.completado && mReact.tieneDatosReales && (mReact.alerta || mReact.antErrores >= 2 || (typeof mReact.promMs === "number" && mReact.promMs > 850));
           if (!mReact.tieneDatosReales && typeof d1Score !== "number") {
             d1Tag = '<span class="badge warn">SIN TELEMETRÍA</span>';
@@ -2147,7 +2177,7 @@
         const motrizActiva = [mPal, mPunt].filter(m => m.correspondePerfil || m.completado);
         const motrizConDatos = motrizActiva.some(m => m.completado && m.tieneDatosReales);
         if (typeof d2Score === "number" || motrizConDatos) {
-          const d2Alto = (d2Score ?? 60) >= 65;
+          const d2Alto = (d2Score ?? 65) >= 65;
           const motrizMal = (mPal.completado && mPal.tieneDatosReales && (mPal.alerta || mPal.antErrores > 2)) || (mPunt.completado && mPunt.tieneDatosReales && (mPunt.alerta || (typeof mPunt.prec === "number" && mPunt.prec < 80)));
           if (d2Alto && motrizMal) {
             d2Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
@@ -2183,7 +2213,7 @@
         let d3Tag = '<span class="badge pend">PENDIENTE</span>';
         let d3Dictamen = "Sin datos suficientes para contrastar fatiga declarada, PVT y validación de sesión.";
         if (typeof d3Efectivo === "number" || mVig.completado || hayAlgunaEjecucion) {
-          const d3Alto = (d3Efectivo ?? 60) >= 65;
+          const d3Alto = (d3Efectivo ?? 65) >= 65;
           const fatigaReal = (mVig.completado && mVig.tieneDatosReales && (mVig.alerta || mVig.antErrores > 1 || (typeof mVig.promMs === "number" && mVig.promMs > 650))) || (hayAlgunaEjecucion && !biometriaIntegra);
           if (!mVig.tieneDatosReales && typeof d3Score !== "number") {
             d3Tag = '<span class="badge warn">SIN TELEMETRÍA</span>';
@@ -2212,7 +2242,7 @@
         let d4Tag = '<span class="badge pend">PENDIENTE</span>';
         let d4Dictamen = "Sin datos suficientes para contrastar apego normativo, carga dual y HDV.";
         if (typeof d4Efectivo === "number" || mDual.completado || hdvAnalisis.aplica) {
-          const d4Alto = (d4Efectivo ?? 60) >= 65;
+          const d4Alto = (d4Efectivo ?? 65) >= 65;
           const normaObservada = (mDual.completado && mDual.tieneDatosReales && mDual.alerta) || hdvAnalisis.observacion || hdvAnalisis.alertaCritica;
           if (!mDual.tieneDatosReales && typeof d4Score !== "number" && !hdvAnalisis.aplica) {
             d4Tag = '<span class="badge warn">SIN TELEMETRÍA</span>';
