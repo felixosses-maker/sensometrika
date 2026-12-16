@@ -330,6 +330,7 @@
     (async function () {
       const VIGENCIAS_VALIDAS = [3, 6, 9, 12];
       const DIAS_POR_VIGENCIA = { 3: 90, 6: 180, 9: 270, 12: 365 };
+      const UMBRAL_RIESGO_VIGENCIA = 30;
       const SyncCore = window.SmkPsicoSync || null;
       const params = new URLSearchParams(window.location.search);
 
@@ -391,7 +392,7 @@
         if (!rawVal) return null;
         if (rawVal instanceof Date && !Number.isNaN(rawVal.getTime())) return rawVal;
         const s = String(rawVal).trim();
-        if (!s || s === "Sin emitir") return null;
+        if (!s || s === "Sin emitir" || s === "No emitido") return null;
         const m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:,?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
         if (m) {
           const d = new Date(
@@ -495,7 +496,13 @@
         if (guardado) return guardado;
 
         const riesgoNum = Number(riesgoRaw);
-        if (estadoActual.includes("OBSERV") || estadoActual.includes("PARCIAL") || estadoActual.includes("REPROB") || estadoActual.includes("NO APTO") || (!Number.isNaN(riesgoNum) && riesgoRaw !== "" && riesgoNum > 35)) {
+        if (
+          estadoActual.includes("OBSERV") ||
+          estadoActual.includes("PARCIAL") ||
+          estadoActual.includes("REPROB") ||
+          estadoActual.includes("NO APTO") ||
+          (!Number.isNaN(riesgoNum) && riesgoRaw !== "" && riesgoNum > UMBRAL_RIESGO_VIGENCIA)
+        ) {
           return 6;
         }
         return 12;
@@ -560,7 +567,7 @@
       function renderizarEstadoVigencia(registroBd = null) {
         let estadoParam = estadoInicial;
         if (registroBd && typeof registroBd.aprobado === "boolean" && !params.has("estado") && !informeGuardado.estado) {
-          estadoParam = registroBd.aprobado ? "APROBADO" : "NO APTO";
+          estadoParam = registroBd.aprobado ? "APROBADO" : "CON OBSERVACIONES";
         }
 
         const vigenciaMeses = resolverVigenciaAutomatica(estadoParam);
@@ -583,9 +590,10 @@
         const enVentanaAlerta = !estaVencida && ahora.getTime() >= alertaDate.getTime();
 
         const tieneFolioValido = /^SMK-\d{4,}$/i.test(folioMostrar) || Boolean(sessionId && sessionId !== "SESION_PSICO_LOCAL");
-        const tieneHashValido = /^SMK-SHA-[A-Z0-9-]+$/i.test(hashParam);
+        const tieneHashValido = /^SMK-(SHA|INT)-[A-Z0-9-]+$/i.test(hashParam);
         const tieneRutValido = cleanRut.length >= 7;
-        const esEstadoNoHabilitado = estadoParam.includes("SIN EVALU") || estadoParam.includes("PARCIAL") || estadoParam.includes("PENDIENTE") || estadoParam.includes("EN EVALU");
+        const informeMarcadoNoListo = informeGuardado.informeListo === false;
+        const esEstadoNoHabilitado = informeMarcadoNoListo || estadoParam.includes("SIN EVALU") || estadoParam.includes("PARCIAL") || estadoParam.includes("PENDIENTE") || estadoParam.includes("EN EVALU") || estadoParam.includes("NO EMITIDO");
         const esEstadoReprobado = estadoParam.includes("REPROB") || estadoParam.includes("NO APTO");
         const esEstadoAprobado = (estadoParam.includes("APROB") || estadoParam.includes("FAVORABLE") || estadoParam.includes("DEMO EJECUTIVA")) && !esEstadoReprobado && !estadoParam.includes("OBSERV");
 

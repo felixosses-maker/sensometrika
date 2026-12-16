@@ -1060,6 +1060,7 @@
           "SENSOMETRIKA";
         const rutEmpresa =
           obtenerParamSeguro("rutEmpresa") ||
+          obtenerParamSeguro("rut") ||
           fuentePrincipal.rutEmpresa ||
           (empBase.tributacion && empBase.tributacion.rut) ||
           "";
@@ -1646,6 +1647,74 @@
         }
       }
 
+      function fusionarNominaRemotaConLocal(filasRemotas) {
+        const compraDefault = (empresaDataPsico.comprasLotes && empresaDataPsico.comprasLotes[0] && empresaDataPsico.comprasLotes[0].codigoCompra) || "";
+        const mapaPorClave = new Map();
+
+        (Array.isArray(nominaPsico) ? nominaPsico : []).forEach(function (item) {
+          if (!item || typeof item !== "object") return;
+          const key = String(item.token || item.sessionId || `${limpiarRut(item.rut)}_${item.id || ""}`).trim();
+          if (!key) return;
+          mapaPorClave.set(key, Object.assign({}, item));
+        });
+
+        (Array.isArray(filasRemotas) ? filasRemotas : []).forEach(function (f) {
+          if (!f || String(f.module_code || "").toUpperCase() !== "PSICO_ENLACE_TRABAJADOR_EMITIDO") return;
+          const m = f.metrics || {};
+          const rutEmpFila = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
+          const empFila = String(f.company_id || m.empresa || "").trim().toLowerCase();
+          const empActual = String(empresaDataPsico.empresa || "").trim().toLowerCase();
+
+          if (rutEmpresaLimpio && rutEmpFila && rutEmpFila !== rutEmpresaLimpio) return;
+          if (rutEmpresaLimpio && !rutEmpFila && empActual && empFila && empFila !== empActual) return;
+
+          const rutRaw = m.trabajador_rut || f.evaluated_rut || "";
+          const rutFormateado = formatearRutChileno(rutRaw) || String(rutRaw || "").trim();
+          const cRut = limpiarRut(rutRaw);
+          const token = String(m.token_trabajador || m.token || "").trim() || (cRut ? `SMK-PS-${cRut.slice(0, 6)}-${f.id || "REM"}` : `REM-${f.id}`);
+          const sessionId = String(m.session_trabajador || m.sessionId || m.session_id || "").trim() || `SESION_PSICO_${cRut || "REM"}_${f.id || Date.now()}`;
+          const key = token || sessionId;
+
+          const fechaIso = f.created_at ? new Date(f.created_at) : new Date();
+          const fechaLegible = Number.isNaN(fechaIso.getTime())
+            ? new Date().toLocaleDateString("es-CL")
+            : fechaIso.toLocaleDateString("es-CL") + ", " + fechaIso.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+
+          const previo = mapaPorClave.get(key) || {};
+          const combinado = Object.assign({
+            id: previo.id || f.id || Date.now(),
+            nombre: String(m.trabajador_nombre || f.evaluated_name || previo.nombre || "Trabajador").trim(),
+            rut: rutFormateado || previo.rut || "",
+            correo: String(m.trabajador_correo || previo.correo || "").trim(),
+            fono: String(m.telefono || previo.fono || "").trim(),
+            cargo: String(m.cargo || previo.cargo || "Perfil Psicosensométrico").trim(),
+            empresa: String(f.company_id || m.empresa || previo.empresa || empresaDataPsico.empresa || "").trim(),
+            rutEmpresa: rutEmpFila || previo.rutEmpresa || empresaDataPsico.rutEmpresa || "",
+            codigoCompra: String(m.codigo_compra || previo.codigoCompra || compraDefault || "").trim(),
+            token: token,
+            sessionId: sessionId,
+            fechaEnvio: previo.fechaEnvio || fechaLegible,
+            estado: previo.estado || "RECIBIDO",
+            informeListo: Boolean(previo.informeListo),
+            correoEstado: (m.correo_enviado === true || previo.correoEstado === "ENVIADO") ? "ENVIADO" : (previo.correoEstado || "PENDIENTE"),
+            correoRef: previo.correoRef || ""
+          }, previo);
+
+          if (!combinado.codigoCompra && m.codigo_compra) combinado.codigoCompra = String(m.codigo_compra).trim();
+          if (m.correo_enviado === true) combinado.correoEstado = "ENVIADO";
+          if (!combinado.urlAcceso) combinado.urlAcceso = construirLinkTrabajadorPsico(combinado);
+
+          mapaPorClave.set(key, combinado);
+        });
+
+        const listaFusionada = Array.from(mapaPorClave.values()).sort(function (a, b) {
+          return (Number(b.id) || 0) - (Number(a.id) || 0);
+        });
+
+        nominaPsico = listaFusionada;
+        guardarNominaPsico();
+      }
+
       async function hidratarResultadosTiempoRealDesdeSupabasePsico() {
         const sb = await esperarClienteSupabase(5);
         if (!sb) {
@@ -1658,7 +1727,7 @@
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
-            .limit(300);
+            .limit(400);
 
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
@@ -1669,6 +1738,8 @@
           if (!canalRealtime) {
             actualizarIndicadorLive("live", "● En Vivo · Multi-Terminal Conectado");
           }
+
+          fusionarNominaRemotaConLocal(filas);
 
           const mapa = {};
           obtenerNominaEmpresaPsico().forEach(function (item) {
@@ -2272,6 +2343,7 @@
           correo: correo,
           fono: fono,
           cargo: cargo,
+          empresa: empresaDataPsico.empresa || "",
           rutEmpresa: empresaDataPsico.rutEmpresa || "",
           codigoCompra: codCompraAsignado,
           token: tokenData.token,
@@ -2324,6 +2396,7 @@
           trabajador_correo: correo,
           telefono: fono,
           cargo: cargo,
+          empresa: empresaDataPsico.empresa || "",
           codigo_compra: codCompraAsignado,
           token_trabajador: tokenData.token,
           session_trabajador: tokenData.sessionId,
@@ -2382,7 +2455,7 @@
         await sincronizarTiempoRealPsico(true);
       });
 
-      document.querySelectorAll(".filter-pill").forEach(function (pill) {
+document.querySelectorAll(".filter-pill").forEach(function (pill) {
         pill.addEventListener("click", function () {
           document.querySelectorAll(".filter-pill").forEach(function (p) { p.classList.remove("active"); });
           pill.classList.add("active");

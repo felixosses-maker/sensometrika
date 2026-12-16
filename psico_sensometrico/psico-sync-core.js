@@ -181,6 +181,7 @@
     const coincideRutSinSesion = Boolean(cRut && limpiarRut(ultimoInf.rut) === cRut && !ultimoInf.sessionId);
 
     if (coincideSession || coincideRutSinSesion) {
+      const listo = typeof ultimoInf.informeListo === "boolean" ? ultimoInf.informeListo : true;
       return {
         rut: formatearRutChileno(ultimoInf.rut || rut) || rut,
         rutLimpio: cRut,
@@ -188,8 +189,8 @@
         nombre: ultimoInf.nombre || ultimoInf.trabajador || "",
         cargo: ultimoInf.cargo || "",
         empresa: ultimoInf.empresa || "",
-        estado: "EJECUTADO",
-        informeListo: true,
+        estado: listo ? "EJECUTADO" : "EN_EJECUCION",
+        informeListo: listo,
         folio: ultimoInf.folio || null,
         dictamen: ultimoInf.dictamen || null,
         estadoResumen: ultimoInf.estado || null,
@@ -227,7 +228,9 @@
       rutLimpio: cRut,
       sessionId: sId,
       estado: estadoFinal,
-      informeListo: Boolean(payload.informeListo || previo.informeListo || estadoFinal === "EJECUTADO"),
+      informeListo: typeof payload.informeListo === "boolean"
+        ? payload.informeListo
+        : Boolean(previo.informeListo || estadoFinal === "EJECUTADO"),
       updatedAt: Date.now()
     };
 
@@ -371,6 +374,7 @@
     const cRut = limpiarRut(payload.rut || payload.rutLimpio);
     const sId = normalizarSessionId(payload.sessionId || payload.session, cRut);
     const folio = String(payload.folio || "").trim();
+    const informeListo = typeof payload.informeListo === "boolean" ? payload.informeListo : true;
 
     const registro = {
       ...payload,
@@ -379,6 +383,7 @@
       sessionId: sId,
       session: sId,
       folio,
+      informeListo,
       actualizadoEn: new Date().toISOString()
     };
 
@@ -399,8 +404,8 @@
       nombre: registro.nombre,
       cargo: registro.cargo,
       empresa: registro.empresa,
-      estado: "EJECUTADO",
-      informeListo: true,
+      estado: informeListo ? "EJECUTADO" : "EN_EJECUCION",
+      informeListo,
       folio: registro.folio || null,
       dictamen: registro.dictamen || null,
       pctRiesgoEvaluacion: typeof registro.riesgoPct === "number" ? registro.riesgoPct : registro.pctRiesgoEvaluacion,
@@ -432,8 +437,10 @@
     const ultimo = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.ULTIMO_INFORME), null);
     if (ultimo && typeof ultimo === "object") {
       const ultSid = ultimo.sessionId ? normalizarSessionId(ultimo.sessionId, cRut) : "";
+      const ultRut = limpiarRut(ultimo.rut || ultimo.rutLimpio);
       if (folioLimpio && ultimo.folio && ultimo.folio !== folioLimpio) return null;
       if (sId && ultSid && ultSid !== sId) return null;
+      if (!folioLimpio && !sId && cRut && ultRut && ultRut !== cRut) return null;
       return ultimo;
     }
 
@@ -519,7 +526,10 @@
   }
 
   function construirUrlValidacion({ folio, sessionId, rut }) {
-    const url = new URL("../validar.html", window.location.href);
+    const pathname = window.location.pathname || "";
+    const esYaRaizValidar = /(?:^|\/)validar\.html$/i.test(pathname);
+    const targetRel = esYaRaizValidar ? "./validar.html" : "../validar.html";
+    const url = new URL(targetRel, window.location.href);
     url.search = "";
     if (folio) url.searchParams.set("folio", String(folio).trim());
     if (sessionId) url.searchParams.set("session", String(sessionId).trim());

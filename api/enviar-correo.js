@@ -144,6 +144,29 @@ function describirPlanB2B(planRaw, { esPsico = false, esRiesgo = false } = {}) {
   return { codigo: 'BASICO', etiqueta: 'Plan Básico Laboral (Evaluación Sensométrica B2B)' };
 }
 
+function enriquecerEnlaceConParametros(rawUrl, extras = {}) {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    Object.entries(extras).forEach(([key, val]) => {
+      if (val !== undefined && val !== null && String(val).trim() !== '' && !parsed.searchParams.has(key)) {
+        parsed.searchParams.set(key, String(val).trim());
+      }
+    });
+    return parsed.toString();
+  } catch (_err) {
+    const sep = rawUrl.includes('?') ? '&' : '?';
+    const qs = new URLSearchParams();
+    Object.entries(extras).forEach(([key, val]) => {
+      if (val !== undefined && val !== null && String(val).trim() !== '' && !rawUrl.includes(`${key}=`)) {
+        qs.set(key, String(val).trim());
+      }
+    });
+    const extraStr = qs.toString();
+    return extraStr ? `${rawUrl}${sep}${extraStr}` : rawUrl;
+  }
+}
+
 function renderizarHtmlTicketB2B({
   ticketId,
   razonSocial,
@@ -389,12 +412,22 @@ module.exports = async (req, res) => {
     let enlaceFinal = '';
     const enlaceEntranteLimpio = typeof enlaceEntrante === 'string' ? enlaceEntrante.trim() : '';
     const enlaceApuntaAPsico = enlaceEntranteLimpio.includes('psico_sensometrico/consola_empresa');
+    const codCompraConsolidado = codigoCompra || codigoEmpresa || codigo || '';
+    const generatedToken = token || crypto.randomUUID();
 
     if (enlaceEntranteLimpio.length > 5 && !(esFlujoRiesgo && enlaceApuntaAPsico)) {
       const matchCustom = enlaceEntranteLimpio.match(/https?:\/\/[^\s\]\)\'\"]+/);
-      enlaceFinal = matchCustom ? matchCustom[0] : enlaceEntranteLimpio;
+      const baseEnlace = matchCustom ? matchCustom[0] : enlaceEntranteLimpio;
+      enlaceFinal = enriquecerEnlaceConParametros(baseEnlace, {
+        ...(codCompraConsolidado ? { codigoCompra: String(codCompraConsolidado) } : {}),
+        ...(sessionId ? { session: String(sessionId) } : {}),
+        ...(empresa ? { empresa: String(empresa) } : {}),
+        ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa) } : {}),
+        ...(cargo ? { cargo: String(cargo) } : {}),
+        ...(cupos != null ? { cupos: String(cupos) } : {}),
+        ...(correo_apr ? { correo_apr: String(correo_apr) } : {})
+      });
     } else {
-      const generatedToken = token || crypto.randomUUID();
       const expiresAt = new Date(Date.now() + minutosVigencia * 60 * 1000).toISOString();
 
       if (SUPABASE_URL && SUPABASE_KEY) {
@@ -411,7 +444,16 @@ module.exports = async (req, res) => {
               token: generatedToken,
               type: tipoToken,
               email: correoFinal,
-              metadata: detalles || {},
+              metadata: {
+                ...(detalles || {}),
+                ...(codCompraConsolidado ? { codigoCompra: String(codCompraConsolidado), codigoEmpresa: String(codCompraConsolidado) } : {}),
+                ...(sessionId ? { sessionId: String(sessionId) } : {}),
+                ...(cargo ? { cargo: String(cargo) } : {}),
+                ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa) } : {}),
+                ...(empresa ? { empresa: String(empresa) } : {}),
+                ...(plan || planNombre ? { plan: String(plan || planNombre) } : {}),
+                ...(cupos != null ? { cupos: Number(cupos) || cupos } : {})
+              },
               expires_at: expiresAt
             })
           });
@@ -435,7 +477,7 @@ module.exports = async (req, res) => {
           ...(cargo ? { cargo: String(cargo) } : {}),
           ...(empresa ? { empresa: String(empresa) } : {}),
           ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa) } : {}),
-          ...(codigoCompra ? { codigoCompra: String(codigoCompra) } : {}),
+          ...(codCompraConsolidado ? { codigoCompra: String(codCompraConsolidado) } : {}),
           ...(correo_apr ? { correo_apr: String(correo_apr) } : {}),
           nueva_evaluacion: '1'
         });
@@ -452,7 +494,7 @@ module.exports = async (req, res) => {
           ...(cargo ? { cargo: String(cargo) } : {}),
           ...(empresa ? { empresa: String(empresa) } : {}),
           ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa) } : {}),
-          ...(codigoCompra ? { codigoCompra: String(codigoCompra) } : {}),
+          ...(codCompraConsolidado ? { codigoCompra: String(codCompraConsolidado) } : {}),
           ...(correo_apr ? { correo_apr: String(correo_apr) } : {}),
           nueva_evaluacion: '1'
         });
@@ -464,13 +506,14 @@ module.exports = async (req, res) => {
             mode: 'b2b',
             validado: '1',
             token: String(generatedToken),
+            ...(sessionId ? { session: String(sessionId) } : {}),
             ...(empresa ? { empresa: String(empresa) } : {}),
             ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa), rut: String(rutEmpresa) } : {}),
             ...(destinatarioNombre ? { apr: String(destinatarioNombre) } : {}),
             ...(correoFinal ? { correo_apr: correoFinal, correo: correoFinal } : {}),
             ...(plan || planNombre ? { plan: String(plan || planNombre) } : {}),
             ...(cupos ? { cupos: String(cupos) } : {}),
-            ...(codigoEmpresa || codigo ? { orden: String(codigoEmpresa || codigo) } : {})
+            ...(codCompraConsolidado ? { codigoCompra: String(codCompraConsolidado), orden: String(codCompraConsolidado) } : {})
           });
           enlaceFinal = `${cleanDomain}/riesgo_operacional/dashboard_empresa.html?${qsRiesgo.toString()}`;
         } else if (esFlujoSensometrico) {
@@ -479,26 +522,28 @@ module.exports = async (req, res) => {
             mode: 'b2b',
             validado: '1',
             token: String(generatedToken),
+            ...(sessionId ? { session: String(sessionId) } : {}),
             ...(empresa ? { empresa: String(empresa) } : {}),
-            ...(rutEmpresa ? { rut: String(rutEmpresa) } : {}),
+            ...(rutEmpresa ? { rut: String(rutEmpresa), rutEmpresa: String(rutEmpresa) } : {}),
             ...(destinatarioNombre ? { apr: String(destinatarioNombre) } : {}),
             ...(correoFinal ? { correo_apr: correoFinal, correo: correoFinal } : {}),
             ...(plan || planNombre ? { plan: String(plan || planNombre) } : {}),
             ...(cupos ? { cupos: String(cupos) } : {}),
-            ...(codigoEmpresa || codigo ? { orden: String(codigoEmpresa || codigo) } : {})
+            ...(codCompraConsolidado ? { codigoCompra: String(codCompraConsolidado), orden: String(codCompraConsolidado) } : {})
           });
           enlaceFinal = `${cleanDomain}/psico_sensometrico/consola_empresa.html?${qsSensometrico.toString()}`;
         } else {
           const qsConsola = new URLSearchParams({
             token: String(generatedToken),
             mode: 'b2b',
+            ...(sessionId ? { session: String(sessionId) } : {}),
             ...(empresa ? { empresa: String(empresa) } : {}),
-            ...(rutEmpresa ? { rut: String(rutEmpresa) } : {}),
+            ...(rutEmpresa ? { rut: String(rutEmpresa), rutEmpresa: String(rutEmpresa) } : {}),
             ...(destinatarioNombre ? { apr: String(destinatarioNombre) } : {}),
             ...(correoFinal ? { correo_apr: correoFinal, correo: correoFinal } : {}),
             ...(plan || planNombre ? { plan: String(plan || planNombre) } : {}),
             ...(cupos ? { cupos: String(cupos) } : {}),
-            ...(codigoEmpresa || codigo ? { orden: String(codigoEmpresa || codigo) } : {})
+            ...(codCompraConsolidado ? { codigoCompra: String(codCompraConsolidado), orden: String(codCompraConsolidado) } : {})
           });
           enlaceFinal = `${cleanDomain}/planes_b2b/consola_empresa_b2b.html?${qsConsola.toString()}`;
         }
@@ -604,7 +649,7 @@ module.exports = async (req, res) => {
                 <div><span style="color: #94a3b8;">Trabajador / RUT:</span> <strong style="color: #ffffff;">${trabajadorNombre} (${rutFinal})</strong></div>
                 <div><span style="color: #94a3b8;">Cargo Operativo:</span> <strong style="color: #e2e8f0;">${cargoTexto}</strong></div>
                 <div><span style="color: #94a3b8;">Empresa / RUT:</span> <strong style="color: #ffffff;">${razonSocial} (${rutEmpTexto})</strong></div>
-                <div><span style="color: #94a3b8;">Alcance:</span> <strong style="color: #e2e8f0;">${planTexto}${codigoCompra ? ` · ${codigoCompra}` : ''}</strong></div>
+                <div><span style="color: #94a3b8;">Alcance:</span> <strong style="color: #e2e8f0;">${planTexto}${codCompraConsolidado ? ` · ${codCompraConsolidado}` : ''}</strong></div>
                 <div><span style="color: #94a3b8;">Dictamen:</span> <strong style="color: ${colorBadge};">${dictamenTexto}</strong></div>
                 ${metricaExtraHtml}
                 ${vigenciaExtraHtml}
@@ -677,7 +722,7 @@ module.exports = async (req, res) => {
                 <div><span style="color: #94a3b8;">Trabajador / RUT:</span> <strong style="color: #ffffff;">${destinatarioNombre} (${rutFinal})</strong></div>
                 <div><span style="color: #94a3b8;">Cargo Asignado:</span> <strong style="color: #e2e8f0;">${cargoTexto}</strong></div>
                 <div><span style="color: #94a3b8;">Empresa Mandante:</span> <strong style="color: #ffffff;">${razonSocial}</strong></div>
-                <div><span style="color: #94a3b8;">Alcance / Código:</span> <strong style="color: #34d399;">${planCodigoVisible}${codigoCompra ? ` · ${codigoCompra}` : ''}</strong></div>
+                <div><span style="color: #94a3b8;">Alcance / Código:</span> <strong style="color: #34d399;">${planCodigoVisible}${codCompraConsolidado ? ` · ${codCompraConsolidado}` : ''}</strong></div>
               </div>
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
@@ -709,7 +754,7 @@ module.exports = async (req, res) => {
       const planTexto = esFlujoRiesgo
         ? (planNombre || 'Evaluación de Riesgo Operacional por Cargo (B2B)')
         : (planNombre || describirPlanB2B(plan, { esPsico: esFlujoSensometrico }).etiqueta);
-      const codigoFinal = codigoEmpresa || codigo || 'SENSE-B2B-ACTIVO';
+      const codigoFinal = codCompraConsolidado || 'SENSE-B2B-ACTIVO';
       const docSiiTexto = tipoDocumento === 'BOLETA' ? 'Boleta Electrónica (DTE 39)' : 'Factura Electrónica (DTE 33)';
       const totalTexto = montoTotal || monto || 'Confirmado';
       const nombreConsola = esFlujoRiesgo
@@ -737,7 +782,7 @@ module.exports = async (req, res) => {
               </p>
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 22px; text-align: left;">
-                <div style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 700;">Código de Acceso / Orden:</div>
+                <div style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 700;">Código de Acceso / Compra:</div>
                 <div style="font-size: 16px; font-weight: 900; color: #34d399; letter-spacing: 1px; margin: 2px 0 10px 0;">${codigoFinal}</div>
 
                 <div style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 700;">Empresa / RUT:</div>

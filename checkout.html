@@ -451,6 +451,7 @@
           metrics: {
             plan_id: pedidoActivo?.planId || null,
             nombre_plan: pedidoActivo?.nombrePlan || null,
+            codigo_compra: pedidoActivo?.codigoCompra || null,
             monto: pedidoActivo?.precioTotal || null,
             tipo_dte: tipoDteActual,
             ...metrics
@@ -505,6 +506,53 @@
 
     function formatCLP(valor) {
       return '$' + Math.round(valor).toLocaleString('es-CL');
+    }
+
+    function asegurarCodigoCompraSense(rawCode) {
+      const limpio = String(rawCode || '').trim();
+      if (limpio.startsWith('SENSE-B2B-')) return limpio;
+      return `SENSE-B2B-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+    }
+
+    function construirCargosPedido(rawCargos, cantidadTotal, planCodigo, nombreCargoFallback) {
+      const lista = Array.isArray(rawCargos) ? rawCargos : [];
+      const limpios = lista
+        .map((c, idx) => {
+          if (!c) return null;
+          if (typeof c === 'string') {
+            return {
+              id: `cargo_${idx + 1}`,
+              cargo: c.trim() || nombreCargoFallback || 'Operador / Conductor',
+              comprados: Math.max(1, Number(cantidadTotal) || 1),
+              plan: planCodigo || 'BASICO'
+            };
+          }
+          const cant = Math.max(0, Number(c.comprados ?? c.cupos ?? c.cantidad ?? 0) || 0);
+          return {
+            id: c.id || `cargo_${idx + 1}`,
+            cargo: String(c.cargo || c.nombre || c.perfil || nombreCargoFallback || `Cargo ${idx + 1}`).trim(),
+            comprados: cant,
+            plan: c.plan || c.planCodigo || planCodigo || 'BASICO'
+          };
+        })
+        .filter((x) => x && x.comprados > 0);
+
+      if (limpios.length) {
+        const suma = limpios.reduce((acc, x) => acc + x.comprados, 0);
+        const objetivo = Math.max(1, Number(cantidadTotal) || suma);
+        if (suma === objetivo) return limpios;
+        if (limpios.length === 1) {
+          limpios[0].comprados = objetivo;
+          return limpios;
+        }
+      }
+
+      return [{
+        id: 'cargo_principal',
+        cargo: nombreCargoFallback || 'Operador / Conductor',
+        comprados: Math.max(1, Number(cantidadTotal) || 10),
+        plan: planCodigo || 'BASICO'
+      }];
     }
 
     function mostrarErrorMP(msg) {
@@ -575,10 +623,12 @@
       let pedidoGuardado = null;
       let datosEmpresaGuardados = {};
       let datosUsuarioGuardados = {};
+      let ordenPsicoGuardada = {};
       try {
         pedidoGuardado = JSON.parse(localStorage.getItem('sensometrika_plan_pedido') || 'null');
         datosEmpresaGuardados = JSON.parse(localStorage.getItem('sensometrika_datos_empresa') || '{}');
         datosUsuarioGuardados = JSON.parse(localStorage.getItem('sensometrika_datos_usuario') || '{}');
+        ordenPsicoGuardada = JSON.parse(localStorage.getItem('smk_psico_orden_pendiente') || '{}');
       } catch (_e) {}
 
       const esB2B = modeUrl === 'b2b' || (pedidoGuardado && (pedidoGuardado.rol === 'empresa' || pedidoGuardado.tipo === 'b2b'));
@@ -588,13 +638,31 @@
       }
 
       if (esB2B) {
-        const codigoPlan = (planUrl || (pedidoGuardado && pedidoGuardado.planCodigo) || 'BASICO').toUpperCase();
-        const cantidad = (!Number.isNaN(bolsaUrl) && bolsaUrl > 0) ? bolsaUrl : ((pedidoGuardado && pedidoGuardado.cantidad) || 10);
+        const codigoPlan = (planUrl || (pedidoGuardado && pedidoGuardado.planCodigo) || ordenPsicoGuardada.planId || 'BASICO').toUpperCase();
+        const cantidad = (!Number.isNaN(bolsaUrl) && bolsaUrl > 0)
+          ? bolsaUrl
+          : ((pedidoGuardado && pedidoGuardado.cantidad) || ordenPsicoGuardada.totalEvaluaciones || ordenPsicoGuardada.cupos || 10);
         const unitarioNeto = TARIFAS_B2B_NETO[codigoPlan] || 7990;
         const neto = (pedidoGuardado && pedidoGuardado.precioNeto) || (unitarioNeto * cantidad);
         const iva = (pedidoGuardado && pedidoGuardado.precioIva) || Math.round(neto * 0.19);
         const total = (pedidoGuardado && pedidoGuardado.precioTotal) || (neto + iva);
-        const nombrePlan = (pedidoGuardado && pedidoGuardado.nombrePlan) || `${NOMBRES_B2B[codigoPlan] || 'Plan Básico Laboral'} (${cantidad} evaluaciones)`;
+        const nombrePlan = (pedidoGuardado && pedidoGuardado.nombrePlan) || ordenPsicoGuardada.nombrePlan || `${NOMBRES_B2B[codigoPlan] || 'Plan Básico Laboral'} (${cantidad} evaluaciones)`;
+        const codigoCompra = asegurarCodigoCompraSense(
+          params.get('codigoCompra') ||
+          (pedidoGuardado && (pedidoGuardado.codigoCompra || pedidoGuardado.codigoEmpresa)) ||
+          ordenPsicoGuardada.codigoCompra ||
+          ordenPsicoGuardada.codigoEmpresa ||
+          datosEmpresaGuardados.codigoCompra ||
+          datosEmpresaGuardados.codigo
+        );
+        const cargosConsola = construirCargosPedido(
+          (pedidoGuardado && (pedidoGuardado.cargosConsola || pedidoGuardado.cargos)) ||
+          ordenPsicoGuardada.cargosConsola ||
+          ordenPsicoGuardada.cargos,
+          cantidad,
+          codigoPlan,
+          pedidoGuardado && pedidoGuardado.cargo
+        );
 
         let modulos = ['reactimetro', 'palancas', 'punteo'];
         if (codigoPlan === 'PLUS') modulos = ['reactimetro', 'palancas', 'punteo', 'auditivo'];
@@ -603,6 +671,7 @@
         pedidoActivo = {
           rol: 'empresa',
           tipo: 'b2b',
+          env: (pedidoGuardado && pedidoGuardado.env) || ordenPsicoGuardada.env || 'psicosensometrico',
           planId: `b2b_${codigoPlan.toLowerCase()}`,
           planCodigo: codigoPlan,
           nombrePlan: nombrePlan,
@@ -611,7 +680,9 @@
           precioIva: iva,
           precioTotal: total,
           modulosPermitidos: modulos,
-          codigoEmpresa: (pedidoGuardado && pedidoGuardado.codigoEmpresa) || datosEmpresaGuardados.codigo || `SENSE-B2B-${Math.floor(1000 + Math.random() * 9000)}`
+          codigoCompra: codigoCompra,
+          codigoEmpresa: codigoCompra,
+          cargosConsola: cargosConsola
         };
 
         document.getElementById('txt-nombre-plan').textContent = pedidoActivo.nombrePlan;
@@ -626,18 +697,18 @@
         const dteInicial = docSiiUrl || (pedidoGuardado && pedidoGuardado.tipoDte) || 'factura';
         cambiarTipoDTE(dteInicial === 'boleta' ? 'boleta' : 'factura');
 
-        document.getElementById('input-nombre').value = (pedidoGuardado && pedidoGuardado.responsable) || datosEmpresaGuardados.apr || datosUsuarioGuardados.nombre || '';
-        document.getElementById('input-rut').value = (pedidoGuardado && pedidoGuardado.rutEmpresa) || datosEmpresaGuardados.rutEmpresa || datosUsuarioGuardados.rut || '';
-        document.getElementById('input-correo').value = (pedidoGuardado && pedidoGuardado.correo) || datosEmpresaGuardados.correo || datosUsuarioGuardados.correo || '';
+        document.getElementById('input-nombre').value = (pedidoGuardado && pedidoGuardado.responsable) || ordenPsicoGuardada.encargadoApr || datosEmpresaGuardados.apr || datosUsuarioGuardados.nombre || '';
+        document.getElementById('input-rut').value = (pedidoGuardado && pedidoGuardado.rutEmpresa) || ordenPsicoGuardada.rutEmpresa || datosEmpresaGuardados.rutEmpresa || datosUsuarioGuardados.rut || '';
+        document.getElementById('input-correo').value = (pedidoGuardado && pedidoGuardado.correo) || ordenPsicoGuardada.correoDte || datosEmpresaGuardados.correo || datosUsuarioGuardados.correo || '';
 
-        document.getElementById('input-razon-social').value = (pedidoGuardado && pedidoGuardado.razonSocial) || datosEmpresaGuardados.empresa || '';
-        document.getElementById('input-rut-empresa').value = (pedidoGuardado && pedidoGuardado.rutEmpresa) || datosEmpresaGuardados.rutEmpresa || '';
+        document.getElementById('input-razon-social').value = (pedidoGuardado && pedidoGuardado.razonSocial) || ordenPsicoGuardada.razonSocial || datosEmpresaGuardados.empresa || '';
+        document.getElementById('input-rut-empresa').value = (pedidoGuardado && pedidoGuardado.rutEmpresa) || ordenPsicoGuardada.rutEmpresa || datosEmpresaGuardados.rutEmpresa || '';
         document.getElementById('input-giro').value = (pedidoGuardado && pedidoGuardado.giro) || (datosEmpresaGuardados.tributacion && datosEmpresaGuardados.tributacion.giro) || '';
 
         const dirGuardada = (pedidoGuardado && pedidoGuardado.direccion) || (datosEmpresaGuardados.tributacion && datosEmpresaGuardados.tributacion.direccion) || '';
         const comunaGuardada = (pedidoGuardado && pedidoGuardado.comuna) || (datosEmpresaGuardados.tributacion && datosEmpresaGuardados.tributacion.comuna) || '';
         document.getElementById('input-direccion').value = [dirGuardada, comunaGuardada].filter(Boolean).join(', ');
-        document.getElementById('input-cargo').value = 'Jefatura de Operaciones / APR';
+        document.getElementById('input-cargo').value = (pedidoGuardado && pedidoGuardado.cargo) || 'Jefatura de Operaciones / APR';
 
       } else {
         const keyB2C = (planUrl || (pedidoGuardado && pedidoGuardado.planId) || 'basico').toLowerCase().replace('b2c_', '').replace('part_', '');
@@ -711,6 +782,28 @@
       if (esB2B) {
         const empresaFinal = razonSocial || nombre;
         const rutFinal = rutEmpresa || rut;
+        const codigoCompra = asegurarCodigoCompraSense(pedidoActivo.codigoCompra || pedidoActivo.codigoEmpresa);
+        const cuposFinal = Number(pedidoActivo.cantidad) || 10;
+        const cargosFinal = construirCargosPedido(pedidoActivo.cargosConsola, cuposFinal, pedidoActivo.planCodigo || 'BASICO', cargo);
+
+        pedidoActivo.codigoCompra = codigoCompra;
+        pedidoActivo.codigoEmpresa = codigoCompra;
+        pedidoActivo.cargosConsola = cargosFinal;
+
+        localStorage.setItem('sensometrika_plan_pedido', JSON.stringify({
+          ...pedidoActivo,
+          orden: codigoCompra,
+          codigoCompra: codigoCompra,
+          codigoEmpresa: codigoCompra,
+          empresa: empresaFinal,
+          razonSocial: empresaFinal,
+          rutEmpresa: rutFinal,
+          responsable: nombre,
+          correo: correo,
+          cargo: cargo || 'Jefatura de Operaciones / APR',
+          cargos: cargosFinal,
+          cargosConsola: cargosFinal
+        }));
 
         localStorage.setItem('sensometrika_datos_empresa', JSON.stringify({
           empresa: empresaFinal,
@@ -718,8 +811,9 @@
           apr: nombre,
           correo: correo,
           plan: pedidoActivo.planCodigo || 'BASICO',
-          bolsa: pedidoActivo.cantidad || 10,
-          codigo: pedidoActivo.codigoEmpresa,
+          bolsa: cuposFinal,
+          codigo: codigoCompra,
+          codigoCompra: codigoCompra,
           tributacion: {
             tipoDte: tipoDteActual,
             razonSocial: empresaFinal,
@@ -740,21 +834,49 @@
           cargo: cargo || 'Jefatura de Operaciones / APR',
           correoInformes: correo,
           plan: pedidoActivo.planCodigo || 'BASICO',
-          bolsa: pedidoActivo.cantidad || 10
+          bolsa: cuposFinal,
+          codigoCompra: codigoCompra
+        }));
+
+        localStorage.setItem('smk_psico_orden_pendiente', JSON.stringify({
+          env: pedidoActivo.env || 'psicosensometrico',
+          rol: 'empresa',
+          planId: pedidoActivo.planCodigo || 'BASICO',
+          nombrePlan: pedidoActivo.nombrePlan,
+          totalEvaluaciones: cuposFinal,
+          cupos: cuposFinal,
+          cargos: cargosFinal,
+          cargosConsola: cargosFinal,
+          razonSocial: empresaFinal,
+          rutEmpresa: rutFinal,
+          encargadoApr: nombre,
+          correoDte: correo,
+          codigoCompra: codigoCompra,
+          codigoEmpresa: codigoCompra,
+          tipoDte: tipoDteActual,
+          monto: pedidoActivo.precioTotal
         }));
 
         localStorage.setItem('sensometrika_sesion_pendiente', JSON.stringify({
+          env: pedidoActivo.env || 'psicosensometrico',
           rol: 'empresa',
           planId: pedidoActivo.planId,
           planCodigo: pedidoActivo.planCodigo || 'BASICO',
           nombrePlan: pedidoActivo.nombrePlan,
           modulosPermitidos: pedidoActivo.modulosPermitidos,
-          creditosRestantes: pedidoActivo.cantidad || 10,
+          creditosRestantes: cuposFinal,
+          totalEvaluaciones: cuposFinal,
+          cupos: cuposFinal,
+          cargos: cargosFinal,
+          cargosConsola: cargosFinal,
           razonSocial: empresaFinal,
           rutEmpresa: rutFinal,
           responsable: nombre,
+          encargadoApr: nombre,
           correoInformes: correo,
-          codigoEmpresa: pedidoActivo.codigoEmpresa,
+          correoDte: correo,
+          codigoCompra: codigoCompra,
+          codigoEmpresa: codigoCompra,
           tipoDte: tipoDteActual,
           monto: pedidoActivo.precioTotal
         }));
@@ -789,6 +911,9 @@
         neto: pedidoActivo.precioNeto,
         iva: pedidoActivo.precioIva,
         cantidad: pedidoActivo.cantidad || 1,
+        cupos: pedidoActivo.cantidad || 1,
+        codigoCompra: pedidoActivo.codigoCompra || null,
+        cargos: pedidoActivo.cargosConsola || null,
         rol: pedidoActivo.rol,
         tipoDte: tipoDteActual,
         nombre: nombre,

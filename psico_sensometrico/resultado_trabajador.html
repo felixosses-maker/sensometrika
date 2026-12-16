@@ -627,6 +627,21 @@
         }
       }
 
+      function resolverRutaMenuSegura(rawDestino, esB2B) {
+        const fallback = esB2B ? "menu_b2b.html" : "menu.html";
+        if (!rawDestino) return fallback;
+        const limpio = String(rawDestino).trim();
+        if (
+          limpio.startsWith("/") ||
+          limpio.startsWith("//") ||
+          /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(limpio) ||
+          limpio.includes("..")
+        ) {
+          return fallback;
+        }
+        return limpio;
+      }
+
       const logoImg = document.getElementById("logoSensometrikaImg");
       const rutasLogo = ["sensometrika.jpg", "../sensometrika.jpg", "../../sensometrika.jpg"];
       let idxLogo = 0;
@@ -644,6 +659,7 @@
       const cleanRutUrl = limpiarRut(rutUrl);
 
       const usrPsicoRaw = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"), null);
+      const sesPsicoRaw = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"), null);
       const cleanRutUsr = limpiarRut(usrPsicoRaw && usrPsicoRaw.rut);
 
       const usrCoincideConSesion = Boolean(
@@ -655,19 +671,27 @@
       );
       const usrPsico = usrCoincideConSesion ? usrPsicoRaw : null;
 
-      const sessionId =
+      const rawSessionId =
         sessionUrl ||
         (cleanRutUrl ? (localStorage.getItem(`sensometrika_active_session_${cleanRutUrl}`) || "") : "") ||
         (usrPsico && (usrPsico.session || usrPsico.sessionId)) ||
+        (sesPsicoRaw && (sesPsicoRaw.sessionId || sesPsicoRaw.session)) ||
         "";
 
       const rutParam =
         rutUrl ||
-        (sessionId ? (localStorage.getItem(`sensometrika_session_rut_${sessionId}`) || "") : "") ||
+        (rawSessionId ? (localStorage.getItem(`sensometrika_session_rut_${rawSessionId}`) || "") : "") ||
         (usrPsico && usrPsico.rut) ||
+        (sesPsicoRaw && (sesPsicoRaw.rut || (sesPsicoRaw.trabajador && sesPsicoRaw.trabajador.rut))) ||
         "";
 
       const cRut = limpiarRut(rutParam);
+      const sessionId = rawSessionId
+        ? (SyncCore && typeof SyncCore.normalizarSessionId === "function"
+            ? SyncCore.normalizarSessionId(rawSessionId, cRut)
+            : rawSessionId.replace(/^SESION_B2B_/, "SESION_PSICO_"))
+        : "";
+
       const modeEfectivo = (urlParams.get("mode") || (usrPsico && usrPsico.mode) || "b2b").trim();
       const planEfectivo = (urlParams.get("plan") || (usrPsico && usrPsico.plan) || "").trim();
       const ordenEfectiva = (urlParams.get("orden") || (usrPsico && usrPsico.orden) || "").trim();
@@ -683,9 +707,9 @@
       const runScope = `${cRut || "SINRUT"}_${planScope}_${sanitizarParteClave(sessionId || "SINSESION")}`;
 
       const tieneIdentificadorValido = Boolean(cRut && sessionId);
-      const baseKey = `smk_psicosensometrico_${cRut || "SINRUT"}_${sessionId || "SINSESION"}`;
+      const baseKey = `smk_psicosensometrico_${cRut}_${sessionId}`;
       const scopedKey = `smk_psicosensometrico_${runScope}`;
-      const claveResultado = `smk_psico_resultado_trabajador_${cRut || "SINRUT"}_${sessionId || "SINSESION"}`;
+      const claveResultado = `smk_psico_resultado_trabajador_${cRut}_${sessionId}`;
 
       let resumenSesion = tieneIdentificadorValido
         ? parseJsonSafe(localStorage.getItem(claveResultado), null)
@@ -694,7 +718,10 @@
       if (resumenSesion) {
         const resRut = limpiarRut(resumenSesion.rut);
         const resSession = String(resumenSesion.sessionId || resumenSesion.session || "").trim();
-        if ((sessionId && resSession && resSession !== sessionId) || (cRut && resRut && resRut !== cRut)) {
+        const resSessionNorm = resSession && SyncCore && typeof SyncCore.normalizarSessionId === "function"
+          ? SyncCore.normalizarSessionId(resSession, cRut)
+          : resSession;
+        if ((sessionId && resSessionNorm && resSessionNorm !== sessionId && resSession !== rawSessionId) || (cRut && resRut && resRut !== cRut)) {
           resumenSesion = null;
         }
       }
@@ -732,11 +759,21 @@
         urlParams.get("correo") ||
         "";
 
+      const sesionesClaves = Array.from(new Set([sessionId, rawSessionId].filter(Boolean)));
+
       function leerMapaRendidos() {
         if (!tieneIdentificadorValido) return {};
-        const a = parseJsonSafe(localStorage.getItem(`${scopedKey}_modulos_rendidos`), {});
-        const b = parseJsonSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`), {});
-        const combinado = { ...b, ...a };
+        const combinado = {};
+
+        for (const sKey of sesionesClaves) {
+          const bKey = `smk_psicosensometrico_${cRut}_${sKey}`;
+          const scKey = `smk_psicosensometrico_${cRut}_${planScope}_${sanitizarParteClave(sKey)}`;
+          Object.assign(
+            combinado,
+            parseJsonSafe(localStorage.getItem(`${bKey}_modulos_rendidos`), {}),
+            parseJsonSafe(localStorage.getItem(`${scKey}_modulos_rendidos`), {})
+          );
+        }
 
         const ids = [
           "reactimetro", "reactimetro_avanzado",
@@ -747,14 +784,18 @@
           "test_factores", "test"
         ];
         ids.forEach(id => {
-          const r1 = parseJsonSafe(localStorage.getItem(`${scopedKey}_modulo_${id}`), null);
-          const r2 = parseJsonSafe(localStorage.getItem(`${baseKey}_modulo_${id}`), null);
-          const r3 = parseJsonSafe(localStorage.getItem(`${scopedKey}_${id}`), null);
-          const r4 = parseJsonSafe(localStorage.getItem(`${baseKey}_${id}`), null);
-          const r5 = parseJsonSafe(localStorage.getItem(`sensometrika_${id}_${cRut}_${sessionId}`), null);
-          const obj = r1 || r2 || r3 || r4 || r5;
-          if (obj && (obj.completado === true || obj.estado === "completado" || obj.estado === "EJECUTADO")) {
-            combinado[id] = true;
+          for (const sKey of sesionesClaves) {
+            const bKey = `smk_psicosensometrico_${cRut}_${sKey}`;
+            const scKey = `smk_psicosensometrico_${cRut}_${planScope}_${sanitizarParteClave(sKey)}`;
+            const obj =
+              parseJsonSafe(localStorage.getItem(`${scKey}_modulo_${id}`), null) ||
+              parseJsonSafe(localStorage.getItem(`${bKey}_modulo_${id}`), null) ||
+              parseJsonSafe(localStorage.getItem(`${scKey}_${id}`), null) ||
+              parseJsonSafe(localStorage.getItem(`${bKey}_${id}`), null) ||
+              parseJsonSafe(localStorage.getItem(`sensometrika_${id}_${cRut}_${sKey}`), null);
+            if (obj && (obj.completado === true || obj.estado === "completado" || obj.estado === "EJECUTADO")) {
+              combinado[id] = true;
+            }
           }
         });
         return combinado;
@@ -765,14 +806,18 @@
       function leerMetricaModulo(sufijos) {
         if (!tieneIdentificadorValido) return null;
         for (const suf of sufijos) {
-          const valScoped = parseJsonSafe(localStorage.getItem(`${scopedKey}_${suf}`), null)
-            || parseJsonSafe(localStorage.getItem(`${scopedKey}_modulo_${suf}`), null);
-          if (valScoped && typeof valScoped === "object") return valScoped;
+          for (const sKey of sesionesClaves) {
+            const bKey = `smk_psicosensometrico_${cRut}_${sKey}`;
+            const scKey = `smk_psicosensometrico_${cRut}_${planScope}_${sanitizarParteClave(sKey)}`;
+            const valScoped = parseJsonSafe(localStorage.getItem(`${scKey}_${suf}`), null)
+              || parseJsonSafe(localStorage.getItem(`${scKey}_modulo_${suf}`), null);
+            if (valScoped && typeof valScoped === "object") return valScoped;
 
-          const valBase = parseJsonSafe(localStorage.getItem(`${baseKey}_${suf}`), null)
-            || parseJsonSafe(localStorage.getItem(`${baseKey}_modulo_${suf}`), null)
-            || parseJsonSafe(localStorage.getItem(`sensometrika_${suf}_${cRut}_${sessionId}`), null);
-          if (valBase && typeof valBase === "object") return valBase;
+            const valBase = parseJsonSafe(localStorage.getItem(`${bKey}_${suf}`), null)
+              || parseJsonSafe(localStorage.getItem(`${bKey}_modulo_${suf}`), null)
+              || parseJsonSafe(localStorage.getItem(`sensometrika_${suf}_${cRut}_${sKey}`), null);
+            if (valBase && typeof valBase === "object") return valBase;
+          }
         }
         return null;
       }
@@ -783,6 +828,16 @@
       const mVigilancia = leerMetricaModulo(["vigilancia", "pvt", "fatiga"]);
       const mCargaDual = leerMetricaModulo(["carga_dual", "cargadual"]);
       const mTest = leerMetricaModulo(["test_factores", "test"]);
+
+      const modulosPrevios = resumenSesion && resumenSesion.resumenDesempeno && Array.isArray(resumenSesion.resumenDesempeno.modulos)
+        ? resumenSesion.resumenDesempeno.modulos
+        : null;
+
+      function estadoPrevioDeModulo(codigo) {
+        if (!modulosPrevios) return null;
+        const found = modulosPrevios.find(m => m && m.codigo === codigo);
+        return found ? found.estado : null;
+      }
 
       function construirModulosDesdeSesion() {
         const latReact = mReact && (mReact.promedioMs ?? mReact.promedio ?? mReact.promedioTiempo);
@@ -797,12 +852,21 @@
         const latPvt = mVigilancia && (mVigilancia.promedioMs ?? mVigilancia.latenciaMedia ?? mVigilancia.promedioTiempo ?? mVigilancia.promedio);
         const lapsosPvt = mVigilancia && (mVigilancia.lapsos ?? 0);
 
+        const estadoPrevioVig = estadoPrevioDeModulo("VIGILANCIA");
+        const vigilanciaSolicitada = Boolean(
+          modulosRendidosMap.vigilancia ||
+          modulosRendidosMap.pvt ||
+          mVigilancia ||
+          estadoPrevioVig === "PENDIENTE" ||
+          estadoPrevioVig === "EJECUTADO"
+        );
+
         const catalogo = [
           {
             codigo: "REACTIMETRO",
             nombre: "Tiempo de Reacción y Frenado",
             ejecutado: Boolean(modulosRendidosMap.reactimetro || modulosRendidosMap.reactimetro_avanzado || mReact),
-            solicitado: true,
+            solicitado: estadoPrevioDeModulo("REACTIMETRO") !== "NO_CORRESPONDE_PERFIL",
             resumenEjecutado: latReact != null
               ? `Tiempo promedio: ${Math.round(Number(latReact))} ms${antReact ? ` · ${antReact} anticipación(es)` : " · Sin anticipaciones"}`
               : "Prueba de respuesta ante estímulos completada.",
@@ -814,7 +878,7 @@
             codigo: "PALANCAS",
             nombre: "Coordinación Bimanual (Palancas)",
             ejecutado: Boolean(modulosRendidosMap.palancas || modulosRendidosMap.palancas_bimanual || mPalancas),
-            solicitado: true,
+            solicitado: estadoPrevioDeModulo("PALANCAS") !== "NO_CORRESPONDE_PERFIL",
             resumenEjecutado: precPal != null
               ? `Precisión de trayectoria: ${Math.round(Number(precPal))}% · ${rocesPal} contacto(s) de borde`
               : "Prueba de coordinación bimanual completada.",
@@ -826,7 +890,7 @@
             codigo: "PUNTEO",
             nombre: "Coordinación Visomotriz (Punteo)",
             ejecutado: Boolean(modulosRendidosMap.punteo || mPunteo),
-            solicitado: true,
+            solicitado: estadoPrevioDeModulo("PUNTEO") !== "NO_CORRESPONDE_PERFIL",
             resumenEjecutado: precPunt != null
               ? `Efectividad: ${Math.round(Number(precPunt))}%${aciertosPunt !== null ? ` (${aciertosPunt} aciertos)` : ""}`
               : "Prueba de seguimiento y punteo completada.",
@@ -836,7 +900,7 @@
             codigo: "VIGILANCIA",
             nombre: "Atención Sostenida y Vigilancia (PVT)",
             ejecutado: Boolean(modulosRendidosMap.vigilancia || modulosRendidosMap.pvt || mVigilancia),
-            solicitado: Boolean(modulosRendidosMap.vigilancia || modulosRendidosMap.pvt || mVigilancia),
+            solicitado: vigilanciaSolicitada,
             resumenEjecutado: latPvt != null
               ? `Latencia media: ${Math.round(Number(latPvt))} ms · ${lapsosPvt} lapso(s) (> 500 ms)`
               : "Prueba de vigilancia y atención sostenida completada.",
@@ -846,22 +910,22 @@
           }
         ];
 
-        if (modulosRendidosMap.carga_dual || modulosRendidosMap.cargadual || mCargaDual) {
+        if (modulosRendidosMap.carga_dual || modulosRendidosMap.cargadual || mCargaDual || estadoPrevioDeModulo("CARGA_DUAL")) {
           catalogo.push({
             codigo: "CARGA_DUAL",
             nombre: "Atención Dividida (Carga Dual)",
-            ejecutado: true,
+            ejecutado: Boolean(modulosRendidosMap.carga_dual || modulosRendidosMap.cargadual || mCargaDual),
             solicitado: true,
             resumenEjecutado: "Prueba de atención simultánea completada.",
             focoSugerido: "Priorizar la tarea principal de conducción ante estímulos secundarios."
           });
         }
 
-        if (modulosRendidosMap.test_factores || modulosRendidosMap.test || mTest) {
+        if (modulosRendidosMap.test_factores || modulosRendidosMap.test || mTest || estadoPrevioDeModulo("TEST_FACTORES")) {
           catalogo.push({
             codigo: "TEST_FACTORES",
             nombre: "Factores Humanos y Conducta",
-            ejecutado: true,
+            ejecutado: Boolean(modulosRendidosMap.test_factores || modulosRendidosMap.test || mTest),
             solicitado: true,
             resumenEjecutado: "Cuestionario de conducta preventiva y factores del cargo completado.",
             focoSugerido: "Sostener el apego a protocolos operativos y la autoevaluación de fatiga."
@@ -891,9 +955,6 @@
         });
       }
 
-      const modulosPrevios = resumenSesion && resumenSesion.resumenDesempeno && Array.isArray(resumenSesion.resumenDesempeno.modulos)
-        ? resumenSesion.resumenDesempeno.modulos
-        : null;
       const modulosFinales = construirModulosDesdeSesion();
       const tieneMetricasNuevas = Boolean(mReact || mPalancas || mPunteo || mVigilancia || mCargaDual || mTest);
       const listaModulosAmostrar = (!tieneMetricasNuevas && modulosPrevios && modulosPrevios.length > 0)
@@ -1003,7 +1064,21 @@
         }
       };
 
+      let huellaIntegridad = "SMK-RES-SIN-SESION";
       if (tieneIdentificadorValido && ejecutadosList.length > 0) {
+        const rawHuella = JSON.stringify({
+          sessionId,
+          rut: rutFormateado,
+          estadoBateria,
+          modulos: ejecutadosList.map(m => `${m.codigo}:${m.estado}`)
+        });
+        let h = 0x811c9dc5;
+        for (let i = 0; i < rawHuella.length; i++) {
+          h ^= rawHuella.charCodeAt(i);
+          h = Math.imul(h, 0x01000193);
+        }
+        huellaIntegridad = `SMK-RES-${(h >>> 0).toString(16).padStart(8, "0").toUpperCase()}`;
+
         try {
           localStorage.setItem(claveResultado, JSON.stringify(jsonTrabajadorLimpio));
           localStorage.setItem("smk_psico_ultimo_informe", JSON.stringify({
@@ -1055,7 +1130,7 @@
                 sesion_cerrada: informeListo,
                 modulos_completados: ejecutadosList.length
               },
-              integrity_hash: "SHA256_RESUMEN_TRABAJADOR_OK",
+              integrity_hash: huellaIntegridad,
               is_valid_test: true
             }).catch(() => {});
           }
@@ -1155,7 +1230,13 @@
             localStorage.setItem(`${scopedKey}_post_informe`, "true");
           } catch (_e) {}
         }
-        window.location.href = `menu_b2b.html?${paramsMenu.toString()}`;
+
+        const destinoMenu = resolverRutaMenuSegura(
+          paramsMenu.get("returnMenu"),
+          modeEfectivo.toLowerCase() === "b2b"
+        );
+        paramsMenu.delete("returnMenu");
+        window.location.href = `${destinoMenu}?${paramsMenu.toString()}`;
       });
 
       const modalSalida = document.getElementById("modalSalida");
@@ -1169,11 +1250,11 @@
           if (cRut) {
             localStorage.removeItem(`sensometrika_active_session_${cRut}`);
           }
-          if (sessionId) {
-            localStorage.removeItem(`sensometrika_session_rut_${sessionId}`);
+          for (const sKey of sesionesClaves) {
+            localStorage.removeItem(`sensometrika_session_rut_${sKey}`);
           }
           const sesPsico = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"), null);
-          if (sesPsico && (!sessionId || sesPsico.session === sessionId || sesPsico.sessionId === sessionId)) {
+          if (sesPsico && (!sessionId || sesPsico.session === sessionId || sesPsico.sessionId === sessionId || sesPsico.sessionId === rawSessionId)) {
             sesPsico.cerrada = true;
             sesPsico.informeListo = informeListo;
             localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesPsico));
