@@ -1423,7 +1423,7 @@
 
       function obtenerDetalleProgresoTrabajadorPsico(item) {
         const cRut = limpiarRut(item.rut);
-        const sId = item.sessionId;
+        const sId = String(item.sessionId || "").trim();
         const modulosDetectadosSet = new Set();
 
         if (sId) {
@@ -1463,10 +1463,8 @@
         }
 
         const infLista = parseSafe(localStorage.getItem("smk_psico_informes_empresa"), []);
-        const infReg = Array.isArray(infLista)
-          ? infLista.find(function (x) {
-              return x && ((sId && x.sessionId === sId) || (cRut && limpiarRut(x.rut) === cRut));
-            })
+        const infReg = (sId && Array.isArray(infLista))
+          ? infLista.find(function (x) { return x && x.sessionId === sId; })
           : null;
         const resumenSes = sId ? parseSafe(localStorage.getItem(`smk_psico_dashboard_resumen_${sId}`), null) : null;
         const sesionGuardada = sId ? parseSafe(localStorage.getItem(`smk_psico_sesion_${sId}`), null) : null;
@@ -1488,63 +1486,75 @@
         );
 
         const bateriaCompleta = Boolean(
-          (infReg && infReg.bateriaCompleta === true) ||
-          (resumenSes && resumenSes.bateriaCompleta === true) ||
-          (totalEsperado > 0 && modulosCount >= totalEsperado && modulosCount > 0)
-        );
-
-        const informeListo = Boolean(
-          item.estado === "EJECUTADO" ||
-          item.informeListo === true ||
-          bateriaCompleta ||
-          (infReg && (infReg.informeDisponible === true || infReg.enviadoEncargado === true)) ||
-          (sesionGuardada && (sesionGuardada.estado === "EJECUTADO" || sesionGuardada.informeEmitido)) ||
-          (remoto && (remoto.dictamen || remoto.folio || remoto.modulosCount > 0))
-        );
-
-        const verificado = Boolean(
-          (sId && localStorage.getItem(`smk_psico_${cRut}_${sId}_verificado`)) ||
-          (sId && localStorage.getItem(`sensometrika_psico_foto_${cRut}_${sId}`)) ||
-          (sId && localStorage.getItem(`sensometrika_psico_firma_${cRut}_${sId}`)) ||
-          (remoto && (remoto.verificadoRemoto || remoto.eventosCount > 0))
-        );
-
-        let estado = item.estado || "RECIBIDO";
-        if (informeListo) {
-          estado = "EJECUTADO";
-        } else if (verificado || modulosCount > 0) {
-          estado = "EN_EJECUCION";
-        }
-
-        const dictamen =
-          (infReg && (infReg.veredicto || infReg.estado)) ||
-          (resumenSes && resumenSes.estado) ||
-          (sesionGuardada && sesionGuardada.veredicto) ||
-          (remoto && remoto.dictamen) ||
-          item.ultimoDictamen ||
-          (informeListo ? "REGISTRADO" : null);
-
-        const folio =
-          (infReg && infReg.folio) ||
-          (sesionGuardada && sesionGuardada.folio) ||
-          (remoto && remoto.folio) ||
-          item.ultimoFolio ||
-          null;
-
-        const indicePct =
-          (infReg && typeof infReg.indiceIntegrado === "number")
-            ? infReg.indiceIntegrado
-            : (remoto && typeof remoto.indicePct === "number" ? remoto.indicePct : null);
-
-        const alertaConsistencia = Boolean(
-          (remoto && remoto.alertaConsistencia) ||
-          (resumenSes && resumenSes.alertaConsistencia)
+          modulosCount > 0 && (
+            (infReg && infReg.bateriaCompleta === true) ||
+            (resumenSes && resumenSes.bateriaCompleta === true) ||
+            (totalEsperado > 0 && modulosCount >= totalEsperado)
+          )
         );
 
         const sesionCerrada = Boolean(
           (sId && localStorage.getItem(`smk_psico_${sId}_cerrada`) === "true") ||
           (sId && cRut && localStorage.getItem(`smk_psico_${cRut}_${sId}_cerrada`) === "true") ||
           (remoto && remoto.sesionCerrada)
+        );
+
+        const informeListo = Boolean(
+          modulosCount > 0 && (
+            bateriaCompleta ||
+            sesionCerrada ||
+            (infReg && (infReg.informeDisponible === true || infReg.enviadoEncargado === true)) ||
+            (sesionGuardada && (sesionGuardada.estado === "EJECUTADO" || sesionGuardada.informeEmitido)) ||
+            (remoto && (remoto.dictamen || remoto.folio))
+          )
+        );
+
+        const verificado = Boolean(
+          (sId && cRut && localStorage.getItem(`smk_psico_${cRut}_${sId}_verificado`) === "true") ||
+          (sId && cRut && localStorage.getItem(`sensometrika_psico_foto_${cRut}_${sId}`)) ||
+          (sId && cRut && localStorage.getItem(`sensometrika_psico_firma_${cRut}_${sId}`)) ||
+          (remoto && remoto.verificadoRemoto)
+        );
+
+        let estado = "RECIBIDO";
+        if (informeListo) {
+          estado = "EJECUTADO";
+        } else if (verificado || modulosCount > 0) {
+          estado = "EN_EJECUCION";
+        }
+
+        const dictamen = informeListo
+          ? (
+              (infReg && (infReg.veredicto || infReg.estado)) ||
+              (resumenSes && resumenSes.estado) ||
+              (sesionGuardada && sesionGuardada.veredicto) ||
+              (remoto && remoto.dictamen) ||
+              "REGISTRADO"
+            )
+          : null;
+
+        const folio = (modulosCount > 0 || informeListo)
+          ? (
+              (infReg && infReg.folio) ||
+              (sesionGuardada && sesionGuardada.folio) ||
+              (remoto && remoto.folio) ||
+              null
+            )
+          : null;
+
+        const indicePct = modulosCount > 0
+          ? (
+              (infReg && typeof infReg.indiceIntegrado === "number")
+                ? infReg.indiceIntegrado
+                : (remoto && typeof remoto.indicePct === "number" ? remoto.indicePct : null)
+            )
+          : null;
+
+        const alertaConsistencia = Boolean(
+          modulosCount > 0 && (
+            (remoto && remoto.alertaConsistencia) ||
+            (resumenSes && resumenSes.alertaConsistencia)
+          )
         );
 
         return {
@@ -1575,59 +1585,6 @@
           await new Promise(function (r) { setTimeout(r, 120); });
         }
         return null;
-      }
-
-      function fusionarEmisionesRemotasEnNominaPsico(filas) {
-        if (!Array.isArray(filas) || filas.length === 0) return;
-
-        const empresaActualNorm = String(empresaDataPsico.empresa || "").trim().toLowerCase();
-        const compraDefault = (empresaDataPsico.comprasLotes && empresaDataPsico.comprasLotes[0] && empresaDataPsico.comprasLotes[0].codigoCompra) || "";
-
-        filas.forEach(function (f) {
-          const modCode = String(f.module_code || "").toUpperCase();
-          if (modCode !== "PSICO_ENLACE_TRABAJADOR_EMITIDO") return;
-
-          const m = f.metrics || {};
-          const rutEmpFila = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
-          const empFilaNorm = String(f.company_id || "").trim().toLowerCase();
-
-          const coincideEmpresa =
-            (!rutEmpresaLimpio && !empresaActualNorm) ||
-            (rutEmpresaLimpio && rutEmpFila && rutEmpFila === rutEmpresaLimpio) ||
-            (empresaActualNorm && empFilaNorm && empFilaNorm === empresaActualNorm);
-
-          if (!coincideEmpresa) return;
-
-          const rutRaw = f.evaluated_rut || m.trabajador_rut || "";
-          const cRut = limpiarRut(rutRaw);
-          if (!cRut) return;
-
-          const sessionId = String(m.session_trabajador || m.session || `SESION_PSICO_${cRut}_REMOTO`);
-          const yaExiste = nominaPsico.some(function (r) {
-            return r.sessionId === sessionId || (m.token_trabajador && r.token === m.token_trabajador);
-          });
-
-          if (!yaExiste) {
-            const nuevoRemoto = {
-              id: f.id || Date.now(),
-              nombre: f.evaluated_name || m.trabajador_nombre || "Trabajador Evaluado",
-              rut: formatearRutChileno(rutRaw) || rutRaw,
-              correo: m.trabajador_correo || empresaDataPsico.correoApr || "",
-              fono: m.telefono || "",
-              cargo: m.cargo || "Perfil Psicosensométrico",
-              rutEmpresa: formatearRutChileno(rutEmpFila || empresaDataPsico.rutEmpresa) || empresaDataPsico.rutEmpresa || "",
-              codigoCompra: extraerCodigoCompra(m, compraDefault),
-              token: m.token_trabajador || `SMK-PS-${cRut.slice(0, 6)}-REM`,
-              sessionId: sessionId,
-              fechaEnvio: f.created_at ? new Date(f.created_at).toLocaleString("es-CL", { hour12: false }) : new Date().toLocaleString("es-CL", { hour12: false }),
-              estado: "RECIBIDO",
-              correoEstado: m.correo_enviado ? "ENVIADO" : "REINTENTAR",
-              correoRef: m.correo_enviado ? "OK" : ""
-            };
-            nuevoRemoto.urlAcceso = construirLinkTrabajadorPsico(nuevoRemoto);
-            nominaPsico.push(nuevoRemoto);
-          }
-        });
       }
 
       async function hidratarResultadosTiempoRealDesdeSupabasePsico() {
@@ -1663,19 +1620,22 @@
             pillEl.textContent = "● En Vivo · Multi-Terminal Conectado";
           }
 
-          fusionarEmisionesRemotasEnNominaPsico(filas);
-
           const mapa = {};
           obtenerNominaEmpresaPsico().forEach(function (item) {
             const cRut = limpiarRut(item.rut);
-            if (!cRut) return;
+            const sId = String(item.sessionId || "").trim();
+            const tok = String(item.token || "").trim();
+            if (!cRut || !sId) return;
 
             const coinciden = filas.filter(function (f) {
+              const modCode = String(f.module_code || "").toUpperCase();
+              if (modCode === "PSICO_ENLACE_TRABAJADOR_EMITIDO") return false;
               const fRut = limpiarRut(f.evaluated_rut);
               if (fRut !== cRut) return false;
               const m = f.metrics || {};
-              const rSes = String(m.session_trabajador || m.session_id || m.session || "");
-              return !rSes || rSes === item.sessionId;
+              const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
+              const rTok = String(m.token_trabajador || m.token || "").trim();
+              return (rSes && rSes === sId) || (tok && rTok === tok);
             });
 
             if (coinciden.length > 0) {
@@ -2079,7 +2039,7 @@
             <div class="resumen-progreso">
               <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.indicePct === "number" ? " · Índice: <strong>" + det.indicePct + "%</strong>" : ""}</span>
               ${det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
-              ${det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.informeListo ? "Informe disponible" : "En seguimiento") + "</span>"}
+              ${det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.informeListo ? "Informe disponible" : "Sin evaluación iniciada") + "</span>"}
               ${alertaTexto}
             </div>
           `;
@@ -2222,6 +2182,7 @@
           sessionId: tokenData.sessionId,
           fechaEnvio: fechaStr,
           estado: "RECIBIDO",
+          informeListo: false,
           correoEstado: "PENDIENTE",
           correoRef: ""
         };
