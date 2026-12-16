@@ -892,6 +892,36 @@
         return def;
       }
 
+      function buscarInformeLocalPorSesion(sId, folioCand, cRut) {
+        const ultimoInf = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
+        if (
+          ultimoInf &&
+          (
+            (sId && ultimoInf.sessionId === sId) ||
+            (folioCand && ultimoInf.folio === folioCand) ||
+            (cRut && limpiarRut(ultimoInf.rut) === cRut && !sId)
+          )
+        ) {
+          return ultimoInf;
+        }
+
+        if (folioCand) {
+          const porFolio = parseSafe(localStorage.getItem(`smk_psico_informe_${folioCand}`), null);
+          if (porFolio) return porFolio;
+        }
+
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k || k.indexOf("smk_psico_informe_") !== 0) continue;
+          const obj = parseSafe(localStorage.getItem(k), null);
+          if (!obj) continue;
+          if ((sId && obj.sessionId === sId) || (folioCand && obj.folio === folioCand)) {
+            return obj;
+          }
+        }
+        return null;
+      }
+
       const ConsolaPsicoTokenEngine = (function () {
         function purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia) {
           const sesAnt = String(sesionPrevia || "").trim();
@@ -1334,6 +1364,8 @@
 
       function construirLinkInformePsico(item, det) {
         const base = obtenerBaseUrlCarpeta();
+        const infLocal = buscarInformeLocalPorSesion(item.sessionId, (det && det.folio) || item.ultimoFolio, limpiarRut(item.rut));
+        const folioFinal = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || "";
         const params = new URLSearchParams({
           env: "psicosensometrico",
           mode: "b2b",
@@ -1349,16 +1381,18 @@
           codigoCompra: item.codigoCompra || "",
           correo_apr: empresaDataPsico.correoApr || ""
         });
+        if (folioFinal) params.set("folio", folioFinal);
         if (det && (det.sesionCerrada || det.informeListo)) {
           params.set("cerrada", "1");
+          params.set("postInforme", "1");
         }
         return `${base}informe.html?${params.toString()}`;
       }
 
       function construirLinkValidacionPsico(item, det) {
         const base = obtenerBaseUrlCarpeta();
-        const infLocal = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
-        const folio = (det && det.folio) || (infLocal && infLocal.sessionId === item.sessionId && infLocal.folio) || item.ultimoFolio || item.token;
+        const infLocal = buscarInformeLocalPorSesion(item.sessionId, (det && det.folio) || item.ultimoFolio, limpiarRut(item.rut));
+        const folio = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || item.token;
         const params = new URLSearchParams({
           folio: folio,
           session: item.sessionId,
@@ -1369,8 +1403,8 @@
           rutEmpresa: item.rutEmpresa || empresaDataPsico.rutEmpresa || "",
           codigoCompra: item.codigoCompra || "",
           correo_apr: empresaDataPsico.correoApr || "",
-          estado: (det && det.dictamen) || (infLocal && infLocal.sessionId === item.sessionId && infLocal.estado) || "APROBADO",
-          vigenciaDias: "365"
+          estado: (det && det.dictamen) || (infLocal && infLocal.estado) || "APROBADO",
+          vigenciaDias: String((infLocal && infLocal.vigenciaDias) || 365)
         });
         return `${base}validar.html?${params.toString()}`;
       }
@@ -1463,9 +1497,11 @@
         }
 
         const infLista = parseSafe(localStorage.getItem("smk_psico_informes_empresa"), []);
-        const infReg = (sId && Array.isArray(infLista))
+        const infRegLista = (sId && Array.isArray(infLista))
           ? infLista.find(function (x) { return x && x.sessionId === sId; })
           : null;
+        const infLocalCanonico = buscarInformeLocalPorSesion(sId, item.ultimoFolio, cRut);
+        const infReg = Object.assign({}, infLocalCanonico || {}, infRegLista || {});
         const resumenSes = sId ? parseSafe(localStorage.getItem(`smk_psico_dashboard_resumen_${sId}`), null) : null;
         const sesionGuardada = sId ? parseSafe(localStorage.getItem(`smk_psico_sesion_${sId}`), null) : null;
         const remoto = telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)] || null;
@@ -1477,7 +1513,10 @@
         const modulosCount = Math.max(
           modulosDetectadosSet.size,
           modulosResumen,
-          remoto ? remoto.modulosCount : 0
+          remoto ? remoto.modulosCount : 0,
+          (infLocalCanonico && Array.isArray(infLocalCanonico.modulos))
+            ? infLocalCanonico.modulos.filter(function (m) { return m && m.estado !== "PENDIENTE"; }).length
+            : 0
         );
 
         const totalEsperado = Math.max(
@@ -1496,17 +1535,19 @@
         const sesionCerrada = Boolean(
           (sId && localStorage.getItem(`smk_psico_${sId}_cerrada`) === "true") ||
           (sId && cRut && localStorage.getItem(`smk_psico_${cRut}_${sId}_cerrada`) === "true") ||
+          (sId && cRut && localStorage.getItem(`smk_psicosensometrico_${cRut}_${sId}_post_informe`) === "true") ||
           (remoto && remoto.sesionCerrada)
         );
 
         const informeListo = Boolean(
-          modulosCount > 0 && (
+          (infLocalCanonico && infLocalCanonico.informeListo === true) ||
+          (modulosCount > 0 && (
             bateriaCompleta ||
             sesionCerrada ||
-            (infReg && (infReg.informeDisponible === true || infReg.enviadoEncargado === true)) ||
+            (infReg && (infReg.informeDisponible === true || infReg.enviadoEncargado === true || infReg.informeListo === true)) ||
             (sesionGuardada && (sesionGuardada.estado === "EJECUTADO" || sesionGuardada.informeEmitido)) ||
             (remoto && (remoto.dictamen || remoto.folio))
-          )
+          ))
         );
 
         const verificado = Boolean(
@@ -1525,7 +1566,8 @@
 
         const dictamen = informeListo
           ? (
-              (infReg && (infReg.veredicto || infReg.estado)) ||
+              (infLocalCanonico && (infLocalCanonico.dictamen || infLocalCanonico.estado)) ||
+              (infReg && (infReg.veredicto || infReg.estado || infReg.dictamen)) ||
               (resumenSes && resumenSes.estado) ||
               (sesionGuardada && sesionGuardada.veredicto) ||
               (remoto && remoto.dictamen) ||
@@ -1535,6 +1577,7 @@
 
         const folio = (modulosCount > 0 || informeListo)
           ? (
+              (infLocalCanonico && infLocalCanonico.folio) ||
               (infReg && infReg.folio) ||
               (sesionGuardada && sesionGuardada.folio) ||
               (remoto && remoto.folio) ||
@@ -1544,9 +1587,11 @@
 
         const indicePct = modulosCount > 0
           ? (
-              (infReg && typeof infReg.indiceIntegrado === "number")
-                ? infReg.indiceIntegrado
-                : (remoto && typeof remoto.indicePct === "number" ? remoto.indicePct : null)
+              (infLocalCanonico && typeof infLocalCanonico.aptitudPct === "number")
+                ? infLocalCanonico.aptitudPct
+                : ((infReg && typeof infReg.indiceIntegrado === "number")
+                  ? infReg.indiceIntegrado
+                  : (remoto && typeof remoto.indicePct === "number" ? remoto.indicePct : null))
             )
           : null;
 
@@ -1653,7 +1698,7 @@
                 if (f.is_valid_test === false || m.alerta_consistencia === true) {
                   alertaConsistencia = true;
                 }
-                if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true) {
+                if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true || m.informe_generado === true) {
                   sesionCerrada = true;
                 }
                 if (modCode.indexOf("VERIFIC") !== -1 || modCode.indexOf("BIOMETR") !== -1) {
@@ -1670,11 +1715,12 @@
                 if (modCode.indexOf("TEST") !== -1 || modCode.indexOf("CARGO") !== -1) {
                   modulosDetectados.add("test_cargo");
                 }
-                if (modCode.indexOf("INFORME_PSICO") !== -1 || modCode.indexOf("ENCARGADO") !== -1) {
+                if (modCode.indexOf("INFORME_PSICO") !== -1 || modCode.indexOf("ENCARGADO") !== -1 || modCode.indexOf("INFORME_PERICIAL") !== -1) {
                   modulosDetectados.add("informe");
                   if (m.veredicto || m.dictamen) dictamen = m.veredicto || m.dictamen;
                   if (m.folio) folio = m.folio;
-                  if (typeof m.indice_integrado === "number") indicePct = m.indice_integrado;
+                  if (typeof m.indice_aptitud_evaluacion === "number") indicePct = m.indice_aptitud_evaluacion;
+                  else if (typeof m.indice_integrado === "number") indicePct = m.indice_integrado;
                 }
               });
 
@@ -1826,11 +1872,23 @@
       }
 
       async function dispararInformeAutomaticoPsicoSiCorresponde(item, det) {
-        const flagKey = `smk_psico_auto_informe_enviado_${item.sessionId}`;
-        if (localStorage.getItem(flagKey) === "true") return;
+        const infLocal = buscarInformeLocalPorSesion(item.sessionId, det && det.folio, limpiarRut(item.rut));
+        const folioFinal = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || item.token;
+        const flagKey = `smk_psico_enviado_correo_${folioFinal}`;
+        const autoFlagKey = `smk_psico_auto_informe_enviado_${item.sessionId}`;
+        if (localStorage.getItem(flagKey) === "true" || localStorage.getItem(autoFlagKey) === "true") return;
 
+        localStorage.setItem(autoFlagKey, "true");
         localStorage.setItem(flagKey, "true");
+
         const urlInforme = construirLinkInformePsico(item, det);
+        const urlValidar = construirLinkValidacionPsico(item, det);
+        const dictamenFinal = (det && det.dictamen) || (infLocal && infLocal.dictamen) || "PASE PSICOSENSOMÉTRICO EVALUADO Y REGISTRADO";
+        const aptitudFinal = (infLocal && typeof infLocal.aptitudPct === "number")
+          ? infLocal.aptitudPct
+          : (typeof det.indicePct === "number" ? det.indicePct : null);
+        const riesgoFinal = (infLocal && typeof infLocal.riesgoPct === "number") ? infLocal.riesgoPct : null;
+        const vencimientoFinal = (infLocal && (infLocal.fechaVencimiento || infLocal.venceFecha)) || "";
 
         try {
           const resp = await fetch(ENDPOINT_CORREO, {
@@ -1838,17 +1896,30 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               tipo: "psico_dictamen_apr",
+              rama: "psico_sensometrico",
+              env: "psicosensometrico",
               from: REMITENTE_OFICIAL,
               bcc: "contacto@sensometrika.com",
               replyTo: "contacto@sensometrika.com",
               to: empresaDataPsico.correoApr,
               emailDestino: empresaDataPsico.correoApr,
+              correo_apr: empresaDataPsico.correoApr,
               nombreTrabajador: item.nombre,
               rutTrabajador: item.rut,
               cargo: item.cargo,
               empresa: empresaDataPsico.empresa,
+              rutEmpresa: item.rutEmpresa || empresaDataPsico.rutEmpresa || "",
+              sessionId: item.sessionId,
+              folio: folioFinal,
+              dictamen: dictamenFinal,
+              pctAptitudFinal: aptitudFinal,
+              pctRiesgoFinal: riesgoFinal,
+              fechaVencimiento: vencimientoFinal,
               enlace: urlInforme,
-              subject: `Informe Psicosensométrico · ${item.nombre} (${item.rut})`
+              linkInforme: urlInforme,
+              enlaceInforme: urlInforme,
+              urlValidacion: urlValidar,
+              subject: `Informe Psicosensométrico ${folioFinal} · ${item.nombre} (${empresaDataPsico.empresa})`
             })
           });
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -2037,7 +2108,7 @@
 
           const progresoHtml = `
             <div class="resumen-progreso">
-              <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.indicePct === "number" ? " · Índice: <strong>" + det.indicePct + "%</strong>" : ""}</span>
+              <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.indicePct === "number" ? " · Aptitud: <strong>" + det.indicePct + "%</strong>" : ""}</span>
               ${det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
               ${det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.informeListo ? "Informe disponible" : "Sin evaluación iniciada") + "</span>"}
               ${alertaTexto}

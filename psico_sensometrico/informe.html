@@ -623,7 +623,6 @@
       min-width: 0;
     }
 
-    /* Marco blanco sólido de alto contraste para lectura rápida en cámara */
     .qr-box {
       width: 132px;
       height: 132px;
@@ -977,7 +976,6 @@
           ? (cleanRutUrl ? `SESION_PSICO_${cleanRutUrl}_LOCAL` : "SESION_PSICO_LOCAL")
           : rawSessionInicial.replace(/^SESION_B2B_/, "SESION_PSICO_"));
 
-      // Leer snapshot canónico local y remoto para mantener identidad entre PC y celular
       let informeCanonico = SyncCore && typeof SyncCore.leerInformeCanonico === "function"
         ? SyncCore.leerInformeCanonico({ sessionId: sessionIdInicial, folio: folioUrl, rut: cleanRutUrl })
         : null;
@@ -2236,7 +2234,6 @@
         ? (hdvPendienteBloqueo ? "HASH DE INTEGRIDAD: BLOQUEADO (HDV PENDIENTE)" : "HASH DE INTEGRIDAD: PENDIENTE DE FINALIZAR EVALUACIÓN")
         : `HASH DE INTEGRIDAD: ${hashHex}`;
 
-      // URL corta y limpia para el QR: solo folio, session y rut (alta legibilidad en cámara)
       const qrUrl = (SyncCore && typeof SyncCore.construirUrlValidacion === "function")
         ? SyncCore.construirUrlValidacion({ folio, sessionId, rut })
         : (() => {
@@ -2247,6 +2244,24 @@
             if (cleanRut) u.searchParams.set("rut", rut);
             return u.toString();
           })();
+
+      const urlInformeDirecto = (() => {
+        const u = new URL("informe.html", window.location.href);
+        u.search = "";
+        u.searchParams.set("env", "psicosensometrico");
+        u.searchParams.set("mode", modeParam || "b2b");
+        u.searchParams.set("rama", "psico_sensometrico");
+        u.searchParams.set("session", sessionId);
+        u.searchParams.set("folio", folio);
+        if (cleanRut) u.searchParams.set("rut", rut);
+        if (nombre && nombre !== "Evaluado No Especificado") u.searchParams.set("nombre", nombre);
+        if (cargo) u.searchParams.set("cargo", cargo);
+        if (empresa) u.searchParams.set("empresa", empresa);
+        if (correoEncargado) u.searchParams.set("correo_apr", correoEncargado);
+        u.searchParams.set("cerrada", "1");
+        u.searchParams.set("postInforme", "1");
+        return u.toString();
+      })();
 
       document.getElementById("lblUrlQr").textContent = !informeFinalizadoYListo
         ? (hdvPendienteBloqueo ? "No emitido hasta subir archivo HDV y finalizar proceso" : "No emitido hasta finalizar toda la evaluación")
@@ -2302,13 +2317,14 @@
           hashIntegridad: hashHex,
           hash: hashHex,
           urlValidacion: qrUrl,
+          linkInforme: urlInformeDirecto,
           fechaEmision: fechasVig.fechaEmisionStr,
           modulos: listaModulos.map((m) => ({
             nombre: m.nombre,
             metrica: m.principal,
             precision: m.estabilidad,
             errores: m.errores,
-            estado: m.alerta ? "OBSERVADO" : "EJECUTADO"
+            estado: m.noAplicaPerfil ? "NO_APLICA" : (!m.completado ? "PENDIENTE" : (m.alerta ? "OBSERVADO" : "EJECUTADO"))
           }))
         };
 
@@ -2451,14 +2467,14 @@
             }
 
             const claveEnvio = `smk_psico_enviado_correo_${folio}`;
-            const asuntoPsico = `Pase Psicosensométrico · ${nombre} (${rut}) · Folio ${folio}`;
+            const asuntoPsico = `Informe Psicosensométrico ${folio} · ${nombre} (${empresa})`;
             const cuerpoPsico =
-              `SENSOMETRIKA — Pase Psicosensométrico\n\n` +
+              `SENSOMETRIKA — Informe Pericial Psicosensométrico\n\n` +
               `Estimado/a Encargado/a,\n\n` +
               `Se ha generado el Informe Pericial Psicosensométrico:\n` +
               `- Evaluado: ${nombre}\n` +
               `- RUT: ${rut}\n` +
-              `- Cargo / Perfil: ${cargo} (${perfilCargoDetectado})\n` +
+              `- Cargo / Perfil: ${cargo} (${etiquetaPerfilCargo(perfilCargoDetectado)})\n` +
               `- Empresa: ${empresa}\n` +
               `- Folio / Sesión: ${folio} / ${sessionId}\n` +
               `- Sesión validada: ${sesionValidada ? "Sí" : "Pendiente"} · Registro biométrico: ${biometriaIntegra ? "Cumplido" : "Pendiente"}\n` +
@@ -2467,6 +2483,7 @@
               `- Riesgo / Desviación: ${pctRiesgoEvaluacion}% · Aptitud: ${indiceAptitudEvaluacion}% · Cobertura: ${pctCobertura}%\n` +
               `- Dictamen: ${dictamenTexto}\n` +
               `- Hash: ${hashHex}\n` +
+              `- Enlace informe: ${urlInformeDirecto}\n` +
               `- Validación QR: ${qrUrl}\n\nSENSOMETRIKA`;
 
             const mailtoUrl = `mailto:${encodeURIComponent(correoEncargado)}?subject=${encodeURIComponent(asuntoPsico)}&body=${encodeURIComponent(cuerpoPsico)}`;
@@ -2486,7 +2503,14 @@
                   empresa,
                   sessionId,
                   folio,
-                  enlaceInforme: qrUrl,
+                  dictamen: dictamenTexto,
+                  pctAptitudFinal: indiceAptitudEvaluacion,
+                  pctRiesgoFinal: pctRiesgoEvaluacion,
+                  fechaVencimiento: fechasVig.fechaVencimientoStr,
+                  enlace: urlInformeDirecto,
+                  linkInforme: urlInformeDirecto,
+                  enlaceInforme: urlInformeDirecto,
+                  urlValidacion: qrUrl,
                   subject: asuntoPsico,
                   text: cuerpoPsico
                 })
@@ -2494,7 +2518,7 @@
 
             localStorage.setItem(claveEnvio, "true");
             if (resCorreo && resCorreo.ok) {
-              syncEl.textContent = `${estadoBase} · Pase Psicosensométrico enviado a ${correoEncargado}`;
+              syncEl.textContent = `${estadoBase} · Informe Psicosensométrico enviado a ${correoEncargado}`;
             } else {
               syncEl.innerHTML = `${estadoBase} · <a href="${mailtoUrl}" style="color:#38bdf8;font-weight:700;">Correo encargado (${correoEncargado})</a>`;
             }
