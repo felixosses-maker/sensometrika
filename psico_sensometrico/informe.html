@@ -1289,7 +1289,7 @@
         }
         if (!bateriaCompleta || tieneAlertasModulos || alertaTest || hdvObservada || (typeof pctRiesgoEvaluacion === "number" && pctRiesgoEvaluacion > 35) || planPrefiereSemestral()) {
           let motivo = "Asignación automática semestral";
-          if (!bateriaCompleta) motivo = "Asignación automática (6m): evaluación parcial o pendiente de cierre";
+          if (!bateriaCompleta) motivo = "Asignación automática (6m): evaluación parcial o sin telemetría completa";
           else if (hdvObservada) motivo = "Asignación automática (6m): observaciones/antecedentes en Hoja de Vida (HDV)";
           else if (tieneAlertasModulos) motivo = "Asignación automática (6m): observaciones en módulos telemétricos";
           else if (alertaTest) motivo = "Asignación automática (6m): alerta o inconsistencia en test conductual";
@@ -1792,15 +1792,15 @@
             modId,
             correspondePerfil,
             completado: true,
-            tieneDatosReales: true,
+            tieneDatosReales: tieneMetricaDual,
             noAplicaPerfil: false,
             principal: tieneMetricaDual ? `Ruta ${dm.rutaPct}% · Audio ${dm.audioMs > 0 ? dm.audioMs + " ms" : "--"}` : "Ejecutado sin métricas",
             estabilidad: tieneMetricaDual ? `Blancos ${dm.blancosPct}%${dm.distCm !== null ? " · Dist. " + dm.distCm + " cm" : ""}` : "Sin detalle local",
             errores: tieneMetricaDual ? `${dm.totalErrAudio} audio (${dm.falsas}F/${dm.omisiones}O)` : "0",
             aporteRiesgo,
-            estadoBadge: alerta
-              ? '<span class="badge warn">OBSERVADO</span>'
-              : '<span class="badge ok">EJECUTADO</span>',
+            estadoBadge: !tieneMetricaDual
+              ? '<span class="badge warn">SIN TELEMETRÍA</span>'
+              : (alerta ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>'),
             alerta,
             promMs: dm.audioMs || null,
             prec: dm.rutaPct,
@@ -1815,6 +1815,19 @@
         const prec = d.precision ?? d.efectividad ?? d.porcentaje ?? d.punteo_pct ?? null;
         const antErrores = d.anticipaciones ?? d.toques ?? d.contactos ?? d.roces ?? d.errores ?? d.lapsos ?? 0;
         const aprobadoFlag = typeof d.aprobado === "boolean" ? d.aprobado : true;
+
+        const tieneMetricaCuantitativa = (
+          typeof promMs === "number" ||
+          typeof prec === "number" ||
+          typeof d.tiempo === "number" ||
+          typeof d.porcentajeAtrasoSeguidor === "number" ||
+          typeof d.toques === "number" ||
+          typeof d.contactos === "number" ||
+          typeof d.roces === "number" ||
+          typeof d.anticipaciones === "number" ||
+          typeof d.errores === "number" ||
+          typeof d.lapsos === "number"
+        );
 
         let principal = "Ejecutado sin métricas";
         if (typeof promMs === "number") {
@@ -1835,23 +1848,23 @@
         else if (typeof prec === "number") estabilidad = `Precisión / Efect.: ${prec}%`;
         else if (typeof d.porcentajeAtrasoSeguidor === "number") estabilidad = `Atraso aro: ${d.porcentajeAtrasoSeguidor}%`;
 
-        const aporteRiesgo = calcularAporteRiesgoModulo(modId, d, true);
-        const alerta = Boolean(!aprobadoFlag || (typeof antErrores === "number" && antErrores > 3));
+        const aporteRiesgo = tieneMetricaCuantitativa ? calcularAporteRiesgoModulo(modId, d, true) : 0;
+        const alerta = tieneMetricaCuantitativa && Boolean(!aprobadoFlag || (typeof antErrores === "number" && antErrores > 3));
 
         return {
           nombre: nombreModulo,
           modId,
           correspondePerfil,
           completado: true,
-          tieneDatosReales: true,
+          tieneDatosReales: tieneMetricaCuantitativa,
           noAplicaPerfil: false,
           principal,
           estabilidad,
-          errores: String(antErrores),
+          errores: tieneMetricaCuantitativa ? String(antErrores) : "--",
           aporteRiesgo,
-          estadoBadge: alerta
-            ? '<span class="badge warn">OBSERVADO</span>'
-            : '<span class="badge ok">EJECUTADO</span>',
+          estadoBadge: !tieneMetricaCuantitativa
+            ? '<span class="badge warn">SIN TELEMETRÍA</span>'
+            : (alerta ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>'),
           alerta,
           promMs: typeof promMs === "number" ? promMs : null,
           prec: typeof prec === "number" ? prec : null,
@@ -1893,9 +1906,15 @@
       const modulosRequeridosPerfil = listaModulos.filter(m => m.correspondePerfil);
       const modulosConTelemetriaCount = modulosRequeridosPerfil.filter(m => m.tieneDatosReales).length;
 
-      const dimsObj = (testData && testData.dimensiones) ? testData.dimensiones : null;
-      const subescalasTest = (testData && testData.subescalasRiesgo) ? testData.subescalasRiesgo : null;
-      const trazaTest = (testData && testData.trazabilidad) ? testData.trazabilidad : null;
+      const dimsObj = (testData && testData.dimensiones && typeof testData.dimensiones === "object" && !testData._desdeInformeCanonico)
+        ? testData.dimensiones
+        : null;
+      const subescalasTest = (testData && testData.subescalasRiesgo && !testData._desdeInformeCanonico)
+        ? testData.subescalasRiesgo
+        : null;
+      const trazaTest = (testData && testData.trazabilidad && !testData._desdeInformeCanonico)
+        ? testData.trazabilidad
+        : null;
 
       const d1Score = dimsObj ? (obtenerScoreDim(dimsObj, ["autocontrol_impulsividad", "D1_autocontrol_impulsividad", "D1"]) ?? 50) : null;
       const d2Score = dimsObj ? (obtenerScoreDim(dimsObj, ["tolerancia_frustracion_error", "D2_tolerancia_errores", "D2"]) ?? 50) : null;
@@ -1967,19 +1986,22 @@
         gridDimsEl.innerHTML = `
           <div class="meta-item" style="grid-column: 1 / -1;">
             <span>Cuestionario de Factores Humanos</span>
-            <strong>${estaMarcadoEnSesion("test_factores") ? "Cerrado en sesión sin detalle local de ítems" : "Pendiente de ejecución en la sesión activa"}</strong>
+            <strong>${estaMarcadoEnSesion("test_factores") ? "Cerrado en sesión sin telemetría/desglose local (informe no emisible)" : "Pendiente de ejecución en la sesión activa"}</strong>
           </div>
         `;
       }
 
       const modulosCompletadosCount = modulosRequeridosPerfil.filter(m => m.completado).length;
       const totalModulosCount = Math.max(1, modulosRequeridosPerfil.length);
-      const testMarcado = Boolean(dimsObj) || estaMarcadoEnSesion("test_factores");
+      const testConDatosReales = Boolean(dimsObj);
+      const testMarcado = testConDatosReales || estaMarcadoEnSesion("test_factores");
       const pasosTotales = totalModulosCount + 1;
       const pasosCompletos = modulosCompletadosCount + (testMarcado ? 1 : 0);
 
       const pctCobertura = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
-      const bateriaCompleta = modulosRequeridosPerfil.every(m => m.completado) && testMarcado;
+      const tieneTelemetriaModulosSuficiente = modulosRequeridosPerfil.length > 0 && modulosConTelemetriaCount === modulosRequeridosPerfil.length;
+      const tieneTelemetriaSuficiente = tieneTelemetriaModulosSuficiente && testConDatosReales;
+      const bateriaCompleta = modulosRequeridosPerfil.every(m => m.completado) && testMarcado && tieneTelemetriaSuficiente;
       const hayAlgunaEjecucion = pasosCompletos > 0 || sesionMarcadaCerrada;
 
       const baseModulosPct = modulosActivosPerfil.reduce((acc, m) => acc + m.aporteRiesgo, 0);
@@ -2012,7 +2034,7 @@
           `[HDV (${hdvRiesgoPct}%)] · ` +
           `% Aptitud Operativa = 100% − % Riesgo (${indiceAptitudEvaluacion}%) · ` +
           `Cobertura Auditada (${etiquetaPerfilCargo(perfilCargoDetectado)}) = ${pasosCompletos}/${pasosTotales} etapas (${pctCobertura}%) · ` +
-          `Módulos con telemetría detallada: ${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length}.`
+          `Telemetría real: ${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length} módulos y Test ${testConDatosReales ? "con datos" : "sin datos"}.`
         : `<strong>Sin evaluación ejecutada:</strong> los porcentajes y valores auditados se calculan una vez que se rinden los módulos y se completa el proceso.`;
 
       function fmtPct(v) {
@@ -2029,7 +2051,7 @@
           const reactMal = mReact.completado && mReact.tieneDatosReales && (mReact.alerta || mReact.antErrores >= 2 || (typeof mReact.promMs === "number" && mReact.promMs > 480));
           if (!mReact.tieneDatosReales && typeof d1Score !== "number") {
             d1Tag = '<span class="badge warn">SIN TELEMETRÍA</span>';
-            d1Dictamen = "Módulo registrado como cerrado en sesión sin telemetría local ni respuestas del test D1.";
+            d1Dictamen = "Módulo sin telemetría local ni respuestas del test D1; informe no emisible.";
           } else if (d1Alto && reactMal) {
             d1Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
             d1Dictamen = `Declara buen autocontrol (${fmtPct(d1Score)}), pero en Reactímetro registra ${mReact.principal} con ${mReact.antErrores} anticipaciones/errores; posible sobreestimación o premura.`;
@@ -2085,7 +2107,7 @@
           d2Dictamen = "Palancas y Punteo no corresponden al perfil evaluado y no intervienen en el dictamen.";
         } else if (motrizActiva.some(m => m.completado)) {
           d2Tag = '<span class="badge warn">SIN TELEMETRÍA</span>';
-          d2Dictamen = "Módulos motrices cerrados en sesión sin telemetría local capturada para validar contactos o precisión.";
+          d2Dictamen = "Módulos motrices sin telemetría local capturada; no es posible emitir dictamen final.";
         }
         const evD2 = [
           mPal.completado ? `Palancas: ${mPal.principal} (${mPal.errores} err)` : (mPal.noAplicaPerfil ? "Palancas: No aplica" : "Palancas: Pend."),
@@ -2105,7 +2127,7 @@
           const fatigaReal = (mVig.completado && mVig.tieneDatosReales && (mVig.alerta || mVig.antErrores > 1 || (typeof mVig.promMs === "number" && mVig.promMs > 450))) || (hayAlgunaEjecucion && !biometriaIntegra);
           if (!mVig.tieneDatosReales && typeof d3Score !== "number") {
             d3Tag = '<span class="badge warn">SIN TELEMETRÍA</span>';
-            d3Dictamen = `Sesión y biometría cumplidas, pero PVT figura sin telemetría local detallada; se recomienda capturar métricas PVT en próximas evaluaciones.`;
+            d3Dictamen = "PVT sin telemetría local detallada ni autoevaluación D3; se bloquea la emisión del informe.";
           } else if (d3Alto && fatigaReal) {
             d3Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
             d3Dictamen = `Reporte de fatiga/vigilia favorable (${fmtPct(d3Efectivo)}), pero PVT (${mVig.principal}, lapsos ${mVig.errores}) o registro biométrico pendiente indican observación.`;
@@ -2134,7 +2156,7 @@
           const normaObservada = (mDual.completado && mDual.tieneDatosReales && mDual.alerta) || hdvAnalisis.observacion || hdvAnalisis.alertaCritica;
           if (!mDual.tieneDatosReales && typeof d4Score !== "number" && !hdvAnalisis.aplica) {
             d4Tag = '<span class="badge warn">SIN TELEMETRÍA</span>';
-            d4Dictamen = "Carga Dual cerrada en sesión sin telemetría local registrada para validar atención dividida.";
+            d4Dictamen = "Carga Dual sin telemetría local registrada; informe no emisible.";
           } else if (d4Alto && normaObservada) {
             d4Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
             d4Dictamen = `Declara alto apego normativo (${fmtPct(d4Efectivo)}), pero se registran observaciones en Carga Dual (${mDual.principal}) o en HDV (${hdvAnalisis.resumenCorto}).`;
@@ -2184,11 +2206,10 @@
       const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
 
       const prescripciones = [];
-      if (!bateriaCompleta && hayAlgunaEjecucion) {
+      if (hayAlgunaEjecucion && !tieneTelemetriaSuficiente) {
+        prescripciones.push(`<strong>Informe no emitido por falta de telemetría (${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length} módulos con telemetría · Test ${testConDatosReales ? "OK" : "sin datos"}):</strong> se requiere capturar telemetría real en los módulos del perfil y completar el test para habilitar el informe pericial.`);
+      } else if (!bateriaCompleta && hayAlgunaEjecucion) {
         prescripciones.push(`<strong>Evaluación parcial (${pctCobertura}%):</strong> completar los módulos o etapas requeridos para el perfil en la sesión antes de emitir cierre definitivo.`);
-      }
-      if (hayAlgunaEjecucion && modulosConTelemetriaCount < modulosRequeridosPerfil.length) {
-        prescripciones.push(`<strong>Telemetría parcial registrada (${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length} módulos con métricas locales):</strong> verificar que cada prueba guarde su registro telemétrico antes del cierre para maximizar la trazabilidad cuantitativa.`);
       }
       if (hdvAnalisis.alertaCritica || hdvAnalisis.observacion) {
         prescripciones.push(`<strong>Antecedente HDV (${hdvAnalisis.resumenCorto}):</strong> ${hdvAnalisis.detalle} Integrar revisión documental previa a asignación de ruta/equipo.`);
@@ -2203,34 +2224,39 @@
         prescripciones.push(`<strong>Motricidad fina y coordinación:</strong> aplicar pausa de reinicio tras contacto/error para evitar arrastre de ineficiencia en trayectoria y punteo.`);
       }
       if (prescripciones.length === 0) {
-        prescripciones.push(hayAlgunaEjecucion
+        prescripciones.push(bateriaCompleta
           ? `<strong>Control preventivo estándar:</strong> mantener monitoreo periódico según vigencia asignada (${vigenciaMeses === 6 ? "6 meses" : "1 año"}) y condiciones de descanso previas al turno.`
-          : `<strong>Sin hallazgos activos:</strong> complete la evaluación para generar prescripciones basadas en evidencia.`);
+          : `<strong>Sin evaluación válida emitida:</strong> complete la evaluación con telemetría registrada para generar prescripciones basadas en evidencia.`);
       }
       document.getElementById("listaPrescripcion").innerHTML = prescripciones.map(p => `<li>${p}</li>`).join("");
+
+      const informeFinalizadoYListo = !hdvPendienteBloqueo && ((bateriaCompleta && tieneTelemetriaSuficiente) || esModoInvite);
 
       const bioEtiquetaPill = biometriaIntegra ? "BIO OK" : "BIO PENDIENTE";
       document.getElementById("lblCompletitudPill").textContent = hdvPendienteBloqueo
         ? "BLOQUEADO · HDV PENDIENTE"
-        : `COBERTURA: ${pctCobertura}% (${pasosCompletos}/${pasosTotales}) · ${bioEtiquetaPill}`;
-      document.getElementById("kpiPctRiesgo").textContent = (hdvPendienteBloqueo || typeof pctRiesgoEvaluacion !== "number") ? "--%" : `${pctRiesgoEvaluacion}%`;
-      document.getElementById("kpiIndiceAptitud").textContent = (hdvPendienteBloqueo || typeof indiceAptitudEvaluacion !== "number") ? "--%" : `${indiceAptitudEvaluacion}%`;
+        : (!informeFinalizadoYListo && hayAlgunaEjecucion
+          ? `NO EMITIDO · TELEMETRÍA ${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length} · ${bioEtiquetaPill}`
+          : `COBERTURA: ${pctCobertura}% (${pasosCompletos}/${pasosTotales}) · ${bioEtiquetaPill}`);
+
+      document.getElementById("kpiPctRiesgo").textContent = (!informeFinalizadoYListo || typeof pctRiesgoEvaluacion !== "number") ? "--%" : `${pctRiesgoEvaluacion}%`;
+      document.getElementById("kpiIndiceAptitud").textContent = (!informeFinalizadoYListo || typeof indiceAptitudEvaluacion !== "number") ? "--%" : `${indiceAptitudEvaluacion}%`;
       document.getElementById("kpiPctCobertura").textContent = `${pctCobertura}%`;
-      document.getElementById("kpiVigencia").textContent = hdvPendienteBloqueo
-        ? "PENDIENTE HDV"
-        : (!hayAlgunaEjecucion ? "SIN EVALUAR" : (vigenciaMeses === 6 ? "6 MESES" : "1 AÑO"));
-      document.getElementById("kpiFechaVence").textContent = (hdvPendienteBloqueo || !hayAlgunaEjecucion)
+      document.getElementById("kpiVigencia").textContent = !informeFinalizadoYListo
+        ? (hdvPendienteBloqueo ? "PENDIENTE HDV" : "NO EMITIDA")
+        : (vigenciaMeses === 6 ? "6 MESES" : "1 AÑO");
+      document.getElementById("kpiFechaVence").textContent = !informeFinalizadoYListo
         ? "Sin emitir"
         : fechasVig.fechaVencimientoStr;
-      document.getElementById("lblFecha").textContent = informeCanonico?.fechaEmision || fechasVig.fechaEmisionStr;
-      document.getElementById("lblVencimiento").textContent = (hdvPendienteBloqueo || !hayAlgunaEjecucion)
+      document.getElementById("lblFecha").textContent = informeFinalizadoYListo ? (informeCanonico?.fechaEmision || fechasVig.fechaEmisionStr) : "No emitido";
+      document.getElementById("lblVencimiento").textContent = !informeFinalizadoYListo
         ? "Sin emitir"
         : (informeCanonico?.venceFecha || fechasVig.fechaVencimientoStr);
-      document.getElementById("metaVigenciaDetalle").textContent = hdvPendienteBloqueo
-        ? "Pendiente hasta subir el archivo HDV y finalizar el proceso"
-        : (!hayAlgunaEjecucion
-          ? "Sin evaluación ejecutada"
-          : `${vigenciaMeses === 6 ? "6 Meses (180 días)" : "1 Año (365 días)"} · ${vigenciaAuto.motivo}`);
+      document.getElementById("metaVigenciaDetalle").textContent = !informeFinalizadoYListo
+        ? (hdvPendienteBloqueo
+          ? "Pendiente hasta subir el archivo HDV y finalizar el proceso"
+          : "No emitida: falta telemetría real o cierre completo de la evaluación")
+        : `${vigenciaMeses === 6 ? "6 Meses (180 días)" : "1 Año (365 días)"} · ${vigenciaAuto.motivo}`;
 
       const bannerEl = document.getElementById("bannerDictamen");
       const dictTituloEl = document.getElementById("lblDictamenTitulo");
@@ -2245,7 +2271,7 @@
       const inpHdvInformeArchivo = document.getElementById("inpHdvInformeArchivo");
 
       let dictamenTexto = "";
-      let estadoResumenCorto = "SIN EVALUACIÓN";
+      let estadoResumenCorto = "NO EMITIDO";
 
       if (hdvPendienteBloqueo) {
         hdvBloqueoBox.classList.add("visible");
@@ -2270,11 +2296,19 @@
         } else if (!hayAlgunaEjecucion) {
           btnImprimir.disabled = true;
           bannerEl.className = "dictamen-banner alerta";
-          dictamenTexto = "SIN EVALUACIÓN EJECUTADA · INFORME PENDIENTE DE CIERRE";
+          dictamenTexto = "SIN EVALUACIÓN EJECUTADA · INFORME NO EMITIDO";
           estadoResumenCorto = "SIN EVALUACIÓN";
           dictTituloEl.textContent = dictamenTexto;
-          dictDetEl.textContent = "Aún no se han realizado módulos ni la evaluación completa. Los datos y valores del informe se registrarán al finalizar el total de la evaluación.";
-          syncEl.textContent = "Sin evaluación ejecutada";
+          dictDetEl.textContent = "Aún no se han realizado módulos ni la evaluación completa. No se genera informe sin telemetría capturada.";
+          syncEl.textContent = "No emitido: sin evaluación";
+        } else if (!tieneTelemetriaSuficiente) {
+          btnImprimir.disabled = true;
+          bannerEl.className = "dictamen-banner alerta";
+          dictamenTexto = `INFORME NO GENERADO · SIN TELEMETRÍA SUFICIENTE (${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length} MÓDULOS · TEST ${testConDatosReales ? "OK" : "SIN DATOS"})`;
+          estadoResumenCorto = "SIN TELEMETRÍA";
+          dictTituloEl.textContent = dictamenTexto;
+          dictDetEl.textContent = "Los módulos o el test figuran sin telemetría local capturada. No debe generarse ni imprimirse un informe pericial sin telemetría real.";
+          syncEl.textContent = "No emitido: sin telemetría";
         } else if (!bateriaCompleta) {
           btnImprimir.disabled = true;
           bannerEl.className = "dictamen-banner proceso";
@@ -2311,14 +2345,14 @@
         }
       }
 
-      const resumenEjecutivoTexto = hayAlgunaEjecucion
+      const resumenEjecutivoTexto = informeFinalizadoYListo
         ? `Para ${nombre} (RUT ${rut}, perfil ${etiquetaPerfilCargo(perfilCargoDetectado)}), la evaluación registra un índice de riesgo/desviación de ${pctRiesgoEvaluacion}% y aptitud operativa de ${indiceAptitudEvaluacion}%, con cobertura de ${pctCobertura}% (${pasosCompletos}/${pasosTotales} etapas) y telemetría detallada en ${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length} módulos. Sesión y biometría: ${biometriaIntegra ? "cumplidas" : "pendientes"}; HDV: ${hdvAnalisis.resumenCorto}; vigencia asignada: ${vigenciaMeses === 6 ? "6 meses (180 días)" : "1 año (365 días)"} hasta ${fechasVig.fechaVencimientoStr}.`
-        : "Resumen ejecutivo pendiente: no existen registros ejecutados en esta sesión para emitir una síntesis pericial.";
+        : `Informe no generado: se detectaron ${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length} módulos con telemetría real y ${testConDatosReales ? "test con datos" : "test sin datos locales"}. Sin telemetría capturada no se emite dictamen ni validez pericial.`;
 
       resumenEjecHeaderEl.textContent = resumenEjecutivoTexto;
-      resumenEjecFactoresEl.textContent = hayAlgunaEjecucion
+      resumenEjecFactoresEl.textContent = informeFinalizadoYListo
         ? `${resumenEjecutivoTexto} ${alertaTest ? "Se detectó alerta de consistencia en la autoevaluación del test conductual; contrastar con la telemetría objetiva." : "No se registraron inconsistencias críticas de consistencia en el cuestionario."}`
-        : "Complete el cuestionario de Factores Humanos y las pruebas del perfil para obtener la síntesis pericial de triangulación.";
+        : "No se emite síntesis pericial definitiva porque no existe telemetría real capturada en la evaluación.";
 
       const concordantesCount = filasCruce.filter(f => f.tag.includes("CONCORDANTE")).length;
       const observacionesCruceCount = filasCruce.filter(f => f.tag.includes("DISCREPANCIA") || f.tag.includes("BRECHA") || f.tag.includes("RIESGO CONFIRMADO")).length;
@@ -2329,7 +2363,7 @@
           <span>1. Perfil Conductual (Test)</span>
           <p>${dimsObj
             ? `D1 ${d1Score}% · D2 ${d2Score}% · D3 ${d3Score}% · D4 ${d4Score}%${typeof roScore === "number" ? " · RO " + roScore + "%" : ""}${alertaTest ? " (Alerta inconsistencia VC)" : " (Consistencia VC adecuada)"}.`
-            : "Autoevaluación conductual sin desglose local en esta sesión."}${trazaTest?.duracionSeg ? ` Duración: ${trazaTest.duracionSeg}s · Cambios: ${trazaTest.totalModificaciones ?? 0}.` : ""}</p>
+            : "Sin telemetría/desglose conductual capturado en esta sesión."}${trazaTest?.duracionSeg ? ` Duración: ${trazaTest.duracionSeg}s · Cambios: ${trazaTest.totalModificaciones ?? 0}.` : ""}</p>
         </div>
         <div class="sintesis-card">
           <span>2. Evidencia Telemétrica y HDV</span>
@@ -2337,7 +2371,7 @@
         </div>
         <div class="sintesis-card">
           <span>3. Triangulación y Criterio</span>
-          <p>${concordantesCount} ejes concordantes · ${observacionesCruceCount} con observación/brecha · ${sinTelemetriaCruceCount} sin telemetría local. Vigencia: ${vigenciaMeses === 6 ? "6 meses" : "1 año"}.</p>
+          <p>${concordantesCount} ejes concordantes · ${observacionesCruceCount} con observación/brecha · ${sinTelemetriaCruceCount} sin telemetría local. Estado: ${estadoResumenCorto}.</p>
         </div>
       `;
 
@@ -2407,14 +2441,12 @@
         window.location.replace(nextUrl.toString());
       });
 
-      document.getElementById("lblFolio").textContent = folio;
+      document.getElementById("lblFolio").textContent = informeFinalizadoYListo ? folio : "NO EMITIDO";
       document.getElementById("lblSession").textContent = sessionId;
       document.getElementById("metaNombre").textContent = nombre;
       document.getElementById("metaRut").textContent = rut;
       document.getElementById("metaCargo").textContent = cargo;
       document.getElementById("metaEmpresa").textContent = empresa;
-
-      const informeFinalizadoYListo = !hdvPendienteBloqueo && (bateriaCompleta || esModoInvite);
 
       const payloadResumen = {
         folio,
@@ -2449,11 +2481,12 @@
         h1 ^= rawStr.charCodeAt(i);
         h1 = Math.imul(h1, 0x01000193);
       }
-      const hashHex = informeCanonico?.hashIntegridad
-        || `SMK-SHA-${(h1 >>> 0).toString(16).padStart(8, "0").toUpperCase()}-${rawStr.length.toString(16).toUpperCase()}`;
+      const hashHex = `SMK-SHA-${(h1 >>> 0).toString(16).padStart(8, "0").toUpperCase()}-${rawStr.length.toString(16).toUpperCase()}`;
 
       document.getElementById("lblHashIntegridad").textContent = !informeFinalizadoYListo
-        ? (hdvPendienteBloqueo ? "HASH DE INTEGRIDAD: BLOQUEADO (HDV PENDIENTE)" : "HASH DE INTEGRIDAD: PENDIENTE DE FINALIZAR EVALUACIÓN")
+        ? (hdvPendienteBloqueo
+          ? "HASH DE INTEGRIDAD: BLOQUEADO (HDV PENDIENTE)"
+          : "HASH DE INTEGRIDAD: NO EMITIDO (SIN TELEMETRÍA / EVALUACIÓN INCOMPLETA)")
         : `HASH DE INTEGRIDAD: ${hashHex}`;
 
       const qrUrl = (SyncCore && typeof SyncCore.construirUrlValidacion === "function")
@@ -2486,7 +2519,9 @@
       })();
 
       document.getElementById("lblUrlQr").textContent = !informeFinalizadoYListo
-        ? (hdvPendienteBloqueo ? "No emitido hasta subir archivo HDV y finalizar proceso" : "No emitido hasta finalizar toda la evaluación")
+        ? (hdvPendienteBloqueo
+          ? "No emitido hasta subir archivo HDV y finalizar proceso"
+          : "No emitido: se requiere telemetría real capturada en toda la evaluación")
         : qrUrl;
 
       const qrContainer = document.getElementById("qrContainer");
@@ -2494,7 +2529,7 @@
       if (hdvPendienteBloqueo) {
         qrContainer.innerHTML = `<span style="color:#b45309;font-size:0.65rem;font-weight:800;text-align:center;">PENDIENTE<br>HDV</span>`;
       } else if (!informeFinalizadoYListo) {
-        qrContainer.innerHTML = `<span style="color:#0f172a;font-size:0.62rem;font-weight:800;text-align:center;">EVALUACIÓN<br>PARCIAL</span>`;
+        qrContainer.innerHTML = `<span style="color:#b91c1c;font-size:0.62rem;font-weight:800;text-align:center;">SIN<br>TELEMETRÍA</span>`;
       } else if (typeof window.QRCode === "function") {
         new window.QRCode(qrContainer, {
           text: qrUrl,
@@ -2590,6 +2625,7 @@
             let estadoBase = "Respaldo local activo";
             const aprobadoConsolidado = hayAlgunaEjecucion
               && bateriaCompleta
+              && tieneTelemetriaSuficiente
               && !hdvAnalisis.alertaCritica
               && !tieneAlertasModulos
               && !alertaTest

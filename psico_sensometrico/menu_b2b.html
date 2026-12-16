@@ -265,10 +265,15 @@
     }
 
     .mod-card.quemado {
-      opacity: 0.65;
+      opacity: 0.72;
       cursor: not-allowed;
       border-color: rgba(16, 185, 129, 0.35);
       background: #07101d;
+    }
+
+    .mod-card.sin-telemetria {
+      border-color: rgba(245, 158, 11, 0.55);
+      background: rgba(245, 158, 11, 0.05);
     }
 
     .mod-info {
@@ -308,6 +313,12 @@
       background: rgba(16, 185, 129, 0.16);
       color: #6ee7b7;
       border: 1px solid rgba(16, 185, 129, 0.45);
+    }
+
+    .mod-badge.warn {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.45);
     }
 
     .btn-informe {
@@ -519,8 +530,8 @@
           <span class="guia-paso-txt" id="guiaPsicoModulos">Cada módulo se ejecuta una vez por sesión; siga las consignas de cada prueba sin anticiparse ni forzar respuestas.</span>
         </div>
         <div class="guia-paso">
-          <span class="guia-paso-tit">3. Complete todos los módulos para habilitar el cierre</span>
-          <span class="guia-paso-txt">El informe se remite automáticamente al encargado de la empresa al finalizar el bloque y usted accede a su resumen de cierre.</span>
+          <span class="guia-paso-tit">3. Complete todos los módulos con telemetría para habilitar el cierre</span>
+          <span class="guia-paso-txt">El informe se emite y remite al encargado solo cuando los módulos y el test registran telemetría real en la sesión.</span>
         </div>
       </div>
 
@@ -570,7 +581,7 @@
     <section class="mod-list" id="listaModulos"></section>
 
     <button type="button" id="btnVerInforme" class="btn-informe" disabled aria-disabled="true">
-      🔒 Complete todos los módulos para ver su resumen
+      🔒 Complete todos los módulos con telemetría
     </button>
     <div id="estadoEnvioInforme" class="estado-envio-informe"></div>
 
@@ -632,7 +643,7 @@
         palancas: ["palancas", "palancas_bimanual", "coordinacion_bimanual"],
         punteo: ["punteo", "punteo_ritmo", "ritmo_visomotriz"],
         vigilancia: ["vigilancia", "vigilancia_fatiga", "pvt", "fatiga"],
-        carga_dual: ["carga_dual", "carga_dual_cognitiva", "atencion_dividida"],
+        carga_dual: ["carga_dual", "cargadual", "carga_dual_cognitiva", "atencion_dividida"],
         test_factores: ["test_factores", "factores_humanos", "test", "conducta"]
       };
 
@@ -666,6 +677,7 @@
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
+        if (typeof raw === "object") return raw;
         try { return JSON.parse(raw); } catch (_e) { return null; }
       }
 
@@ -743,6 +755,28 @@
       );
       const runScope = `${rutKey}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
+      const sesionesCandidatas = Array.from(new Set([
+        sessionId,
+        sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_"),
+        cleanRut ? localStorage.getItem(`sensometrika_active_session_${cleanRut}`) : "",
+        usrPsico.session
+      ].filter(Boolean)));
+
+      const scopesCandidatos = Array.from(new Set([
+        runScope,
+        `${rutKey}_${sessionId}`,
+        sessionId,
+        ...sesionesCandidatas.flatMap((sKey) => [
+          `${rutKey}_${planScope}_${sanitizarParteClave(sKey)}`,
+          `${rutKey}_${sKey}`,
+          `${planScope}_${sanitizarParteClave(sKey)}`,
+          `b2b_DEFAULT_${sanitizarParteClave(sKey)}`,
+          sKey
+        ])
+      ].filter(Boolean)));
+
+      const rutCandidatos = Array.from(new Set([rutKey, cleanRut, "SINRUT", "SRUT"].filter(Boolean)));
+
       const prefijosScope = Array.from(new Set([
         `smk_psicosensometrico_${runScope}`,
         `smk_psicosensometrico_${rutKey}_${sessionId}`,
@@ -759,20 +793,13 @@
       const claveBloqueadoDirecta = `smk_psicosensometrico_${rutKey}_${sessionId}_bloqueado`;
       const clavePostInformeScoped = `smk_psicosensometrico_${runScope}_post_informe`;
 
-      if (urlParams.get("postInforme") === "1") {
-        localStorage.setItem(clavePostInformeDirecta, "true");
-        localStorage.setItem(claveBloqueadoDirecta, "true");
-        localStorage.setItem(clavePostInformeScoped, "true");
-      }
-
-      const sesionCerradaPostInforme =
-        localStorage.getItem(clavePostInformeDirecta) === "true" ||
-        localStorage.getItem(claveBloqueadoDirecta) === "true" ||
-        localStorage.getItem(clavePostInformeScoped) === "true";
-
       function estaVerificadoParaSesion() {
-        if (sesionCerradaPostInforme) return true;
         if (!sessionId) return false;
+        const postFlag =
+          localStorage.getItem(clavePostInformeDirecta) === "true" ||
+          localStorage.getItem(claveBloqueadoDirecta) === "true" ||
+          localStorage.getItem(clavePostInformeScoped) === "true";
+        if (postFlag) return true;
 
         const verifFlag = localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_verificado`) === "true";
         const idSesion = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_identidad`));
@@ -832,6 +859,93 @@
         || (usrPsicoCoincide ? usrPsico.cupos : "")
         || "";
 
+      function tieneTelemetriaRealObjeto(modId, rawObj) {
+        const parsed = parseJsonSafe(rawObj);
+        if (!parsed || typeof parsed !== "object") return false;
+        const inner = (parsed.data && typeof parsed.data === "object")
+          ? { ...parsed.data, ...parsed }
+          : (parsed.resumen && typeof parsed.resumen === "object")
+            ? { ...parsed.resumen, ...parsed }
+            : (parsed.metricas && typeof parsed.metricas === "object")
+              ? { ...parsed.metricas, ...parsed }
+              : parsed;
+
+        if (modId === "test_factores") {
+          return Boolean(
+            (inner.dimensiones && typeof inner.dimensiones === "object") ||
+            typeof inner.riesgoOperacionalPct === "number" ||
+            typeof inner.indiceRiesgoPct === "number" ||
+            typeof inner.scoreGlobal === "number"
+          );
+        }
+
+        if (modId === "carga_dual") {
+          return Boolean(
+            typeof inner.bimanual_tracking_pct === "number" ||
+            typeof inner.precisionRuta === "number" ||
+            typeof inner.ruta_pct === "number" ||
+            typeof inner.target_click_pct === "number" ||
+            typeof inner.aciertosBlancos === "number" ||
+            typeof inner.audio_rt_neto_ms === "number" ||
+            typeof inner.tiempoReaccionAudio === "number" ||
+            typeof inner.precision === "number" ||
+            typeof inner.efectividad === "number"
+          );
+        }
+
+        return Boolean(
+          typeof inner.promedioMs === "number" ||
+          typeof inner.promedioTiempo === "number" ||
+          typeof inner.latenciaPromedioMs === "number" ||
+          typeof inner.promedioCompensadoMs === "number" ||
+          typeof inner.precision === "number" ||
+          typeof inner.efectividad === "number" ||
+          typeof inner.porcentaje === "number" ||
+          typeof inner.punteo_pct === "number" ||
+          typeof inner.tiempo === "number" ||
+          typeof inner.porcentajeAtrasoSeguidor === "number" ||
+          typeof inner.toques === "number" ||
+          typeof inner.contactos === "number" ||
+          typeof inner.roces === "number" ||
+          typeof inner.anticipaciones === "number" ||
+          typeof inner.errores === "number" ||
+          typeof inner.lapsos === "number"
+        );
+      }
+
+      function moduloTieneTelemetriaEnSesion(modId) {
+        const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
+
+        const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"));
+        if (sesGlobal && sesGlobal.modulos && typeof sesGlobal.modulos === "object") {
+          for (const cid of candidatosId) {
+            if (tieneTelemetriaRealObjeto(modId, sesGlobal.modulos[cid])) return true;
+          }
+        }
+
+        for (const cid of candidatosId) {
+          for (const rKey of rutCandidatos) {
+            for (const scKey of scopesCandidatos) {
+              const c1 = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulo_${cid}`));
+              if (tieneTelemetriaRealObjeto(modId, c1)) return true;
+
+              const c2 = parseJsonSafe(localStorage.getItem(`sensometrika_last_${cid}_${rKey}_${scKey}`));
+              if (tieneTelemetriaRealObjeto(modId, c2)) return true;
+
+              const c3 = parseJsonSafe(localStorage.getItem(`sensometrika_psico_${cid}_${rKey}_${scKey}`));
+              if (tieneTelemetriaRealObjeto(modId, c3)) return true;
+
+              const c4 = parseJsonSafe(localStorage.getItem(`sensometrika_${cid}_${rKey}_${scKey}`));
+              if (tieneTelemetriaRealObjeto(modId, c4)) return true;
+            }
+            const c5 = parseJsonSafe(localStorage.getItem(`sensometrika_last_${cid}_${rKey}`));
+            if (tieneTelemetriaRealObjeto(modId, c5)) return true;
+          }
+        }
+
+        return false;
+      }
+
       function registroMarcaCompletado(val) {
         if (!val) return false;
         if (val === true || val === "completado" || val === "ejecutado") return true;
@@ -852,32 +966,9 @@
         return false;
       }
 
-      function moduloYaEjecutadoEnSesion(modId) {
-        if (sesionCerradaPostInforme) return true;
-
+      function moduloMarcadoEnSesion(modId) {
+        if (moduloTieneTelemetriaEnSesion(modId)) return true;
         const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
-
-        if (SyncCore) {
-          for (const fnName of ["estaModuloCompletado", "esModuloEjecutado", "moduloCompletado"]) {
-            if (typeof SyncCore[fnName] === "function") {
-              for (const cid of candidatosId) {
-                try {
-                  if (SyncCore[fnName](cid, { rut: cleanRut, sessionId, runScope }) === true) return true;
-                  if (SyncCore[fnName](cleanRut, sessionId, cid) === true) return true;
-                } catch (_e) {}
-              }
-            }
-          }
-          if (typeof SyncCore.obtenerEstadoConsolidado === "function") {
-            try {
-              const est = SyncCore.obtenerEstadoConsolidado({ rut: cleanRut, sessionId, runScope });
-              const mapa = est && (est.modulos || est.modulosRendidos || est.rendidos);
-              if (mapa && typeof mapa === "object") {
-                if (candidatosId.some((cid) => registroMarcaCompletado(mapa[cid]))) return true;
-              }
-            } catch (_e) {}
-          }
-        }
 
         for (const pref of prefijosScope) {
           const rendidosObj = parseJsonSafe(localStorage.getItem(`${pref}_modulos_rendidos`));
@@ -894,30 +985,13 @@
           }
         }
 
-        const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"));
-        if (sesGlobal && (!sesGlobal.session || sesGlobal.session === sessionId || sesGlobal.sessionId === sessionId)) {
-          const mapsSes = [sesGlobal.modulos, sesGlobal.modulosRendidos, sesGlobal.rendidos, sesGlobal.resultados];
-          for (const m of mapsSes) {
-            if (m && typeof m === "object" && candidatosId.some((cid) => registroMarcaCompletado(m[cid]))) {
-              return true;
-            }
-          }
-        }
-
-        for (const cid of candidatosId) {
-          const rawKey = localStorage.getItem(`sensometrika_${cid}_${rutKey}_${sessionId}`);
-          if (rawKey !== null && rawKey !== "" && rawKey !== "null") return true;
-          const rawKeySinRut = localStorage.getItem(`sensometrika_${cid}_${sessionId}`);
-          if (rawKeySinRut !== null && rawKeySinRut !== "" && rawKeySinRut !== "null") return true;
-        }
-
         return false;
       }
 
       function rehidratarMapaRendidos(estadosArr) {
         const mapa = {};
         estadosArr.forEach((m) => {
-          if (m.quemado) mapa[m.id] = true;
+          if (m.tieneTelemetria) mapa[m.id] = true;
         });
         for (const pref of prefijosScope) {
           try {
@@ -1146,29 +1220,6 @@
 
       const correoEncargadoEmpresa = resolverCorreoEncargadoEmpresa();
 
-      const keySnapshotScoped = `smk_psico_menu_ctx_${runScope}`;
-      try {
-        localStorage.setItem(keySnapshotScoped, JSON.stringify({
-          rut: fallbackRut,
-          cleanRut,
-          nombre: fallbackNombre,
-          cargo: fallbackCargo,
-          empresa: fallbackEmpresa,
-          correo_apr: correoEncargadoEmpresa,
-          perfilCargo,
-          bateriaCargo: claveBateria,
-          modulosAsignados: MODULOS.map(m => m.id),
-          mode: modeEfectivo,
-          plan: planEfectivo,
-          orden: ordenEfectiva,
-          blocks: blocksEfectivos,
-          max_mod: maxModEfectivo,
-          session: sessionId,
-          cupos,
-          postInforme: sesionCerradaPostInforme
-        }));
-      } catch (_e) {}
-
       const keyGuiaPsico = `smk_psico_guia_${runScope}`;
       const etiquetaPerfil = configBateria.etiqueta;
 
@@ -1179,7 +1230,6 @@
       };
 
       window.abrirGuiaPsico = function (forzar = false) {
-        if (sesionCerradaPostInforme) return;
         if (!forzar && localStorage.getItem(keyGuiaPsico) === "true") return;
         document.getElementById("guiaPsicoKicker").textContent = `${String(fallbackEmpresa).toUpperCase()} • INICIO DE EVALUACIÓN (${etiquetaPerfil.toUpperCase()})`;
         document.getElementById("guiaPsicoTitulo").textContent = `Hola ${String(fallbackNombre).toUpperCase()}, guía para su evaluación`;
@@ -1250,9 +1300,6 @@
               foto: idSesion.foto || idSesionConfirmado.foto || (usrPsicoCoincide ? (usrPsico.foto || usrPsico.fotoBase64 || "") : "")
             };
           },
-          estaModuloCompletado(modId) {
-            return moduloYaEjecutadoEnSesion(modId);
-          },
           construirQuery(extra = {}) {
             const params = new URLSearchParams(window.location.search);
             if (!params.get("rut") && fallbackRut && fallbackRut !== "--") params.set("rut", fallbackRut);
@@ -1282,19 +1329,9 @@
         };
       }
 
-      const envBase = (window.SMKEnv && typeof window.SMKEnv.crearEntorno === "function")
+      const env = (window.SMKEnv && typeof window.SMKEnv.crearEntorno === "function")
         ? window.SMKEnv.crearEntorno("psicosensometrico", MODULOS.map(m => m.archivo))
         : crearEnvFallback();
-
-      const env = {
-        ...envBase,
-        estaModuloCompletado(modId) {
-          if (moduloYaEjecutadoEnSesion(modId)) return true;
-          return typeof envBase.estaModuloCompletado === "function"
-            ? Boolean(envBase.estaModuloCompletado(modId))
-            : false;
-        }
-      };
 
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
@@ -1343,14 +1380,20 @@
       let cerrandoSesionEnCurso = false;
       let estadosModulosActuales = [];
       let totalRequeridosActual = MODULOS.length;
-      let completadosCountActual = 0;
-      let todosCompletadosActual = false;
+      let conTelemetriaCountActual = 0;
+      let todosConTelemetriaActual = false;
 
       function calcularEstadosModulos() {
-        const arr = MODULOS.map((m) => ({
-          ...m,
-          quemado: sesionCerradaPostInforme || Boolean(env.estaModuloCompletado(m.id))
-        }));
+        const arr = MODULOS.map((m) => {
+          const tieneTelemetria = moduloTieneTelemetriaEnSesion(m.id);
+          const marcadoSinDatos = !tieneTelemetria && moduloMarcadoEnSesion(m.id);
+          return {
+            ...m,
+            tieneTelemetria,
+            marcadoSinDatos,
+            quemado: tieneTelemetria
+          };
+        });
         rehidratarMapaRendidos(arr);
 
         const parsedMax = parseInt(maxModEfectivo, 10);
@@ -1358,8 +1401,8 @@
           ? Math.min(arr.length, parsedMax)
           : arr.length;
 
-        completadosCountActual = arr.filter((m) => m.quemado).length;
-        todosCompletadosActual = completadosCountActual >= totalRequeridosActual;
+        conTelemetriaCountActual = arr.filter((m) => m.tieneTelemetria).length;
+        todosConTelemetriaActual = conTelemetriaCountActual >= totalRequeridosActual;
         estadosModulosActuales = arr;
         return arr;
       }
@@ -1370,20 +1413,30 @@
             ? env.construirQuery({ modulo: m.id, cargo: fallbackCargo, perfilCargo })
             : queryBase;
           const href = m.quemado ? "javascript:void(0)" : `${m.archivo}${extraQuery}`;
-          const descTexto = sesionCerradaPostInforme
-            ? "Sesión cerrada tras emisión de informe (módulo bloqueado)."
-            : (m.quemado ? "Módulo ejecutado en este bloque/sesión (no re-ejecutable)." : m.desc);
-          const badgeTexto = sesionCerradaPostInforme
-            ? "🔒 BLOQUEADO"
-            : (m.quemado ? "🔒 EJECUTADO" : "INICIAR →");
+
+          let descTexto = m.desc;
+          let badgeClase = "go";
+          let badgeTexto = "INICIAR →";
+          let cardExtraClass = "";
+
+          if (m.tieneTelemetria) {
+            descTexto = "Telemetría registrada en esta sesión (módulo completado).";
+            badgeClase = "done";
+            badgeTexto = "✓ TELEMETRÍA OK";
+          } else if (m.marcadoSinDatos) {
+            descTexto = "Marcado sin telemetría real: ejecute nuevamente para capturar métricas.";
+            badgeClase = "warn";
+            badgeTexto = "⚠ SIN TELEMETRÍA";
+            cardExtraClass = "sin-telemetria";
+          }
 
           return `
-            <a href="${href}" data-mod-id="${m.id}" data-quemado="${m.quemado ? "1" : "0"}" aria-disabled="${m.quemado ? "true" : "false"}" class="mod-card ${m.quemado ? "quemado" : ""}">
+            <a href="${href}" data-mod-id="${m.id}" data-quemado="${m.quemado ? "1" : "0"}" aria-disabled="${m.quemado ? "true" : "false"}" class="mod-card ${m.quemado ? "quemado" : ""} ${cardExtraClass}">
               <div class="mod-info">
                 <span class="mod-title">${m.num}. ${m.titulo}</span>
                 <span class="mod-desc">${descTexto}</span>
               </div>
-              <span class="mod-badge ${m.quemado ? "done" : "go"}">
+              <span class="mod-badge ${badgeClase}">
                 ${badgeTexto}
               </span>
             </a>
@@ -1433,6 +1486,8 @@
       }
 
       function sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs) {
+        if (!todosConTelemetriaActual || !tieneRespaldoHdvValido()) return;
+
         const folioGenerado = `SMK-B2B-${Date.now()}`;
         const payloadEstado = {
           rut: fallbackRut,
@@ -1449,7 +1504,7 @@
           informeEstado: "EMITIDO",
           folio: folioGenerado,
           enlaceInforme: enlaceInformeAbs,
-          modulosCompletados: completadosCountActual,
+          modulosCompletados: conTelemetriaCountActual,
           totalModulos: totalRequeridosActual,
           fechaCierre: new Date().toISOString()
         };
@@ -1479,7 +1534,7 @@
                   ...item,
                   estado: "EJECUTADO",
                   estadoEnlace: "EJECUTADO",
-                  modulosCompletados: completadosCountActual,
+                  modulosCompletados: conTelemetriaCountActual,
                   totalModulos: totalRequeridosActual,
                   informeListo: true,
                   informeEstado: "EMITIDO",
@@ -1499,13 +1554,13 @@
           informe_listo: true,
           folio: folioGenerado,
           enlace_informe_pericial: enlaceInformeAbs,
-          modulos_completados: completadosCountActual,
+          modulos_completados: conTelemetriaCountActual,
           total_modulos: totalRequeridosActual
         });
       }
 
       async function enviarInformeAutomaticoEncargado(forzarIntento = false) {
-        if (!todosCompletadosActual || !tieneRespaldoHdvValido()) return false;
+        if (!todosConTelemetriaActual || !tieneRespaldoHdvValido()) return false;
         const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
         const enlaceTrabajadorAbs = new URL(construirUrlDestinoTrabajador(), window.location.href).toString();
 
@@ -1514,7 +1569,7 @@
         if (localStorage.getItem(keyAutoEnvio) === "ENVIADO") {
           estadoEnvioEl.textContent = correoEncargadoEmpresa
             ? `✓ Informe pericial enviado automáticamente a ${correoEncargadoEmpresa}`
-            : "✓ Batería completa e informe pericial registrados para la empresa";
+            : "✓ Batería completa con telemetría e informe pericial registrados para la empresa";
           estadoEnvioEl.className = "estado-envio-informe ok";
           return true;
         }
@@ -1522,7 +1577,7 @@
         if (!forzarIntento && localStorage.getItem(keyIntentoEnvio) === "1") {
           estadoEnvioEl.textContent = correoEncargadoEmpresa
             ? `Aviso registrado para ${correoEncargadoEmpresa} (respaldo local activo)`
-            : "Batería completada (sin correo de encargado configurado en la sesión)";
+            : "Batería completada con telemetría (sin correo de encargado configurado en la sesión)";
           estadoEnvioEl.className = "estado-envio-informe warn";
           return false;
         }
@@ -1533,7 +1588,7 @@
         const destinoCorreo = correoEncargadoEmpresa || "contacto@sensometrika.com";
         const asunto = `Informe Pericial Psicosensométrico · ${fallbackNombre} (${fallbackRut}) — ${fallbackEmpresa}`;
         const texto =
-          `Se ha completado la totalidad de los módulos psicosensométricos (${completadosCountActual}/${totalRequeridosActual}) para:\n\n` +
+          `Se ha completado la totalidad de los módulos psicosensométricos con telemetría (${conTelemetriaCountActual}/${totalRequeridosActual}) para:\n\n` +
           `• Trabajador: ${fallbackNombre}\n` +
           `• RUT: ${fallbackRut}\n` +
           `• Cargo: ${fallbackCargo}\n` +
@@ -1564,7 +1619,7 @@
               plan: planEfectivo || null,
               orden: ordenEfectiva || null,
               blocks: blocksEfectivos || null,
-              modulosCompletados: completadosCountActual,
+              modulosCompletados: conTelemetriaCountActual,
               totalModulos: totalRequeridosActual,
               enlace: enlaceInformeAbs,
               enlaceInforme: enlaceInformeAbs,
@@ -1586,7 +1641,7 @@
           correo_encargado: destinoCorreo,
           correo_apr_configurado: correoEncargadoEmpresa || null,
           correo_enviado: enviadoOk,
-          modulos_completados: completadosCountActual,
+          modulos_completados: conTelemetriaCountActual,
           total_modulos: totalRequeridosActual,
           enlace_informe_pericial: enlaceInformeAbs,
           enlace_resultado_trabajador: enlaceTrabajadorAbs
@@ -1599,7 +1654,7 @@
         } else {
           estadoEnvioEl.textContent = correoEncargadoEmpresa
             ? `Aviso registrado para ${correoEncargadoEmpresa} (respaldo local activo)`
-            : "Batería completada (sin correo de encargado configurado en la sesión)";
+            : "Batería completada con telemetría (sin correo de encargado configurado en la sesión)";
           estadoEnvioEl.className = "estado-envio-informe warn";
         }
         return enviadoOk;
@@ -1607,17 +1662,7 @@
 
       function refrescarEstadoInformeYBloqueoHdv() {
         const hdvOk = tieneRespaldoHdvValido();
-
-        if (sesionCerradaPostInforme) {
-          boxHdvMenu.classList.remove("visible");
-          if (inpHdvMenuArchivo) inpHdvMenuArchivo.disabled = true;
-          btnInforme.disabled = false;
-          btnInforme.setAttribute("aria-disabled", "false");
-          btnInforme.textContent = "📋 Ver Resumen de Sesión Cerrada →";
-          estadoEnvioEl.textContent = "✓ Sesión cerrada: módulos bloqueados para esta evaluación.";
-          estadoEnvioEl.className = "estado-envio-informe ok";
-          return;
-        }
+        const modulosSinTelemetria = estadosModulosActuales.filter(m => m.marcadoSinDatos);
 
         if (requiereHdv) {
           boxHdvMenu.classList.add("visible");
@@ -1637,14 +1682,19 @@
           boxHdvMenu.classList.remove("visible");
         }
 
-        if (!todosCompletadosActual) {
+        if (!todosConTelemetriaActual) {
           btnInforme.disabled = true;
           btnInforme.setAttribute("aria-disabled", "true");
-          btnInforme.textContent = `🔒 Módulos completados: ${completadosCountActual} de ${totalRequeridosActual}`;
-          estadoEnvioEl.textContent = requiereHdv && !hdvOk
-            ? "Recuerda subir el archivo de HDV y completar todos los módulos para habilitar el cierre."
-            : "El botón de cierre y el envío automático al encargado se activan al completar todos los módulos.";
-          estadoEnvioEl.className = "estado-envio-informe";
+          btnInforme.textContent = `🔒 Telemetría válida: ${conTelemetriaCountActual} de ${totalRequeridosActual}`;
+          if (modulosSinTelemetria.length > 0) {
+            estadoEnvioEl.textContent = `Hay ${modulosSinTelemetria.length} módulo(s) marcado(s) sin telemetría real: no se emite informe sin telemetría.`;
+            estadoEnvioEl.className = "estado-envio-informe warn";
+          } else {
+            estadoEnvioEl.textContent = requiereHdv && !hdvOk
+              ? "Recuerda subir el archivo de HDV y completar todos los módulos con telemetría para habilitar el cierre."
+              : "El botón de cierre y el envío automático al encargado se activan al completar todos los módulos con telemetría real.";
+            estadoEnvioEl.className = "estado-envio-informe";
+          }
           return;
         }
 
@@ -1652,7 +1702,7 @@
           btnInforme.disabled = true;
           btnInforme.setAttribute("aria-disabled", "true");
           btnInforme.textContent = "🔒 HDV Pendiente · Suba el archivo para cerrar";
-          estadoEnvioEl.textContent = "Módulos completos, pero el cierre está bloqueado hasta subir el archivo HDV y finalizar el proceso.";
+          estadoEnvioEl.textContent = "Módulos con telemetría completos, pero el cierre está bloqueado hasta subir el archivo HDV.";
           estadoEnvioEl.className = "estado-envio-informe warn";
           return;
         }
@@ -1666,14 +1716,14 @@
       function sincronizarMenuCompleto() {
         calcularEstadosModulos();
         renderizarListaModulos();
-        procesarBiometriaPorAvance(completadosCountActual, totalRequeridosActual, false);
+        procesarBiometriaPorAvance(conTelemetriaCountActual, totalRequeridosActual, false);
         refrescarEstadoInformeYBloqueoHdv();
       }
 
       listaEl.addEventListener("click", (e) => {
         const card = e.target.closest(".mod-card");
         if (!card) return;
-        if (card.dataset.quemado === "1" || sesionCerradaPostInforme) {
+        if (card.dataset.quemado === "1") {
           e.preventDefault();
           e.stopPropagation();
           return;
@@ -1688,7 +1738,6 @@
       });
 
       inpHdvMenuArchivo.addEventListener("change", async (e) => {
-        if (sesionCerradaPostInforme) return;
         const rawFiles = Array.from(e.target.files || []);
         e.target.value = "";
         if (rawFiles.length === 0) return;
@@ -1742,20 +1791,13 @@
 
       btnInforme.addEventListener("click", async () => {
         if (cerrandoSesionEnCurso) return;
-        if (sesionCerradaPostInforme) {
-          cerrandoSesionEnCurso = true;
-          btnInforme.disabled = true;
-          await procesarBiometriaPorAvance(completadosCountActual, totalRequeridosActual, true);
-          window.location.href = construirUrlDestinoTrabajador();
-          return;
-        }
-        if (!todosCompletadosActual || !tieneRespaldoHdvValido()) return;
+        if (!todosConTelemetriaActual || !tieneRespaldoHdvValido()) return;
 
         cerrandoSesionEnCurso = true;
         btnInforme.disabled = true;
 
         try {
-          await procesarBiometriaPorAvance(completadosCountActual, totalRequeridosActual, true);
+          await procesarBiometriaPorAvance(conTelemetriaCountActual, totalRequeridosActual, true);
 
           localStorage.setItem(clavePostInformeDirecta, "true");
           localStorage.setItem(claveBloqueadoDirecta, "true");
@@ -1767,7 +1809,7 @@
 
           dispararEventoMenu("CIERRE_SESION_TRABAJADOR", {
             destino: "resultado_trabajador.html",
-            modulos_completados: completadosCountActual,
+            modulos_completados: conTelemetriaCountActual,
             total_modulos: totalRequeridosActual
           });
 
