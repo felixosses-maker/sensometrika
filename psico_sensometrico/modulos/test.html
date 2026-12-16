@@ -130,6 +130,22 @@
       white-space: nowrap;
     }
 
+    .trazabilidad-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      background: #070d17;
+      border: 1px solid #17253d;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.64rem;
+      color: var(--text-muted);
+    }
+
+    .trazabilidad-strip span strong {
+      color: var(--text-secondary);
+    }
+
     .title-main {
       font-size: 0.98rem;
       font-weight: 900;
@@ -540,6 +556,14 @@
         <span class="badge-perfil" id="lblBadgePerfil">Perfil: Conductor Vehículo Liviano</span>
       </div>
 
+      <div class="trazabilidad-strip" id="stripTrazabilidad">
+        <span>RUT: <strong id="lblTrazaRut">--</strong></span>
+        <span>·</span>
+        <span>Cargo: <strong id="lblTrazaCargo">--</strong></span>
+        <span>·</span>
+        <span>Token/Compra: <strong id="lblTrazaToken">--</strong></span>
+      </div>
+
       <h1 class="title-main">Factores Humanos, Conducta y Riesgo Operacional</h1>
       <p class="sub-copy" id="lblDescripcionCargo">
         Cuestionario orientativo de factores humanos y control de riesgo operacional (28 ítems base + 6 ítems específicos del rol). Puedes escuchar cada pregunta en voz alta con el botón 🔊.
@@ -608,6 +632,8 @@
       }
 
       const urlParams = new URLSearchParams(window.location.search);
+      const inicioEvaluacionMs = Date.now();
+      const inicioEvaluacionIso = new Date(inicioEvaluacionMs).toISOString();
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
@@ -618,16 +644,24 @@
         return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
       }
 
+      function limpiarRut(val) {
+        return String(val || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
+
       const usrGuardado = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"))
         || parseJsonSafe(localStorage.getItem("sensometrika_datos_usuario"))
         || {};
       const sesionGuardada = parseJsonSafe(localStorage.getItem("sensometrika_sesion")) || {};
 
       const rut = decodeURIComponent(urlParams.get("rut") || usrGuardado.rut || localStorage.getItem("sensometrika_rut") || "--");
-      const nombre = decodeURIComponent(urlParams.get("nombre") || usrGuardado.nombre || localStorage.getItem("sensometrika_nombre") || "Evaluado");
+      const nombre = decodeURIComponent(urlParams.get("nombre") || urlParams.get("trabajador") || usrGuardado.nombre || localStorage.getItem("sensometrika_nombre") || "Evaluado");
       const cargo = decodeURIComponent(urlParams.get("cargo") || usrGuardado.cargo || localStorage.getItem("sensometrika_cargo") || "Conductor Vehículo Liviano");
       const empresa = decodeURIComponent(urlParams.get("empresa") || usrGuardado.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "Empresa Mandante");
-      const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase();
+      const rutEmpresa = decodeURIComponent(urlParams.get("rutEmpresa") || usrGuardado.rutEmpresa || "");
+      const codigoCompra = decodeURIComponent(urlParams.get("codigoCompra") || usrGuardado.codigoCompra || "");
+      const tokenAcceso = decodeURIComponent(urlParams.get("token") || usrGuardado.token || "");
+
+      const cleanRut = limpiarRut(rut);
       const rutKey = cleanRut || "SINRUT";
 
       const modeEfectivo = (urlParams.get("mode") || usrGuardado.mode || "b2b").trim();
@@ -655,7 +689,8 @@
       const sesionCerradaPorInforme =
         localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_post_informe`) === "true" ||
         localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_bloqueado`) === "true" ||
-        localStorage.getItem(`smk_psicosensometrico_${runScope}_post_informe`) === "true";
+        localStorage.getItem(`smk_psicosensometrico_${runScope}_post_informe`) === "true" ||
+        localStorage.getItem(`smk_psico_${sessionId}_cerrada`) === "true";
 
       const perfilRaw = [
         urlParams.get("perfilCargo"),
@@ -695,6 +730,10 @@
 
       const perfilCargo = normalizarPerfil(perfilRaw);
 
+      document.getElementById("lblTrazaRut").textContent = rut;
+      document.getElementById("lblTrazaCargo").textContent = cargo;
+      document.getElementById("lblTrazaToken").textContent = tokenAcceso || codigoCompra || sessionId.slice(-8);
+
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
@@ -706,7 +745,11 @@
             modality_code: "PSICOSENSOMETRICO_B2B",
             metrics: {
               session_id: sessionId,
+              session_trabajador: sessionId,
               run_scope: runScope,
+              token_trabajador: tokenAcceso || null,
+              codigo_compra: codigoCompra || null,
+              rut_empresa: limpiarRut(rutEmpresa) || null,
               perfil_cargo: perfilCargo,
               cargo,
               ...metrics
@@ -753,109 +796,111 @@
       };
 
       const ITEMS_BASE = [
-        { id: "D1_01", dim: "D1", rev: false, riesgo: true, texto: "Cuando aparece una señal o aviso repentino, suelo reaccionar de inmediato antes de analizar por completo el entorno." },
-        { id: "D1_02", dim: "D1", rev: false, riesgo: true, texto: "En tareas que exigen calma y precisión, me cuesta mantener la paciencia si el ritmo se vuelve lento." },
-        { id: "D1_03", dim: "D1", rev: true,  riesgo: false, texto: "Antes de ejecutar una maniobra o acción importante, verifico siempre las condiciones aunque implique tomarme unos segundos más." },
-        { id: "D1_04", dim: "D1", rev: false, riesgo: true, texto: "Cuando siento que voy atrasado o apurado, tiendo a acelerar mis movimientos más de lo recomendable." },
-        { id: "D1_05", dim: "D1", rev: false, riesgo: true, texto: "En situaciones de rutina o espera prolongada, a veces actúo por impulso solo para romper la tensión o el aburrimiento." },
-        { id: "D1_06", dim: "D1", rev: true,  riesgo: false, texto: "Logro contener el impulso de responder rápido cuando la instrucción exige esperar una señal exacta." },
+        { id: "D1_01", dim: "D1", eje: "presion", rev: false, riesgo: true, texto: "Cuando aparece una señal o aviso repentino, suelo reaccionar de inmediato antes de analizar por completo el entorno." },
+        { id: "D1_02", dim: "D1", eje: "presion", rev: false, riesgo: true, texto: "En tareas que exigen calma y precisión, me cuesta mantener la paciencia si el ritmo se vuelve lento." },
+        { id: "D1_03", dim: "D1", eje: "presion", rev: true,  riesgo: false, texto: "Antes de ejecutar una maniobra o acción importante, verifico siempre las condiciones aunque implique tomarme unos segundos más." },
+        { id: "D1_04", dim: "D1", eje: "presion", rev: false, riesgo: true, texto: "Cuando siento que voy atrasado o apurado, tiendo a acelerar mis movimientos más de lo recomendable." },
+        { id: "D1_05", dim: "D1", eje: "presion", rev: false, riesgo: true, texto: "En situaciones de rutina o espera prolongada, a veces actúo por impulso solo para romper la tensión o el aburrimiento." },
+        { id: "D1_06", dim: "D1", eje: "presion", rev: true,  riesgo: false, texto: "Logro contener el impulso de responder rápido cuando la instrucción exige esperar una señal exacta." },
 
-        { id: "D2_01", dim: "D2", rev: false, riesgo: true,  texto: "Cometer un error seguido me genera irritación o tensión que afecta mi concentración en el siguiente paso." },
-        { id: "D2_02", dim: "D2", rev: true,  riesgo: false, texto: "Cuando fallo en una tarea o maniobra, puedo resetear mi atención y continuar con el mismo método sin desordenarme." },
-        { id: "D2_03", dim: "D2", rev: false, riesgo: true,  texto: "Si algo no resulta a la primera o hay un imprevisto técnico/operativo, me cuesta mantener la calma." },
-        { id: "D2_04", dim: "D2", rev: false, riesgo: true,  texto: "La presión por cumplir un tiempo o meta exigente hace que me equivoque con mayor facilidad." },
-        { id: "D2_05", dim: "D2", rev: true,  riesgo: false, texto: "Ante correcciones o fallos repetidos, mantengo el control de mis movimientos en vez de forzarlos." },
-        { id: "D2_06", dim: "D2", rev: false, riesgo: true,  texto: "Cuando acumulo dos o tres errores seguidos, siento que pierdo fluidez y me cuesta retomar el ritmo." },
+        { id: "D2_01", dim: "D2", eje: "presion", rev: false, riesgo: true,  texto: "Cometer un error seguido me genera irritación o tensión que afecta mi concentración en el siguiente paso." },
+        { id: "D2_02", dim: "D2", eje: "presion", rev: true,  riesgo: false, texto: "Cuando fallo en una tarea o maniobra, puedo resetear mi atención y continuar con el mismo método sin desordenarme." },
+        { id: "D2_03", dim: "D2", eje: "presion", rev: false, riesgo: true,  texto: "Si algo no resulta a la primera o hay un imprevisto técnico/operativo, me cuesta mantener la calma." },
+        { id: "D2_04", dim: "D2", eje: "presion", rev: false, riesgo: true,  texto: "La presión por cumplir un tiempo o meta exigente hace que me equivoque con mayor facilidad." },
+        { id: "D2_05", dim: "D2", eje: "presion", rev: true,  riesgo: false, texto: "Ante correcciones o fallos repetidos, mantengo el control de mis movimientos en vez de forzarlos." },
+        { id: "D2_06", dim: "D2", eje: "presion", rev: false, riesgo: true,  texto: "Cuando acumulo dos o tres errores seguidos, siento que pierdo fluidez y me cuesta retomar el ritmo." },
 
-        { id: "D3_01", dim: "D3", rev: false, riesgo: true,  texto: "En jornadas prolongadas o repetitivas, noto que mi atención tiende a 'irse' por breves instantes." },
-        { id: "D3_02", dim: "D3", rev: true,  riesgo: false, texto: "Reconozco oportunamente cuándo mi nivel de cansancio o sueño puede afectar mi concentración." },
-        { id: "D3_03", dim: "D3", rev: false, riesgo: true,  texto: "Cuando me concentro en una tarea principal, me resulta difícil notar señales o avisos secundarios a mi alrededor." },
-        { id: "D3_04", dim: "D3", rev: false, riesgo: true,  texto: "Dormir menos horas de las habituales o tener un descanso irregular influye notoriamente en mi agilidad mental." },
-        { id: "D3_05", dim: "D3", rev: false, riesgo: true,  texto: "En tramos monótonos o de vigilancia continua, siento pesadez mental o necesidad de cambiar de estímulo." },
-        { id: "D3_06", dim: "D3", rev: true,  riesgo: false, texto: "Mantengo un nivel estable de alerta aun cuando la tarea exige sostener la atención durante varios minutos." },
+        { id: "D3_01", dim: "D3", eje: "fatiga", rev: false, riesgo: true,  texto: "En jornadas prolongadas o repetitivas, noto que mi atención tiende a 'irse' por breves instantes." },
+        { id: "D3_02", dim: "D3", eje: "fatiga", rev: true,  riesgo: false, texto: "Reconozco oportunamente cuándo mi nivel de cansancio o sueño puede afectar mi concentración." },
+        { id: "D3_03", dim: "D3", eje: "fatiga", rev: false, riesgo: true,  texto: "Cuando me concentro en una tarea principal, me resulta difícil notar señales o avisos secundarios a mi alrededor." },
+        { id: "D3_04", dim: "D3", eje: "fatiga", rev: false, riesgo: true,  texto: "Dormir menos horas de las habituales o tener un descanso irregular influye notoriamente en mi agilidad mental." },
+        { id: "D3_05", dim: "D3", eje: "fatiga", rev: false, riesgo: true,  texto: "En tramos monótonos o de vigilancia continua, siento pesadez mental o necesidad de cambiar de estímulo." },
+        { id: "D3_06", dim: "D3", eje: "fatiga", rev: true,  riesgo: false, texto: "Mantengo un nivel estable de alerta aun cuando la tarea exige sostener la atención durante varios minutos." },
 
-        { id: "D4_01", dim: "D4", rev: true,  riesgo: false, texto: "Respeto los procedimientos y límites establecidos incluso cuando nadie me está supervisando directamente." },
-        { id: "D4_02", dim: "D4", rev: false, riesgo: true,  texto: "Cuando una regla o paso previo parece lento o engorroso, a veces me salto partes para avanzar más rápido." },
-        { id: "D4_03", dim: "D4", rev: true,  riesgo: false, texto: "Prefiero cumplir estrictamente el protocolo antes que tomar un atajo que comprometa la seguridad o la precisión." },
-        { id: "D4_04", dim: "D4", rev: false, riesgo: true,  texto: "Si conozco bien una tarea, siento que puedo flexibilizar las indicaciones sin que haya un riesgo real." },
-        { id: "D4_05", dim: "D4", rev: true,  riesgo: false, texto: "Acepto con objetividad mis limitaciones o puntos débiles cuando una prueba o evaluación los evidencia." },
-        { id: "D4_06", dim: "D4", rev: false, riesgo: true,  texto: "En ocasiones considero que las normas o pasos de control son excesivos frente a la experiencia práctica." },
+        { id: "D4_01", dim: "D4", eje: "entorno", rev: true,  riesgo: false, texto: "Respeto los procedimientos y límites establecidos incluso cuando nadie me está supervisando directamente." },
+        { id: "D4_02", dim: "D4", eje: "entorno", rev: false, riesgo: true,  texto: "Cuando una regla o paso previo parece lento o engorroso, a veces me salto partes para avanzar más rápido." },
+        { id: "D4_03", dim: "D4", eje: "entorno", rev: true,  riesgo: false, texto: "Prefiero cumplir estrictamente el protocolo antes que tomar un atajo que comprometa la seguridad o la precisión." },
+        { id: "D4_04", dim: "D4", eje: "entorno", rev: false, riesgo: true,  texto: "Si conozco bien una tarea, siento que puedo flexibilizar las indicaciones sin que haya un riesgo real." },
+        { id: "D4_05", dim: "D4", eje: "entorno", rev: true,  riesgo: false, texto: "Acepto con objetividad mis limitaciones o puntos débiles cuando una prueba o evaluación los evidencia." },
+        { id: "D4_06", dim: "D4", eje: "entorno", rev: false, riesgo: true,  texto: "En ocasiones considero que las normas o pasos de control son excesivos frente a la experiencia práctica." },
 
-        { id: "VC_01", dim: "VC", rev: false, riesgo: false, texto: "En toda mi vida laboral o cotidiana, jamás he sentido impaciencia, distracción ni molestia ante un imprevisto." },
-        { id: "VC_02", dim: "VC", rev: true,  riesgo: false, texto: "Es normal que en algún momento del día sienta cansancio, distracción o necesidad de ajustar mi ritmo." },
-        { id: "VC_03", dim: "VC", rev: true,  riesgo: false, texto: "Respondo a este cuestionario manteniendo atención en cada enunciado y no marcando opciones al azar." },
-        { id: "VC_04", dim: "VC", rev: false, riesgo: false, texto: "A veces me cuesta sostener la concentración si un cuestionario tiene muchas preguntas seguidas." }
+        { id: "VC_01", dim: "VC", eje: "validez", rev: false, riesgo: false, texto: "En toda mi vida laboral o cotidiana, jamás he sentido impaciencia, distracción ni molestia ante un imprevisto." },
+        { id: "VC_02", dim: "VC", eje: "validez", rev: true,  riesgo: false, texto: "Es normal que en algún momento del día sienta cansancio, distracción o necesidad de ajustar mi ritmo." },
+        { id: "VC_03", dim: "VC", eje: "validez", rev: true,  riesgo: false, texto: "Respondo a este cuestionario manteniendo atención en cada enunciado y no marcando opciones al azar." },
+        { id: "VC_04", dim: "VC", eje: "validez", rev: false, riesgo: false, texto: "A veces me cuesta sostener la concentración si un cuestionario tiene muchas preguntas seguidas." }
       ];
 
       const ITEMS_POR_CARGO = {
         conductor_bus_interurbano: [
-          { id: "RO_BI01", dim: "RO", rev: false, riesgo: true, texto: "Cuando llevo atraso respecto al itinerario en carretera, siento presión por recuperar minutos acelerando o tomando márgenes ajustados." },
-          { id: "RO_BI02", dim: "RO", rev: true,  riesgo: false, texto: "Mantengo distancia de seguimiento prudente, conducción suave y margen de frenado considerando la masa del bus y la seguridad de los pasajeros." },
-          { id: "RO_BI03", dim: "RO", rev: false, riesgo: true, texto: "En tramos largos, rectos o nocturnos en carretera, me cuesta notar a tiempo la relajación o pérdida de concentración." },
-          { id: "RO_BI04", dim: "RO", rev: true,  riesgo: false, texto: "Ante lluvia, neblina, calzada resbaladiza, obras viales o baja visibilidad, reduzco la velocidad y evito adelantamientos riesgosos." },
-          { id: "RO_BI05", dim: "RO", rev: false, riesgo: true, texto: "Si ocurre una demora por congestión, control en ruta o un imprevisto con pasajeros, a veces pierdo la calma al retomar la marcha." },
-          { id: "RO_BI06", dim: "RO", rev: true,  riesgo: false, texto: "Si presento somnolencia, cansancio o una alerta de cabina/ruta antes o durante el viaje, aviso y aplico los protocolos de pausa o detención." }
+          { id: "RO_BI01", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Cuando llevo atraso respecto al itinerario en carretera, siento presión por recuperar minutos acelerando o tomando márgenes ajustados." },
+          { id: "RO_BI02", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Mantengo distancia de seguimiento prudente, conducción suave y margen de frenado considerando la masa del bus y la seguridad de los pasajeros." },
+          { id: "RO_BI03", dim: "RO", eje: "fatiga",  rev: false, riesgo: true, texto: "En tramos largos, rectos o nocturnos en carretera, me cuesta notar a tiempo la relajación o pérdida de concentración." },
+          { id: "RO_BI04", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Ante lluvia, neblina, calzada resbaladiza, obras viales o baja visibilidad, reduzco la velocidad y evito adelantamientos riesgosos." },
+          { id: "RO_BI05", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Si ocurre una demora por congestión, control en ruta o un imprevisto con pasajeros, a veces pierdo la calma al retomar la marcha." },
+          { id: "RO_BI06", dim: "RO", eje: "fatiga",  rev: true,  riesgo: false, texto: "Si presento somnolencia, cansancio o una alerta de cabina/ruta antes o durante el viaje, aviso y aplico los protocolos de pausa o detención." }
         ],
         conductor_liviano: [
-          { id: "RO_L01", dim: "RO", rev: false, riesgo: true, texto: "Para recuperar tiempo en ruta, tiendo a aumentar la velocidad más allá de lo aconsejable para el camino." },
-          { id: "RO_L02", dim: "RO", rev: true,  riesgo: false, texto: "Si hay polvo, neblina, lluvia o ripio suelto, ajusto la velocidad y amplío la distancia de seguridad sin dudarlo." },
-          { id: "RO_L03", dim: "RO", rev: false, riesgo: true, texto: "Cuando voy detrás de un vehículo lento en tramos con visibilidad acotada, me cuesta esperar un punto seguro para adelantar." },
-          { id: "RO_L04", dim: "RO", rev: true,  riesgo: false, texto: "Respeto los límites de conducción, cinturón, comunicación radial y controles en faena aunque el traslado sea corto." },
-          { id: "RO_L05", dim: "RO", rev: false, riesgo: true, texto: "Si ocurre una maniobra brusca o un susto en camino ripiado, siento que me cuesta volver rápido a un ritmo calmado." },
-          { id: "RO_L06", dim: "RO", rev: true,  riesgo: false, texto: "Si noto cansancio visual o fatiga en trayecto, prefiero detenerme o reportar antes de forzar el tramo." }
+          { id: "RO_L01", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Para recuperar tiempo en ruta, tiendo a aumentar la velocidad más allá de lo aconsejable para el camino." },
+          { id: "RO_L02", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Si hay polvo, neblina, lluvia o ripio suelto, ajusto la velocidad y amplío la distancia de seguridad sin dudarlo." },
+          { id: "RO_L03", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Cuando voy detrás de un vehículo lento en tramos con visibilidad acotada, me cuesta esperar un punto seguro para adelantar." },
+          { id: "RO_L04", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Respeto los límites de conducción, cinturón, comunicación radial y controles en faena aunque el traslado sea corto." },
+          { id: "RO_L05", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Si ocurre una maniobra brusca o un susto en camino ripiado, siento que me cuesta volver rápido a un ritmo calmado." },
+          { id: "RO_L06", dim: "RO", eje: "fatiga",  rev: true,  riesgo: false, texto: "Si noto cansancio visual o fatiga en trayecto, prefiero detenerme o reportar antes de forzar el tramo." }
         ],
         conductor_brigada: [
-          { id: "RO_CB01", dim: "RO", rev: false, riesgo: true, texto: "Ante un despacho de emergencia o alarma de incendio, tiendo a acelerar o forzar maniobras antes de evaluar el camino." },
-          { id: "RO_CB02", dim: "RO", rev: true,  riesgo: false, texto: "Mantengo una conducción controlada y segura en caminos forestales o estrechos incluso cuando hay apremio por llegar." },
-          { id: "RO_CB03", dim: "RO", rev: false, riesgo: true, texto: "Cuando el humo, el polvo o las pendientes dificultan la ruta, me cuesta moderar el ritmo si la brigada espera avance rápido." },
-          { id: "RO_CB04", dim: "RO", rev: true,  riesgo: false, texto: "Verifico las condiciones de la unidad de brigada, carga/estanque y vías de salida antes y durante el desplazamiento." },
-          { id: "RO_CB05", dim: "RO", rev: false, riesgo: true, texto: "Si surge un cambio repentino de ruta o un obstáculo en el camino, puedo reaccionar de forma apresurada." },
-          { id: "RO_CB06", dim: "RO", rev: true,  riesgo: false, texto: "Si percibo fatiga, humo o riesgo en el trayecto de la unidad, informo de inmediato y ajusto la operación." }
+          { id: "RO_CB01", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Ante un despacho de emergencia o alarma de incendio, tiendo a acelerar o forzar maniobras antes de evaluar el camino." },
+          { id: "RO_CB02", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Mantengo una conducción controlada y segura en caminos forestales o estrechos incluso cuando hay apremio por llegar." },
+          { id: "RO_CB03", dim: "RO", eje: "entorno", rev: false, riesgo: true, texto: "Cuando el humo, el polvo o las pendientes dificultan la ruta, me cuesta moderar el ritmo si la brigada espera avance rápido." },
+          { id: "RO_CB04", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Verifico las condiciones de la unidad de brigada, carga/estanque y vías de salida antes y durante el desplazamiento." },
+          { id: "RO_CB05", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Si surge un cambio repentino de ruta o un obstáculo en el camino, puedo reaccionar de forma apresurada." },
+          { id: "RO_CB06", dim: "RO", eje: "fatiga",  rev: true,  riesgo: false, texto: "Si percibo fatiga, humo o riesgo en el trayecto de la unidad, informo de inmediato y ajusto la operación." }
         ],
         conductor_camion_pesado: [
-          { id: "RO_CP01", dim: "RO", rev: false, riesgo: true, texto: "Con camión cargado, a veces confío en la inercia o en el frenado en pendientes o curvas más de lo prudente." },
-          { id: "RO_CP02", dim: "RO", rev: true,  riesgo: false, texto: "Anticipo distancias de frenado, desniveles, puntos ciegos y cambios de adherencia considerando el peso del equipo." },
-          { id: "RO_CP03", dim: "RO", rev: false, riesgo: true, texto: "En rutas con tráfico mixto, vehículos livianos o accesos angostos, me cuesta mantener la calma si el avance se detiene." },
-          { id: "RO_CP04", dim: "RO", rev: true,  riesgo: false, texto: "Respeto rigurosamente los límites de velocidad, carga, descansos y revisiones previas del camión forestal o minero." },
-          { id: "RO_CP05", dim: "RO", rev: false, riesgo: true, texto: "La conducción prolongada en faena o ruta pesada hace que a veces subestime señales tempranas de cansancio." },
-          { id: "RO_CP06", dim: "RO", rev: true,  riesgo: false, texto: "Ante cualquier falla mecánica, pérdida de eficiencia de frenos o fatiga marcada, detengo el equipo en lugar seguro y aviso." }
+          { id: "RO_CP01", dim: "RO", eje: "entorno", rev: false, riesgo: true, texto: "Con camión cargado, a veces confío en la inercia o en el frenado en pendientes o curvas más de lo prudente." },
+          { id: "RO_CP02", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Anticipo distancias de frenado, desniveles, puntos ciegos y cambios de adherencia considerando el peso del equipo." },
+          { id: "RO_CP03", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "En rutas con tráfico mixto, vehículos livianos o accesos angostos, me cuesta mantener la calma si el avance se detiene." },
+          { id: "RO_CP04", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Respeto rigurosamente los límites de velocidad, carga, descansos y revisiones previas del camión forestal o minero." },
+          { id: "RO_CP05", dim: "RO", eje: "fatiga",  rev: false, riesgo: true, texto: "La conducción prolongada en faena o ruta pesada hace que a veces subestime señales tempranas de cansancio." },
+          { id: "RO_CP06", dim: "RO", eje: "fatiga",  rev: true,  riesgo: false, texto: "Ante cualquier falla mecánica, pérdida de eficiencia de frenos o fatiga marcada, detengo el equipo en lugar seguro y aviso." }
         ],
         conductor_transporte_personal: [
-          { id: "RO_TP01", dim: "RO", rev: false, riesgo: true, texto: "Cuando llevo pasajeros o trabajadores a horario, siento presión por ganar minutos en la ruta." },
-          { id: "RO_TP02", dim: "RO", rev: true,  riesgo: false, texto: "Priorizo siempre una conducción suave, predecible y defensiva para proteger la integridad de quienes viajan conmigo." },
-          { id: "RO_TP03", dim: "RO", rev: false, riesgo: true, texto: "En tramos con neblina, pavimento húmedo o ripio, a veces me cuesta ceder el paso o esperar condiciones óptimas para adelantar." },
-          { id: "RO_TP04", dim: "RO", rev: true,  riesgo: false, texto: "Verifico que todos los ocupantes usen cinturón y respeten las normas internas antes de iniciar o reanudar la marcha." },
-          { id: "RO_TP05", dim: "RO", rev: false, riesgo: true, texto: "Si hay ruido, conversaciones o distracciones dentro del vehículo, me cuesta mantener el mismo nivel de atención en la vía." },
-          { id: "RO_TP06", dim: "RO", rev: true,  riesgo: false, texto: "Si siento somnolencia, fatiga o condiciones adversas en la ruta, detengo el traslado y comunico a supervisión." }
+          { id: "RO_TP01", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Cuando llevo pasajeros o trabajadores a horario, siento presión por ganar minutos en la ruta." },
+          { id: "RO_TP02", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Priorizo siempre una conducción suave, predecible y defensiva para proteger la integridad de quienes viajan conmigo." },
+          { id: "RO_TP03", dim: "RO", eje: "entorno", rev: false, riesgo: true, texto: "En tramos con neblina, pavimento húmedo o ripio, a veces me cuesta ceder el paso o esperar condiciones óptimas para adelantar." },
+          { id: "RO_TP04", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Verifico que todos los ocupantes usen cinturón y respeten las normas internas antes de iniciar o reanudar la marcha." },
+          { id: "RO_TP05", dim: "RO", eje: "fatiga",  rev: false, riesgo: true, texto: "Si hay ruido, conversaciones o distracciones dentro del vehículo, me cuesta mantener el mismo nivel de atención en la vía." },
+          { id: "RO_TP06", dim: "RO", eje: "fatiga",  rev: true,  riesgo: false, texto: "Si siento somnolencia, fatiga o condiciones adversas en la ruta, detengo el traslado y comunico a supervisión." }
         ],
         maquinaria_forestal: [
-          { id: "RO_M01", dim: "RO", rev: false, riesgo: true, texto: "Cuando se exige rendimiento o producción, tiendo a acelerar los movimientos de la máquina aun en zonas estrechas o con pendiente." },
-          { id: "RO_M02", dim: "RO", rev: true,  riesgo: false, texto: "Verifico perímetros, desniveles y puntos ciegos antes de iniciar o continuar una maniobra con el equipo." },
-          { id: "RO_M03", dim: "RO", rev: false, riesgo: true, texto: "Si cometo un fallo de cálculo o un roce con la máquina, a veces intento corregirlo rápido en vez de frenar y reordenar." },
-          { id: "RO_M04", dim: "RO", rev: true,  riesgo: false, texto: "Mantengo los resguardos, procedimientos y límites de operación del equipo sin tomar atajos por costumbre." },
-          { id: "RO_M05", dim: "RO", rev: false, riesgo: true, texto: "La vibración, el ruido o la repetición de ciclos me llevan a perder precisión sin darme cuenta de inmediato." },
-          { id: "RO_M06", dim: "RO", rev: true,  riesgo: false, texto: "Si percibo que el equipo o el terreno presenta condiciones anómalas, detengo la operación y reporto." }
+          { id: "RO_M01", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Cuando se exige rendimiento o producción, tiendo a acelerar los movimientos de la máquina aun en zonas estrechas o con pendiente." },
+          { id: "RO_M02", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Verifico perímetros, desniveles y puntos ciegos antes de iniciar o continuar una maniobra con el equipo." },
+          { id: "RO_M03", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Si cometo un fallo de cálculo o un roce con la máquina, a veces intento corregirlo rápido en vez de frenar y reordenar." },
+          { id: "RO_M04", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Mantengo los resguardos, procedimientos y límites de operación del equipo sin tomar atajos por costumbre." },
+          { id: "RO_M05", dim: "RO", eje: "fatiga",  rev: false, riesgo: true, texto: "La vibración, el ruido o la repetición de ciclos me llevan a perder precisión sin darme cuenta de inmediato." },
+          { id: "RO_M06", dim: "RO", eje: "fatiga",  rev: true,  riesgo: false, texto: "Si percibo que el equipo o el terreno presenta condiciones anómalas, detengo la operación y reporto." }
         ],
         jefe_brigada: [
-          { id: "RO_J01", dim: "RO", rev: false, riesgo: true, texto: "Ante presión por cumplir objetivos o tiempos, puedo sostener una operación aun cuando las condiciones se vuelven inciertas." },
-          { id: "RO_J02", dim: "RO", rev: true,  riesgo: false, texto: "Si detecto un riesgo real para el equipo, freno o replanteo la maniobra sin ceder a la prisa ni a la presión." },
-          { id: "RO_J03", dim: "RO", rev: false, riesgo: true, texto: "Cuando un escenario cambia de forma repentina, tiendo a decidir con rapidez antes de revisar toda la información." },
-          { id: "RO_J04", dim: "RO", rev: true,  riesgo: false, texto: "Exijo y aplico los protocolos de seguridad de forma pareja, sin excepciones por confianza o experiencia." },
-          { id: "RO_J05", dim: "RO", rev: false, riesgo: true, texto: "En momentos de alta tensión o imprevistos, me cuesta mantener la calma al dar instrucciones al equipo." },
-          { id: "RO_J06", dim: "RO", rev: true,  riesgo: false, texto: "Evalúo periódicamente el cansancio del equipo y de mí mismo para evitar decisiones precipitadas." }
+          { id: "RO_J01", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Ante presión por cumplir objetivos o tiempos, puedo sostener una operación aun cuando las condiciones se vuelven inciertas." },
+          { id: "RO_J02", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Si detecto un riesgo real para el equipo, freno o replanteo la maniobra sin ceder a la prisa ni a la presión." },
+          { id: "RO_J03", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Cuando un escenario cambia de forma repentina, tiendo a decidir con rapidez antes de revisar toda la información." },
+          { id: "RO_J04", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Exijo y aplico los protocolos de seguridad de forma pareja, sin excepciones por confianza o experiencia." },
+          { id: "RO_J05", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "En momentos de alta tensión o imprevistos, me cuesta mantener la calma al dar instrucciones al equipo." },
+          { id: "RO_J06", dim: "RO", eje: "fatiga",  rev: true,  riesgo: false, texto: "Evalúo periódicamente el cansancio del equipo y de mí mismo para evitar decisiones precipitadas." }
         ],
         brigadista: [
-          { id: "RO_B01", dim: "RO", rev: false, riesgo: true, texto: "En una emergencia o avance rápido del fuego, a veces actúo por impulso antes de confirmar la instrucción o ruta." },
-          { id: "RO_B02", dim: "RO", rev: true,  riesgo: false, texto: "Mantengo presentes en todo momento las rutas de escape, zonas seguras y comunicación con mi cuadrilla." },
-          { id: "RO_B03", dim: "RO", rev: false, riesgo: true, texto: "Si el avance es exigente o el terreno es complejo, puedo apartarme del grupo o tomar un tramo por cuenta propia." },
-          { id: "RO_B04", dim: "RO", rev: true,  riesgo: false, texto: "Uso el equipo y sigo las medidas de seguridad sin relajarlas por calor, humo o cansancio." },
-          { id: "RO_B05", dim: "RO", rev: false, riesgo: true, texto: "Ante un cambio brusco de viento, humo o terreno, me cuesta regular la tensión y mantener el orden." },
-          { id: "RO_B06", dim: "RO", rev: true,  riesgo: false, texto: "Aviso oportunamente si siento agotamiento extremo, mareo o deshidratación durante la intervención." }
+          { id: "RO_B01", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "En una emergencia o avance rápido del fuego, a veces actúo por impulso antes de confirmar la instrucción o ruta." },
+          { id: "RO_B02", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Mantengo presentes en todo momento las rutas de escape, zonas seguras y comunicación con mi cuadrilla." },
+          { id: "RO_B03", dim: "RO", eje: "entorno", rev: false, riesgo: true, texto: "Si el avance es exigente o el terreno es complejo, puedo apartarme del grupo o tomar un tramo por cuenta propia." },
+          { id: "RO_B04", dim: "RO", eje: "entorno", rev: true,  riesgo: false, texto: "Uso el equipo y sigo las medidas de seguridad sin relajarlas por calor, humo o cansancio." },
+          { id: "RO_B05", dim: "RO", eje: "presion", rev: false, riesgo: true, texto: "Ante un cambio brusco de viento, humo o terreno, me cuesta regular la tensión y mantener el orden." },
+          { id: "RO_B06", dim: "RO", eje: "fatiga",  rev: true,  riesgo: false, texto: "Aviso oportunamente si siento agotamiento extremo, mareo o deshidratación durante la intervención." }
         ]
       };
 
       const todosItems = [...ITEMS_BASE, ...(ITEMS_POR_CARGO[perfilCargo] || ITEMS_POR_CARGO.conductor_liviano)];
       const respuestas = {};
+      const historialRespuestas = [];
+      const preguntasEscuchadas = new Set();
 
       const soportaVoz = typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
       let botonActivoVoz = null;
@@ -884,6 +929,7 @@
         detenerVoz();
         if (eraElMismo) return;
 
+        preguntasEscuchadas.add(item.id);
         const incluirEscala = document.getElementById("chkIncluirEscalaVoz").checked;
         const textoEscala = incluirEscala
           ? " Opciones del 1 al 5: 1 total desacuerdo, 2 en desacuerdo, 3 a veces, 4 de acuerdo, 5 total acuerdo."
@@ -925,6 +971,9 @@
         if (!params.get("rut") && rut && rut !== "--") params.set("rut", rut);
         if (!params.get("cargo") && cargo) params.set("cargo", cargo);
         if (!params.get("empresa") && empresa) params.set("empresa", empresa);
+        if (!params.get("rutEmpresa") && rutEmpresa) params.set("rutEmpresa", rutEmpresa);
+        if (!params.get("codigoCompra") && codigoCompra) params.set("codigoCompra", codigoCompra);
+        if (!params.get("token") && tokenAcceso) params.set("token", tokenAcceso);
         if (!params.get("perfilCargo") && perfilCargo) params.set("perfilCargo", perfilCargo);
         if (!params.get("session") && sessionId) params.set("session", sessionId);
         if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
@@ -1000,7 +1049,18 @@
         if (!btn) return;
         const id = btn.dataset.id;
         const val = parseInt(btn.dataset.val, 10);
+        const valorAnterior = respuestas[id] || null;
+        const esModificacion = valorAnterior !== null && valorAnterior !== val;
+
         respuestas[id] = val;
+        historialRespuestas.push({
+          itemId: id,
+          valor: val,
+          valorAnterior,
+          esModificacion,
+          elapsedMs: Date.now() - inicioEvaluacionMs,
+          ts: new Date().toISOString()
+        });
 
         const row = btn.parentElement;
         row.querySelectorAll(".likert-btn").forEach(b => b.classList.remove("selected"));
@@ -1022,11 +1082,23 @@
         return Number((suma / items.length).toFixed(2));
       }
 
+      function calcularEjePorcentaje(ejeCode) {
+        const itemsEje = todosItems.filter(i => i.eje === ejeCode);
+        if (!itemsEje.length) return 0;
+        const propensiones = itemsEje.map(it => {
+          const val = respuestas[it.id];
+          const riesgoVal = it.riesgo ? val : (6 - val);
+          return ((riesgoVal - 1) / 4) * 100;
+        });
+        const prom = propensiones.reduce((a, b) => a + b, 0) / propensiones.length;
+        return Math.round(Math.max(0, Math.min(100, prom)));
+      }
+
       function calcularPropensionRiesgoOperacional() {
         const itemsRiesgo = todosItems.filter(i => i.riesgo || i.dim === "RO");
-        const valores = itemsRiesgo.map(it => it.rev ? (6 - respuestas[it.id]) : respuestas[it.id]);
+        const valores = itemsRiesgo.map(it => it.riesgo ? respuestas[it.id] : (6 - respuestas[it.id]));
         const prom = valores.reduce((a, b) => a + b, 0) / valores.length;
-        return Math.round(((prom - 1) / 4) * 100);
+        return Math.round(Math.max(0, Math.min(100, ((prom - 1) / 4) * 100)));
       }
 
       const btnGuardar = document.getElementById("btnGuardarTest");
@@ -1070,12 +1142,21 @@
         btnGuardar.textContent = "Registrando evaluación...";
         detenerVoz();
 
+        const finEvaluacionMs = Date.now();
+        const duracionSeg = Math.max(1, Math.round((finEvaluacionMs - inicioEvaluacionMs) / 1000));
+        const totalModificaciones = historialRespuestas.filter(h => h.esModificacion).length;
+
         const d1 = calcularDimension("D1");
         const d2 = calcularDimension("D2");
         const d3 = calcularDimension("D3");
         const d4 = calcularDimension("D4");
         const vc = calcularDimension("VC");
         const ro = calcularDimension("RO");
+
+        const presionPct = calcularEjePorcentaje("presion");
+        const entornoPct = calcularEjePorcentaje("entorno");
+        const fatigaPct = calcularEjePorcentaje("fatiga");
+
         const indicePropensionRiesgo = calcularPropensionRiesgoOperacional();
         const inconsistenciaAlerta = (respuestas["VC_01"] >= 4 && respuestas["VC_04"] <= 2);
         const efectividad = Math.max(0, Math.min(100, 100 - indicePropensionRiesgo));
@@ -1088,8 +1169,12 @@
           aprobado,
           efectividad,
           perfilCargo,
+          perfilEtiqueta: PERFILES_META[perfilCargo].etiqueta,
           cargo,
           empresa,
+          rutEmpresa,
+          codigoCompra,
+          token: tokenAcceso,
           rut,
           nombre,
           session: sessionId,
@@ -1104,9 +1189,22 @@
             RO_riesgo_cargo: ro,
             VC_consistencia: vc
           },
+          subescalasRiesgo: {
+            presionPct,
+            entornoPct,
+            fatigaPct
+          },
           indicePropensionRiesgo,
           inconsistenciaAlerta,
-          fechaRegistro: new Date().toLocaleString("es-CL", { hour12: false })
+          trazabilidad: {
+            inicioIso: inicioEvaluacionIso,
+            finIso: new Date(finEvaluacionMs).toISOString(),
+            duracionSeg,
+            totalModificaciones,
+            preguntasEscuchadas: Array.from(preguntasEscuchadas),
+            userAgent: typeof navigator !== "undefined" ? navigator.userAgent : ""
+          },
+          fechaRegistro: new Date(finEvaluacionMs).toLocaleString("es-CL", { hour12: false })
         };
 
         const prefijoLegado = `smk_psicosensometrico_${rutKey}_${sessionId}`;
@@ -1121,6 +1219,7 @@
           localStorage.setItem(rendidosKey, JSON.stringify(rendidos));
         });
 
+        localStorage.setItem(`smk_psico_${sessionId}_modulo_test_factores`, JSON.stringify(payloadTest));
         localStorage.setItem("sensometrika_test_factores", JSON.stringify(payloadTest));
         localStorage.setItem(`sensometrika_test_factores_${rutKey}_${sessionId}`, "true");
         localStorage.setItem(`sensometrika_last_test_factores_${rutKey}_${sessionId}`, JSON.stringify(payloadTest));
@@ -1133,12 +1232,19 @@
 
         try {
           await enviarTelemetriaSupabase("FACTORES_HUMANOS_RIESGO", {
+            trabajador_nombre: nombre,
+            trabajador_rut: rut,
             total_items: todosItems.length,
             dimensiones: payloadTest.dimensiones,
             indice_propension_riesgo: indicePropensionRiesgo,
+            ro_presion_pct: presionPct,
+            ro_entorno_pct: entornoPct,
+            ro_fatiga_pct: fatigaPct,
             efectividad,
             aprobado,
-            inconsistencia_alerta: inconsistenciaAlerta
+            inconsistencia_alerta: inconsistenciaAlerta,
+            alerta_consistencia: inconsistenciaAlerta,
+            trazabilidad: payloadTest.trazabilidad
           }, aprobado);
         } catch (_e) {}
 
