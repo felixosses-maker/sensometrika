@@ -1,6 +1,6 @@
 /**
- * Sensometrika - Servicio Serverless de Despacho de Correos (Resend API)
- * Archivo: api/enviar-correo.js
+- Sensometrika - Servicio Serverless de Despacho de Correos (Resend API)
+- Archivo: api/enviar-correo.js
  */
 const crypto = require('crypto');
 
@@ -18,7 +18,11 @@ function normalizarListaModulos(modulosRaw, fallbackTexto) {
 }
 
 function esTipoEnlaceTrabajador(tipo) {
-  return tipo === 'enlace_trabajador_ro' || tipo === 'b2b_trabajador_link';
+  return (
+    tipo === 'enlace_trabajador_ro' ||
+    tipo === 'enlace_trabajador_psico' ||
+    tipo === 'b2b_trabajador_link'
+  );
 }
 
 function esTipoInformePericial(tipo) {
@@ -27,7 +31,10 @@ function esTipoInformePericial(tipo) {
     tipo === 'b2b_dictamen_apr' ||
     tipo === 'ro_dictamen_apr' ||
     tipo === 'ro_informe_pericial' ||
-    tipo === 'informe_pericial_ro'
+    tipo === 'informe_pericial_ro' ||
+    tipo === 'psico_dictamen_apr' ||
+    tipo === 'psico_informe_pericial' ||
+    tipo === 'informe_pericial_psico'
   );
 }
 
@@ -67,7 +74,15 @@ function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceE
 }
 
 function esContextoPsicosensometrico({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
-  if (tipo === 'consola_empresa') return true;
+  if (
+    tipo === 'consola_empresa' ||
+    tipo === 'enlace_trabajador_psico' ||
+    tipo === 'psico_dictamen_apr' ||
+    tipo === 'psico_informe_pericial' ||
+    tipo === 'informe_pericial_psico'
+  ) {
+    return true;
+  }
   const combinado = [
     plan,
     planNombre,
@@ -98,15 +113,15 @@ function describirPlanB2B(planRaw, { esPsico = false, esRiesgo = false } = {}) {
   }
   if (esPsico || p.includes('PSICO') || p.includes('SENSOMETRICO')) {
     if (p.includes('FULL') || p.includes('COMPLETO')) {
-      return { codigo: 'PSICO_FULL', etiqueta: 'Plan Psicosensométrico Full (B2B)' };
+      return { codigo: 'PSICO_FULL', etiqueta: 'Pase Psicosensométrico Full (B2B)' };
     }
     if (p.includes('PLUS') || p.includes('AVANZADO')) {
-      return { codigo: 'PSICO_PLUS', etiqueta: 'Plan Psicosensométrico Plus (B2B)' };
+      return { codigo: 'PSICO_PLUS', etiqueta: 'Pase Psicosensométrico Plus (B2B)' };
     }
     if (p && p !== 'BASICO' && p !== 'BÁSICO') {
-      return { codigo: p, etiqueta: `Evaluación Psicosensométrica · ${String(planRaw).trim()}` };
+      return { codigo: p, etiqueta: `Pase Psicosensométrico · ${String(planRaw).trim()}` };
     }
-    return { codigo: 'PSICOSENSOMETRICO', etiqueta: 'Evaluación Psicosensométrica B2B' };
+    return { codigo: 'PSICOSENSOMETRICO', etiqueta: 'Pase Psicosensométrico B2B' };
   }
   if (p.includes('ALTO') || p.includes('COMPLEJIDAD')) {
     return { codigo: 'ALTO_DESEMPENO', etiqueta: 'Plan Alto Desempeño (Evaluación Sensométrica B2B)' };
@@ -415,6 +430,23 @@ module.exports = async (req, res) => {
           nueva_evaluacion: '1'
         });
         enlaceFinal = `${cleanDomain}/riesgo_operacional/verificacion_trabajador.html?${qsTrabajadorRo.toString()}`;
+      } else if (esTrabajadorLink && esFlujoSensometrico) {
+        const qsTrabajadorPsico = new URLSearchParams({
+          env: 'psicosensometrico',
+          mode: 'b2b',
+          rama: 'psico_sensometrico',
+          token: String(generatedToken),
+          ...(sessionId ? { session: String(sessionId) } : {}),
+          ...(rutFinal && rutFinal !== 'N/A' ? { rut: String(rutFinal) } : {}),
+          ...(destinatarioNombre ? { nombre: String(destinatarioNombre), trabajador: String(destinatarioNombre) } : {}),
+          ...(cargo ? { cargo: String(cargo) } : {}),
+          ...(empresa ? { empresa: String(empresa) } : {}),
+          ...(rutEmpresa ? { rutEmpresa: String(rutEmpresa) } : {}),
+          ...(codigoCompra ? { codigoCompra: String(codigoCompra) } : {}),
+          ...(correo_apr ? { correo_apr: String(correo_apr) } : {}),
+          nueva_evaluacion: '1'
+        });
+        enlaceFinal = `${cleanDomain}/psico_sensometrico/verificacion_trabajador.html?${qsTrabajadorPsico.toString()}`;
       } else if (tipoToken === 'b2b') {
         if (esFlujoRiesgo) {
           const qsRiesgo = new URLSearchParams({
@@ -433,6 +465,9 @@ module.exports = async (req, res) => {
           enlaceFinal = `${cleanDomain}/riesgo_operacional/dashboard_empresa.html?${qsRiesgo.toString()}`;
         } else if (esFlujoSensometrico) {
           const qsSensometrico = new URLSearchParams({
+            env: 'psicosensometrico',
+            mode: 'b2b',
+            validado: '1',
             token: String(generatedToken),
             ...(empresa ? { empresa: String(empresa) } : {}),
             ...(rutEmpresa ? { rut: String(rutEmpresa) } : {}),
@@ -500,7 +535,7 @@ module.exports = async (req, res) => {
         dictamen ||
         (esFlujoRiesgo
           ? 'INFORME PERICIAL DE RIESGO OPERACIONAL EMITIDO'
-          : (esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA REGISTRADA' : 'EVALUACIÓN SENSOMÉTRICA REGISTRADA'));
+          : (esFlujoSensometrico ? 'PASE PSICOSENSOMÉTRICO EVALUADO Y REGISTRADO' : 'EVALUACIÓN SENSOMÉTRICA REGISTRADA'));
       const esApto =
         (String(dictamenTexto).toUpperCase().includes('APTO') ||
           String(dictamenTexto).toUpperCase().includes('CONTROLADO') ||
@@ -531,7 +566,7 @@ module.exports = async (req, res) => {
         (esFlujoRiesgo
           ? `Informe Pericial de Riesgo Operacional · ${trabajadorNombre} (${rutFinal})`
           : (esFlujoSensometrico
-            ? `Dictamen Psicosensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`
+            ? `Informe Psicosensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`
             : `Dictamen Sensométrico ${folioTexto} · ${trabajadorNombre} (${razonSocial})`));
 
       htmlContent = `
@@ -542,7 +577,7 @@ module.exports = async (req, res) => {
           <div style="max-width: 580px; margin: 0 auto; background: #091120; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.65);">
             <div style="padding: 24px; text-align: center; border-bottom: 1px solid #15263e; background: #060d19;">
               <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #38bdf8; font-size: 14px;">B2B</span></h1>
-              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">${esFlujoRiesgo ? 'Informe Pericial · Riesgo Operacional' : (esFlujoSensometrico ? 'Notificación Pericial Psicosensométrica' : 'Notificación Pericial Sensométrica')}</p>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">${esFlujoRiesgo ? 'Informe Pericial · Riesgo Operacional' : (esFlujoSensometrico ? 'Notificación Pericial · Pase Psicosensométrico' : 'Notificación Pericial Sensométrica')}</p>
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 20px; color: #38bdf8; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-bottom: 14px;">
@@ -551,7 +586,7 @@ module.exports = async (req, res) => {
 
               <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Informe pericial emitido para ${trabajadorNombre}</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px 0;">
-                Se encuentra disponible el <strong style="color: #38bdf8;">${esFlujoRiesgo ? 'Informe Pericial de Riesgo Operacional' : (esFlujoSensometrico ? 'Dictamen Psicosensométrico' : 'Dictamen Sensométrico')}</strong> correspondiente a <strong style="color: #ffffff;">${razonSocial} (${rutEmpTexto})</strong>.
+                Se encuentra disponible el <strong style="color: #38bdf8;">${esFlujoRiesgo ? 'Informe Pericial de Riesgo Operacional' : (esFlujoSensometrico ? 'Informe Psicosensométrico' : 'Dictamen Sensométrico')}</strong> correspondiente a <strong style="color: #ffffff;">${razonSocial} (${rutEmpTexto})</strong>.
               </p>
 
               <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: left; font-size: 12.5px; line-height: 1.65;">
@@ -568,7 +603,7 @@ module.exports = async (req, res) => {
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 18px;">
                 <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #10b981; color: #04101d; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px;">
-                  ${esFlujoRiesgo ? 'Ver Informe Pericial RO →' : 'Abrir Informe →'}
+                  ${esFlujoRiesgo ? 'Ver Informe Pericial RO →' : (esFlujoSensometrico ? 'Abrir Informe Psicosensométrico →' : 'Abrir Informe →')}
                 </a>
                 <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
                   Enlace directo al informe pericial:<br>
@@ -596,16 +631,16 @@ module.exports = async (req, res) => {
       const planCodigoVisible = esFlujoRiesgo
         ? 'RIESGO_OPERACIONAL'
         : (esFlujoSensometrico && (!planRawValor || String(planRawValor).toUpperCase() === 'BASICO')
-          ? (planNombre ? String(planNombre).trim().toUpperCase() : 'PSICOSENSOMETRICO')
+          ? (planNombre ? String(planNombre).trim().toUpperCase() : 'PASE_PSICOSENSOMETRICO')
           : planInfo.codigo);
       const vigenciaTexto = vigencia || '72 horas o según vigencia de sesión B2B';
 
       const etiquetaEvaluacion = esFlujoRiesgo
         ? 'Evaluación de Riesgo Operacional'
-        : (esFlujoSensometrico ? 'Evaluación Psicosensométrica' : 'Evaluación Sensométrica');
+        : (esFlujoSensometrico ? 'Pase Psicosensométrico' : 'Evaluación Sensométrica');
       const etiquetaEvaluacionMayus = esFlujoRiesgo
         ? 'EVALUACIÓN DE RIESGO OPERACIONAL'
-        : (esFlujoSensometrico ? 'EVALUACIÓN PSICOSENSOMÉTRICA' : 'EVALUACIÓN SENSOMÉTRICA');
+        : (esFlujoSensometrico ? 'PASE PSICOSENSOMÉTRICO' : 'EVALUACIÓN SENSOMÉTRICA');
 
       asunto = customSubject || `${etiquetaEvaluacion} · ${destinatarioNombre} (${razonSocial})`;
       htmlContent = `
@@ -616,16 +651,16 @@ module.exports = async (req, res) => {
           <div style="max-width: 580px; margin: 0 auto; background: #091120; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.65);">
             <div style="padding: 24px; text-align: center; border-bottom: 1px solid #15263e; background: #060d19;">
               <h1 style="margin: 0; font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #ffffff;">SENSOMETRIKA <span style="color: #38bdf8; font-size: 14px;">B2B</span></h1>
-              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">${etiquetaEvaluacionMayus} CORPORATIVA</p>
+              <p style="margin: 4px 0 0 0; font-size: 10px; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700;">${etiquetaEvaluacionMayus} CORPORATIVO</p>
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 20px; color: #38bdf8; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-bottom: 14px;">
-                Acceso a ${etiquetaEvaluacion} Habilitado
+                ${etiquetaEvaluacion} Habilitado
               </span>
 
               <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Estimado(a) ${destinatarioNombre}:</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px 0;">
-                Hemos habilitado su acceso personal para rendir su <strong style="color: #38bdf8;">${etiquetaEvaluacion}</strong> asignada por <strong style="color: #ffffff;">${razonSocial}</strong> (${planEtiquetaVisible} · ${vigenciaTexto}).
+                Hemos habilitado su <strong style="color: #38bdf8;">${etiquetaEvaluacion}</strong> asignado por <strong style="color: #ffffff;">${razonSocial}</strong> (${planEtiquetaVisible} · ${vigenciaTexto}).
               </p>
 
               <div style="background: #060d19; border: 1px solid #15263e; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; text-align: left; font-size: 12.5px; line-height: 1.6;">
@@ -726,7 +761,7 @@ module.exports = async (req, res) => {
         </html>
       `;
     } else {
-      const nombrePlanTexto = planNombre || (detalles && detalles.nombrePlan) || 'Pase Sensométrico B2C';
+      const nombrePlanTexto = planNombre || (detalles && detalles.nombrePlan) || 'Pase Psicosensométrico';
       const planUpper = String(nombrePlanTexto).toUpperCase();
       let vigenciaPorDefecto = '48 horas o hasta completar el plan';
       if (planUpper.includes('FULL')) {
@@ -764,7 +799,7 @@ module.exports = async (req, res) => {
 
               <div style="background: #131b2e; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 24px;">
                 <a href="${enlaceFinal}" target="_blank" style="display: inline-block; background: #10b981; color: #000000; text-decoration: none; font-weight: 900; font-size: 14px; padding: 13px 28px; border-radius: 10px; box-shadow: 0 4px 15px rgba(16, 185, 129, 0.35);">
-                  Ingresar a mis Simulaciones →
+                  Ingresar a Pase Psicosensométrico →
                 </a>
                 <p style="font-size: 11px; color: #64748b; margin: 14px 0 0 0; word-break: break-all;">
                   Si el botón no abre, haz clic directo en este enlace seguro:<br>
