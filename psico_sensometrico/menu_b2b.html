@@ -627,6 +627,15 @@
         }
       };
 
+      const ALIAS_MODULOS = {
+        reactimetro: ["reactimetro", "reactimetro_avanzado", "reactimetro_pro", "reaccion"],
+        palancas: ["palancas", "palancas_bimanual", "coordinacion_bimanual"],
+        punteo: ["punteo", "punteo_ritmo", "ritmo_visomotriz"],
+        vigilancia: ["vigilancia", "vigilancia_fatiga", "pvt", "fatiga"],
+        carga_dual: ["carga_dual", "carga_dual_cognitiva", "atencion_dividida"],
+        test_factores: ["test_factores", "factores_humanos", "test", "conducta"]
+      };
+
       const BATERIAS_POR_CLAVE = {
         bus_interurbano: {
           etiqueta: "Conductor Bus Interurbano",
@@ -734,6 +743,12 @@
       );
       const runScope = `${rutKey}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
+      const prefijosScope = Array.from(new Set([
+        `smk_psicosensometrico_${runScope}`,
+        `smk_psicosensometrico_${rutKey}_${sessionId}`,
+        `smk_psicosensometrico_${sessionId}`
+      ].filter(Boolean)));
+
       const scopesCheckpoint = Array.from(new Set([
         sessionId,
         runScope,
@@ -816,6 +831,101 @@
         || idSesionConfirmado.cupos
         || (usrPsicoCoincide ? usrPsico.cupos : "")
         || "";
+
+      function registroMarcaCompletado(val) {
+        if (!val) return false;
+        if (val === true || val === "completado" || val === "ejecutado") return true;
+        if (typeof val === "object") {
+          return Boolean(
+            val.completado === true ||
+            val.ejecutado === true ||
+            val.quemado === true ||
+            val.estado === "completado" ||
+            val.estado === "ejecutado" ||
+            val.resultado ||
+            val.metricas ||
+            val.fechaFin ||
+            val.fecha_fin ||
+            val.timestamp
+          );
+        }
+        return false;
+      }
+
+      function moduloYaEjecutadoEnSesion(modId) {
+        if (sesionCerradaPostInforme) return true;
+
+        const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
+
+        if (SyncCore) {
+          for (const fnName of ["estaModuloCompletado", "esModuloEjecutado", "moduloCompletado"]) {
+            if (typeof SyncCore[fnName] === "function") {
+              for (const cid of candidatosId) {
+                try {
+                  if (SyncCore[fnName](cid, { rut: cleanRut, sessionId, runScope }) === true) return true;
+                  if (SyncCore[fnName](cleanRut, sessionId, cid) === true) return true;
+                } catch (_e) {}
+              }
+            }
+          }
+          if (typeof SyncCore.obtenerEstadoConsolidado === "function") {
+            try {
+              const est = SyncCore.obtenerEstadoConsolidado({ rut: cleanRut, sessionId, runScope });
+              const mapa = est && (est.modulos || est.modulosRendidos || est.rendidos);
+              if (mapa && typeof mapa === "object") {
+                if (candidatosId.some((cid) => registroMarcaCompletado(mapa[cid]))) return true;
+              }
+            } catch (_e) {}
+          }
+        }
+
+        for (const pref of prefijosScope) {
+          const rendidosObj = parseJsonSafe(localStorage.getItem(`${pref}_modulos_rendidos`));
+          if (rendidosObj && typeof rendidosObj === "object") {
+            if (candidatosId.some((cid) => registroMarcaCompletado(rendidosObj[cid]))) return true;
+          }
+
+          for (const cid of candidatosId) {
+            const modObj = parseJsonSafe(localStorage.getItem(`${pref}_modulo_${cid}`));
+            if (registroMarcaCompletado(modObj)) return true;
+
+            if (localStorage.getItem(`${pref}_modulo_${cid}_completado`) === "true") return true;
+            if (localStorage.getItem(`${pref}_${cid}_completado`) === "true") return true;
+          }
+        }
+
+        const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"));
+        if (sesGlobal && (!sesGlobal.session || sesGlobal.session === sessionId || sesGlobal.sessionId === sessionId)) {
+          const mapsSes = [sesGlobal.modulos, sesGlobal.modulosRendidos, sesGlobal.rendidos, sesGlobal.resultados];
+          for (const m of mapsSes) {
+            if (m && typeof m === "object" && candidatosId.some((cid) => registroMarcaCompletado(m[cid]))) {
+              return true;
+            }
+          }
+        }
+
+        for (const cid of candidatosId) {
+          const rawKey = localStorage.getItem(`sensometrika_${cid}_${rutKey}_${sessionId}`);
+          if (rawKey !== null && rawKey !== "" && rawKey !== "null") return true;
+          const rawKeySinRut = localStorage.getItem(`sensometrika_${cid}_${sessionId}`);
+          if (rawKeySinRut !== null && rawKeySinRut !== "" && rawKeySinRut !== "null") return true;
+        }
+
+        return false;
+      }
+
+      function rehidratarMapaRendidos(estadosArr) {
+        const mapa = {};
+        estadosArr.forEach((m) => {
+          if (m.quemado) mapa[m.id] = true;
+        });
+        for (const pref of prefijosScope) {
+          try {
+            const prev = parseJsonSafe(localStorage.getItem(`${pref}_modulos_rendidos`)) || {};
+            localStorage.setItem(`${pref}_modulos_rendidos`, JSON.stringify({ ...prev, ...mapa }));
+          } catch (_e) {}
+        }
+      }
 
       let capturaBioEnCurso = false;
 
@@ -1124,12 +1234,6 @@
       }
 
       function crearEnvFallback() {
-        const rendidosKeyScoped = `smk_psicosensometrico_${runScope}_modulos_rendidos`;
-        const rendidosKeyLegado = `smk_psicosensometrico_${rutKey}_${sessionId}_modulos_rendidos`;
-        const rendidos = parseJsonSafe(localStorage.getItem(rendidosKeyScoped))
-          || (!planEfectivo && !blocksEfectivos && !ordenEfectiva ? parseJsonSafe(localStorage.getItem(rendidosKeyLegado)) : null)
-          || {};
-
         const idKeyScoped = `smk_psicosensometrico_${runScope}_identidad`;
         const idKeyLegado = `smk_psicosensometrico_${rutKey}_${sessionId}_identidad`;
         const idSesion = parseJsonSafe(localStorage.getItem(idKeyScoped))
@@ -1147,21 +1251,7 @@
             };
           },
           estaModuloCompletado(modId) {
-            if (sesionCerradaPostInforme) return true;
-            if (rendidos[modId] === true) return true;
-            if (modId === "reactimetro" && (rendidos.reactimetro_pro === true || localStorage.getItem(`sensometrika_reactimetro_pro_${rutKey}_${sessionId}`) !== null)) {
-              return true;
-            }
-            if (localStorage.getItem(`sensometrika_${modId}_${rutKey}_${sessionId}`) !== null) {
-              return true;
-            }
-            const modScoped = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_${modId}`));
-            if (modScoped && (modScoped.estado === "completado" || modScoped.completado === true)) return true;
-            if (!planEfectivo && !blocksEfectivos && !ordenEfectiva) {
-              const modLegado = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_modulo_${modId}`));
-              return Boolean(modLegado && (modLegado.estado === "completado" || modLegado.completado === true));
-            }
-            return false;
+            return moduloYaEjecutadoEnSesion(modId);
           },
           construirQuery(extra = {}) {
             const params = new URLSearchParams(window.location.search);
@@ -1192,9 +1282,19 @@
         };
       }
 
-      const env = (window.SMKEnv && typeof window.SMKEnv.crearEntorno === "function")
+      const envBase = (window.SMKEnv && typeof window.SMKEnv.crearEntorno === "function")
         ? window.SMKEnv.crearEntorno("psicosensometrico", MODULOS.map(m => m.archivo))
         : crearEnvFallback();
+
+      const env = {
+        ...envBase,
+        estaModuloCompletado(modId) {
+          if (moduloYaEjecutadoEnSesion(modId)) return true;
+          return typeof envBase.estaModuloCompletado === "function"
+            ? Boolean(envBase.estaModuloCompletado(modId))
+            : false;
+        }
+      };
 
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
@@ -1229,71 +1329,7 @@
         avatarBox.innerHTML = `<img src="${identidad.foto}" alt="${env.nombre || fallbackNombre}">`;
       }
 
-      const estadosModulos = MODULOS.map(m => ({
-        ...m,
-        quemado: sesionCerradaPostInforme || (
-          typeof env.estaModuloCompletado === "function"
-            ? Boolean(env.estaModuloCompletado(m.id))
-            : false
-        )
-      }));
-
-      const totalRequeridos = (() => {
-        const parsedMax = parseInt(maxModEfectivo, 10);
-        if (Number.isFinite(parsedMax) && parsedMax > 0) {
-          return Math.min(estadosModulos.length, parsedMax);
-        }
-        return estadosModulos.length;
-      })();
-
-      const completadosCount = estadosModulos.filter(m => m.quemado).length;
-      const todosCompletados = completadosCount >= totalRequeridos;
-
-      procesarBiometriaPorAvance(completadosCount, totalRequeridos, false);
-
       const listaEl = document.getElementById("listaModulos");
-      listaEl.innerHTML = estadosModulos.map(m => {
-        const extraQuery = typeof env.construirQuery === "function"
-          ? env.construirQuery({ modulo: m.id, cargo: fallbackCargo, perfilCargo })
-          : queryBase;
-        const href = m.quemado ? "javascript:void(0)" : `${m.archivo}${extraQuery}`;
-        const descTexto = sesionCerradaPostInforme
-          ? "Sesión cerrada tras emisión de informe (módulo bloqueado)."
-          : (m.quemado ? "Módulo ejecutado en este bloque/sesión (no re-ejecutable)." : m.desc);
-        const badgeTexto = sesionCerradaPostInforme
-          ? "🔒 BLOQUEADO"
-          : (m.quemado ? "🔒 EJECUTADO" : "INICIAR →");
-
-        return `
-          <a href="${href}" data-mod-id="${m.id}" data-quemado="${m.quemado ? "1" : "0"}" aria-disabled="${m.quemado ? "true" : "false"}" class="mod-card ${m.quemado ? "quemado" : ""}">
-            <div class="mod-info">
-              <span class="mod-title">${m.num}. ${m.titulo}</span>
-              <span class="mod-desc">${descTexto}</span>
-            </div>
-            <span class="mod-badge ${m.quemado ? "done" : "go"}">
-              ${badgeTexto}
-            </span>
-          </a>
-        `;
-      }).join("");
-
-      listaEl.addEventListener("click", (e) => {
-        const card = e.target.closest(".mod-card");
-        if (!card) return;
-        if (card.dataset.quemado === "1" || sesionCerradaPostInforme) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        const modId = card.dataset.modId;
-        const destino = card.getAttribute("href");
-        if (modId && destino && destino !== "javascript:void(0)") {
-          e.preventDefault();
-          dispararEventoMenu(`INICIO_MODULO_${modId.toUpperCase()}`, { modulo: modId });
-          window.location.href = destino;
-        }
-      });
-
       const btnInforme = document.getElementById("btnVerInforme");
       const estadoEnvioEl = document.getElementById("estadoEnvioInforme");
       const keyAutoEnvio = `smk_psico_auto_envio_apr_${runScope}`;
@@ -1305,6 +1341,55 @@
 
       let enviandoInformeEnCurso = false;
       let cerrandoSesionEnCurso = false;
+      let estadosModulosActuales = [];
+      let totalRequeridosActual = MODULOS.length;
+      let completadosCountActual = 0;
+      let todosCompletadosActual = false;
+
+      function calcularEstadosModulos() {
+        const arr = MODULOS.map((m) => ({
+          ...m,
+          quemado: sesionCerradaPostInforme || Boolean(env.estaModuloCompletado(m.id))
+        }));
+        rehidratarMapaRendidos(arr);
+
+        const parsedMax = parseInt(maxModEfectivo, 10);
+        totalRequeridosActual = Number.isFinite(parsedMax) && parsedMax > 0
+          ? Math.min(arr.length, parsedMax)
+          : arr.length;
+
+        completadosCountActual = arr.filter((m) => m.quemado).length;
+        todosCompletadosActual = completadosCountActual >= totalRequeridosActual;
+        estadosModulosActuales = arr;
+        return arr;
+      }
+
+      function renderizarListaModulos() {
+        listaEl.innerHTML = estadosModulosActuales.map((m) => {
+          const extraQuery = typeof env.construirQuery === "function"
+            ? env.construirQuery({ modulo: m.id, cargo: fallbackCargo, perfilCargo })
+            : queryBase;
+          const href = m.quemado ? "javascript:void(0)" : `${m.archivo}${extraQuery}`;
+          const descTexto = sesionCerradaPostInforme
+            ? "Sesión cerrada tras emisión de informe (módulo bloqueado)."
+            : (m.quemado ? "Módulo ejecutado en este bloque/sesión (no re-ejecutable)." : m.desc);
+          const badgeTexto = sesionCerradaPostInforme
+            ? "🔒 BLOQUEADO"
+            : (m.quemado ? "🔒 EJECUTADO" : "INICIAR →");
+
+          return `
+            <a href="${href}" data-mod-id="${m.id}" data-quemado="${m.quemado ? "1" : "0"}" aria-disabled="${m.quemado ? "true" : "false"}" class="mod-card ${m.quemado ? "quemado" : ""}">
+              <div class="mod-info">
+                <span class="mod-title">${m.num}. ${m.titulo}</span>
+                <span class="mod-desc">${descTexto}</span>
+              </div>
+              <span class="mod-badge ${m.quemado ? "done" : "go"}">
+                ${badgeTexto}
+              </span>
+            </a>
+          `;
+        }).join("");
+      }
 
       function construirUrlInformePericial() {
         const params = new URLSearchParams();
@@ -1364,8 +1449,8 @@
           informeEstado: "EMITIDO",
           folio: folioGenerado,
           enlaceInforme: enlaceInformeAbs,
-          modulosCompletados: completadosCount,
-          totalModulos: totalRequeridos,
+          modulosCompletados: completadosCountActual,
+          totalModulos: totalRequeridosActual,
           fechaCierre: new Date().toISOString()
         };
 
@@ -1385,7 +1470,7 @@
 
           const nomina = parseJsonSafe(localStorage.getItem("smk_psico_consola_nomina"));
           if (Array.isArray(nomina)) {
-            const nominaActualizada = nomina.map(item => {
+            const nominaActualizada = nomina.map((item) => {
               if (!item || typeof item !== "object") return item;
               const mismoRut = cleanRut && normalizarRut(item.rut) === cleanRut;
               const mismaSession = sessionId && (item.sessionId === sessionId || item.session === sessionId);
@@ -1394,8 +1479,8 @@
                   ...item,
                   estado: "EJECUTADO",
                   estadoEnlace: "EJECUTADO",
-                  modulosCompletados: completadosCount,
-                  totalModulos: totalRequeridos,
+                  modulosCompletados: completadosCountActual,
+                  totalModulos: totalRequeridosActual,
                   informeListo: true,
                   informeEstado: "EMITIDO",
                   folio: item.folio || folioGenerado,
@@ -1414,13 +1499,13 @@
           informe_listo: true,
           folio: folioGenerado,
           enlace_informe_pericial: enlaceInformeAbs,
-          modulos_completados: completadosCount,
-          total_modulos: totalRequeridos
+          modulos_completados: completadosCountActual,
+          total_modulos: totalRequeridosActual
         });
       }
 
       async function enviarInformeAutomaticoEncargado(forzarIntento = false) {
-        if (!todosCompletados || !tieneRespaldoHdvValido()) return false;
+        if (!todosCompletadosActual || !tieneRespaldoHdvValido()) return false;
         const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
         const enlaceTrabajadorAbs = new URL(construirUrlDestinoTrabajador(), window.location.href).toString();
 
@@ -1448,7 +1533,7 @@
         const destinoCorreo = correoEncargadoEmpresa || "contacto@sensometrika.com";
         const asunto = `Informe Pericial Psicosensométrico · ${fallbackNombre} (${fallbackRut}) — ${fallbackEmpresa}`;
         const texto =
-          `Se ha completado la totalidad de los módulos psicosensométricos (${completadosCount}/${totalRequeridos}) para:\n\n` +
+          `Se ha completado la totalidad de los módulos psicosensométricos (${completadosCountActual}/${totalRequeridosActual}) para:\n\n` +
           `• Trabajador: ${fallbackNombre}\n` +
           `• RUT: ${fallbackRut}\n` +
           `• Cargo: ${fallbackCargo}\n` +
@@ -1479,8 +1564,8 @@
               plan: planEfectivo || null,
               orden: ordenEfectiva || null,
               blocks: blocksEfectivos || null,
-              modulosCompletados: completadosCount,
-              totalModulos: totalRequeridos,
+              modulosCompletados: completadosCountActual,
+              totalModulos: totalRequeridosActual,
               enlace: enlaceInformeAbs,
               enlaceInforme: enlaceInformeAbs,
               enlaceTrabajador: enlaceTrabajadorAbs,
@@ -1501,8 +1586,8 @@
           correo_encargado: destinoCorreo,
           correo_apr_configurado: correoEncargadoEmpresa || null,
           correo_enviado: enviadoOk,
-          modulos_completados: completadosCount,
-          total_modulos: totalRequeridos,
+          modulos_completados: completadosCountActual,
+          total_modulos: totalRequeridosActual,
           enlace_informe_pericial: enlaceInformeAbs,
           enlace_resultado_trabajador: enlaceTrabajadorAbs
         });
@@ -1552,10 +1637,10 @@
           boxHdvMenu.classList.remove("visible");
         }
 
-        if (!todosCompletados) {
+        if (!todosCompletadosActual) {
           btnInforme.disabled = true;
           btnInforme.setAttribute("aria-disabled", "true");
-          btnInforme.textContent = `🔒 Módulos completados: ${completadosCount} de ${totalRequeridos}`;
+          btnInforme.textContent = `🔒 Módulos completados: ${completadosCountActual} de ${totalRequeridosActual}`;
           estadoEnvioEl.textContent = requiereHdv && !hdvOk
             ? "Recuerda subir el archivo de HDV y completar todos los módulos para habilitar el cierre."
             : "El botón de cierre y el envío automático al encargado se activan al completar todos los módulos.";
@@ -1577,6 +1662,30 @@
         btnInforme.textContent = "📋 Finalizar y Ver Resumen →";
         enviarInformeAutomaticoEncargado(false);
       }
+
+      function sincronizarMenuCompleto() {
+        calcularEstadosModulos();
+        renderizarListaModulos();
+        procesarBiometriaPorAvance(completadosCountActual, totalRequeridosActual, false);
+        refrescarEstadoInformeYBloqueoHdv();
+      }
+
+      listaEl.addEventListener("click", (e) => {
+        const card = e.target.closest(".mod-card");
+        if (!card) return;
+        if (card.dataset.quemado === "1" || sesionCerradaPostInforme) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        const modId = card.dataset.modId;
+        const destino = card.getAttribute("href");
+        if (modId && destino && destino !== "javascript:void(0)") {
+          e.preventDefault();
+          dispararEventoMenu(`INICIO_MODULO_${modId.toUpperCase()}`, { modulo: modId });
+          window.location.href = destino;
+        }
+      });
 
       inpHdvMenuArchivo.addEventListener("change", async (e) => {
         if (sesionCerradaPostInforme) return;
@@ -1631,24 +1740,22 @@
         refrescarEstadoInformeYBloqueoHdv();
       });
 
-      refrescarEstadoInformeYBloqueoHdv();
-
       btnInforme.addEventListener("click", async () => {
         if (cerrandoSesionEnCurso) return;
         if (sesionCerradaPostInforme) {
           cerrandoSesionEnCurso = true;
           btnInforme.disabled = true;
-          await procesarBiometriaPorAvance(completadosCount, totalRequeridos, true);
+          await procesarBiometriaPorAvance(completadosCountActual, totalRequeridosActual, true);
           window.location.href = construirUrlDestinoTrabajador();
           return;
         }
-        if (!todosCompletados || !tieneRespaldoHdvValido()) return;
+        if (!todosCompletadosActual || !tieneRespaldoHdvValido()) return;
 
         cerrandoSesionEnCurso = true;
         btnInforme.disabled = true;
 
         try {
-          await procesarBiometriaPorAvance(completadosCount, totalRequeridos, true);
+          await procesarBiometriaPorAvance(completadosCountActual, totalRequeridosActual, true);
 
           localStorage.setItem(clavePostInformeDirecta, "true");
           localStorage.setItem(claveBloqueadoDirecta, "true");
@@ -1660,8 +1767,8 @@
 
           dispararEventoMenu("CIERRE_SESION_TRABAJADOR", {
             destino: "resultado_trabajador.html",
-            modulos_completados: completadosCount,
-            total_modulos: totalRequeridos
+            modulos_completados: completadosCountActual,
+            total_modulos: totalRequeridosActual
           });
 
           window.location.href = construirUrlDestinoTrabajador();
@@ -1671,6 +1778,11 @@
         }
       });
 
+      window.addEventListener("pageshow", () => {
+        sincronizarMenuCompleto();
+      });
+
+      sincronizarMenuCompleto();
       window.abrirGuiaPsico(false);
     })();
   </script>
