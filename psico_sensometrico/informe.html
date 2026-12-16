@@ -1938,42 +1938,48 @@
         </tr>
       `).join("");
 
-      function obtenerScoreDim(dimObj, claves, testMeta) {
-        if (!dimObj) return null;
-        const escalaEsRiesgo = Boolean(
-          testMeta?.modoRiesgo === true ||
-          testMeta?.esRiesgo === true ||
-          (testMeta?.subescalasRiesgo && typeof testMeta.subescalasRiesgo === "object")
-        );
+      function normalizarPuntajeAdecuacion(rawVal) {
+        if (rawVal === undefined || rawVal === null) return null;
 
-        for (const k of claves) {
-          const val = dimObj[k];
-          if (val === undefined || val === null) continue;
-
-          if (typeof val === "object") {
-            if (typeof val.adecuacion === "number") return Math.max(0, Math.min(100, Math.round(val.adecuacion)));
-            if (typeof val.riesgoPct === "number") return Math.max(0, Math.min(100, Math.round(100 - val.riesgoPct)));
-            if (typeof val.desvioPct === "number") return Math.max(0, Math.min(100, Math.round(100 - val.desvioPct)));
-            if (typeof val.score === "number") {
-              const s = val.score;
-              if (s > 5) return Math.max(0, Math.min(100, Math.round(escalaEsRiesgo ? (100 - s) : s)));
-              const pct = s <= 1 ? Math.round(s * 100) : Math.round((s / 4) * 100);
-              return Math.max(0, Math.min(100, escalaEsRiesgo ? (100 - pct) : pct));
-            }
+        if (typeof rawVal === "object") {
+          if (typeof rawVal.adecuacion === "number") {
+            return Math.max(0, Math.min(100, Math.round(rawVal.adecuacion)));
           }
+          if (typeof rawVal.riesgoPct === "number") {
+            return Math.max(0, Math.min(100, Math.round(100 - rawVal.riesgoPct)));
+          }
+          if (typeof rawVal.desvioPct === "number") {
+            return Math.max(0, Math.min(100, Math.round(100 - rawVal.desvioPct)));
+          }
+          if (typeof rawVal.score === "number") {
+            return normalizarPuntajeAdecuacion(rawVal.score);
+          }
+          return null;
+        }
 
-          if (typeof val === "number") {
-            if (val > 5) {
-              return Math.max(0, Math.min(100, Math.round(escalaEsRiesgo ? (100 - val) : val)));
-            }
-            if (escalaEsRiesgo) {
-              const riesgoPct = val <= 1 ? Math.round(val * 100) : Math.round((Math.max(0, Math.min(4, val)) / 4) * 100);
-              return Math.max(0, Math.min(100, 100 - riesgoPct));
-            }
-            if (val >= 1 && val <= 5) {
-              return Math.max(0, Math.min(100, Math.round(((val - 1) / 4) * 100)));
-            }
-            return Math.max(0, Math.min(100, Math.round(val * 100)));
+        if (typeof rawVal !== "number" || Number.isNaN(rawVal)) return null;
+
+        if (rawVal > 5) {
+          return Math.max(0, Math.min(100, Math.round(rawVal)));
+        }
+
+        if (rawVal >= 1 && rawVal <= 5) {
+          return Math.max(0, Math.min(100, Math.round(((rawVal - 1) / 4) * 100)));
+        }
+
+        if (rawVal >= 0 && rawVal < 1) {
+          return Math.max(0, Math.min(100, Math.round(rawVal * 100)));
+        }
+
+        return null;
+      }
+
+      function obtenerScoreDim(dimObj, claves) {
+        if (!dimObj || typeof dimObj !== "object") return null;
+        for (const k of claves) {
+          if (Object.prototype.hasOwnProperty.call(dimObj, k) && dimObj[k] !== undefined && dimObj[k] !== null) {
+            const res = normalizarPuntajeAdecuacion(dimObj[k]);
+            if (typeof res === "number") return res;
           }
         }
         return null;
@@ -1993,12 +1999,12 @@
         ? testData.trazabilidad
         : null;
 
-      const d1Score = dimsObj ? (obtenerScoreDim(dimsObj, ["autocontrol_impulsividad", "D1_autocontrol_impulsividad", "D1"], testData) ?? 75) : null;
-      const d2Score = dimsObj ? (obtenerScoreDim(dimsObj, ["tolerancia_frustracion_error", "D2_tolerancia_errores", "D2"], testData) ?? 75) : null;
-      const d3Score = dimsObj ? (obtenerScoreDim(dimsObj, ["gestion_fatiga_distraccion", "D3_fatiga_distraccion", "D3"], testData) ?? 75) : null;
-      const d4Score = dimsObj ? (obtenerScoreDim(dimsObj, ["disciplina_apego_normas", "D4_disciplina_normas", "D4"], testData) ?? 75) : null;
-      const roScore = dimsObj ? obtenerScoreDim(dimsObj, ["RO_riesgo_cargo", "riesgo_cargo", "RO"], testData) : null;
-      const vcScore = dimsObj ? obtenerScoreDim(dimsObj, ["VC_consistencia", "consistencia", "VC"], testData) : null;
+      const d1Score = dimsObj ? obtenerScoreDim(dimsObj, ["autocontrol_impulsividad", "D1_autocontrol_impulsividad", "D1"]) : null;
+      const d2Score = dimsObj ? obtenerScoreDim(dimsObj, ["tolerancia_frustracion_error", "D2_tolerancia_errores", "D2"]) : null;
+      const d3Score = dimsObj ? obtenerScoreDim(dimsObj, ["gestion_fatiga_distraccion", "D3_fatiga_distraccion", "D3"]) : null;
+      const d4Score = dimsObj ? obtenerScoreDim(dimsObj, ["disciplina_apego_normas", "D4_disciplina_normas", "D4"]) : null;
+      const roScore = dimsObj ? obtenerScoreDim(dimsObj, ["RO_riesgo_cargo", "riesgo_operacional_cargo", "riesgo_cargo", "RO"]) : null;
+      const vcScore = dimsObj ? obtenerScoreDim(dimsObj, ["VC_consistencia", "consistencia", "VC"]) : null;
 
       const d3Efectivo = typeof d3Score === "number"
         ? d3Score
