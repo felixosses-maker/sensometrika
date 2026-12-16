@@ -1372,6 +1372,10 @@
           typeof inner.latenciaPromedioMs === "number" ||
           typeof inner.toques === "number" ||
           typeof inner.contactos === "number" ||
+          typeof inner.roces === "number" ||
+          typeof inner.anticipaciones === "number" ||
+          typeof inner.errores === "number" ||
+          typeof inner.lapsos === "number" ||
           typeof inner.dimensiones === "object";
         return esCompleto ? inner : null;
       }
@@ -1938,53 +1942,6 @@
         </tr>
       `).join("");
 
-      function normalizarPuntajeAdecuacion(rawVal) {
-        if (rawVal === undefined || rawVal === null) return null;
-
-        if (typeof rawVal === "object") {
-          if (typeof rawVal.adecuacion === "number") {
-            return Math.max(0, Math.min(100, Math.round(rawVal.adecuacion)));
-          }
-          if (typeof rawVal.riesgoPct === "number") {
-            return Math.max(0, Math.min(100, Math.round(100 - rawVal.riesgoPct)));
-          }
-          if (typeof rawVal.desvioPct === "number") {
-            return Math.max(0, Math.min(100, Math.round(100 - rawVal.desvioPct)));
-          }
-          if (typeof rawVal.score === "number") {
-            return normalizarPuntajeAdecuacion(rawVal.score);
-          }
-          return null;
-        }
-
-        if (typeof rawVal !== "number" || Number.isNaN(rawVal)) return null;
-
-        if (rawVal > 5) {
-          return Math.max(0, Math.min(100, Math.round(rawVal)));
-        }
-
-        if (rawVal >= 1 && rawVal <= 5) {
-          return Math.max(0, Math.min(100, Math.round(((rawVal - 1) / 4) * 100)));
-        }
-
-        if (rawVal >= 0 && rawVal < 1) {
-          return Math.max(0, Math.min(100, Math.round(rawVal * 100)));
-        }
-
-        return null;
-      }
-
-      function obtenerScoreDim(dimObj, claves) {
-        if (!dimObj || typeof dimObj !== "object") return null;
-        for (const k of claves) {
-          if (Object.prototype.hasOwnProperty.call(dimObj, k) && dimObj[k] !== undefined && dimObj[k] !== null) {
-            const res = normalizarPuntajeAdecuacion(dimObj[k]);
-            if (typeof res === "number") return res;
-          }
-        }
-        return null;
-      }
-
       const modulosRequeridosPerfil = listaModulos.filter(m => m.correspondePerfil);
       const modulosConsideradosCalculo = listaModulos.filter(m => m.correspondePerfil || m.completado);
       const modulosConTelemetriaCount = modulosRequeridosPerfil.filter(m => m.tieneDatosReales).length;
@@ -1999,12 +1956,56 @@
         ? testData.trazabilidad
         : null;
 
-      const d1Score = dimsObj ? obtenerScoreDim(dimsObj, ["autocontrol_impulsividad", "D1_autocontrol_impulsividad", "D1"]) : null;
-      const d2Score = dimsObj ? obtenerScoreDim(dimsObj, ["tolerancia_frustracion_error", "D2_tolerancia_errores", "D2"]) : null;
-      const d3Score = dimsObj ? obtenerScoreDim(dimsObj, ["gestion_fatiga_distraccion", "D3_fatiga_distraccion", "D3"]) : null;
-      const d4Score = dimsObj ? obtenerScoreDim(dimsObj, ["disciplina_apego_normas", "D4_disciplina_normas", "D4"]) : null;
-      const roScore = dimsObj ? obtenerScoreDim(dimsObj, ["RO_riesgo_cargo", "riesgo_operacional_cargo", "riesgo_cargo", "RO"]) : null;
-      const vcScore = dimsObj ? obtenerScoreDim(dimsObj, ["VC_consistencia", "consistencia", "VC"]) : null;
+      // Nueva regla unificada: el riesgo base del test sale de subescalasRiesgo / indicePropensionRiesgo,
+      // y Adecuación = 100 - Riesgo% (evitando contradicciones entre subescalas bajas y adecuaciones críticas).
+      const presionPct = typeof subescalasTest?.presionPct === "number"
+        ? Math.max(0, Math.min(100, Math.round(subescalasTest.presionPct)))
+        : null;
+      const entornoPct = typeof subescalasTest?.entornoPct === "number"
+        ? Math.max(0, Math.min(100, Math.round(subescalasTest.entornoPct)))
+        : null;
+      const fatigaPct = typeof subescalasTest?.fatigaPct === "number"
+        ? Math.max(0, Math.min(100, Math.round(subescalasTest.fatigaPct)))
+        : null;
+
+      const subescalasValidas = [presionPct, entornoPct, fatigaPct].filter(n => typeof n === "number");
+      const riesgoBaseSubescalas = subescalasValidas.length > 0
+        ? Math.round(subescalasValidas.reduce((a, b) => a + b, 0) / subescalasValidas.length)
+        : (typeof testData?.indicePropensionRiesgo === "number"
+          ? Math.max(0, Math.min(100, Math.round(testData.indicePropensionRiesgo)))
+          : null);
+
+      function calcularAdecuacionNuevaRegla(riesgoEjePct, fallbackAporteModulo = 0) {
+        if (typeof riesgoEjePct === "number") {
+          return Math.max(0, Math.min(100, 100 - Math.max(0, Math.min(100, Math.round(riesgoEjePct)))));
+        }
+        if (typeof riesgoBaseSubescalas === "number") {
+          return Math.max(0, Math.min(100, 100 - riesgoBaseSubescalas));
+        }
+        if (dimsObj) {
+          return Math.max(0, Math.min(100, 100 - fallbackAporteModulo));
+        }
+        return null;
+      }
+
+      const d1Score = dimsObj ? calcularAdecuacionNuevaRegla(presionPct ?? riesgoBaseSubescalas, mReact.aporteRiesgo) : null;
+      const d2Score = dimsObj ? calcularAdecuacionNuevaRegla(
+        typeof presionPct === "number" && typeof entornoPct === "number"
+          ? Math.round((presionPct + entornoPct) / 2)
+          : (presionPct ?? riesgoBaseSubescalas),
+        Math.max(mPal.aporteRiesgo, mPunt.aporteRiesgo)
+      ) : null;
+      const d3Score = dimsObj ? calcularAdecuacionNuevaRegla(fatigaPct ?? riesgoBaseSubescalas, mVig.aporteRiesgo) : null;
+      const d4Score = dimsObj ? calcularAdecuacionNuevaRegla(entornoPct ?? riesgoBaseSubescalas, mDual.aporteRiesgo) : null;
+      const roScore = dimsObj ? calcularAdecuacionNuevaRegla(
+        typeof entornoPct === "number" && typeof presionPct === "number"
+          ? Math.round((entornoPct * 0.65) + (presionPct * 0.35))
+          : (entornoPct ?? riesgoBaseSubescalas),
+        modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0)
+      ) : null;
+      const vcScore = dimsObj
+        ? (testData?.inconsistenciaAlerta ? 35 : Math.max(55, Math.min(100, 100 - (riesgoBaseSubescalas ?? 15))))
+        : null;
 
       const d3Efectivo = typeof d3Score === "number"
         ? d3Score
@@ -2021,31 +2022,31 @@
       const gridDimsEl = document.getElementById("gridDimensiones");
       if (dimsObj || d3Efectivo !== null || d4Efectivo !== null || roEfectivo !== null || subescalasTest) {
         const listaDimsDisplay = [
-          { titulo: "D1 · Autocontrol y Ritmo", sc: d1Score, fuente: dimsObj ? "Test" : "Sin test", esRiesgoDirecto: false },
-          { titulo: "D2 · Reacción ante Errores", sc: d2Score, fuente: dimsObj ? "Test" : "Sin test", esRiesgoDirecto: false },
-          { titulo: "D3 · Fatiga y Atención", sc: d3Efectivo, fuente: typeof d3Score === "number" ? "Test" : (mVig.tieneDatosReales ? "PVT" : "Sin dato"), esRiesgoDirecto: false },
-          { titulo: "D4 · Reglas y Consistencia", sc: d4Efectivo, fuente: typeof d4Score === "number" ? "Test" : (mDual.tieneDatosReales ? "Carga Dual" : "Sin dato"), esRiesgoDirecto: false }
+          { titulo: "D1 · Autocontrol y Ritmo", sc: d1Score, fuente: dimsObj ? "Test (Regla unificada)" : "Sin test", esRiesgoDirecto: false },
+          { titulo: "D2 · Reacción ante Errores", sc: d2Score, fuente: dimsObj ? "Test (Regla unificada)" : "Sin test", esRiesgoDirecto: false },
+          { titulo: "D3 · Fatiga y Atención", sc: d3Efectivo, fuente: typeof d3Score === "number" ? "Test (Regla unificada)" : (mVig.tieneDatosReales ? "PVT" : "Sin dato"), esRiesgoDirecto: false },
+          { titulo: "D4 · Reglas y Consistencia", sc: d4Efectivo, fuente: typeof d4Score === "number" ? "Test (Regla unificada)" : (mDual.tieneDatosReales ? "Carga Dual" : "Sin dato"), esRiesgoDirecto: false }
         ];
         if (roEfectivo !== null) {
           listaDimsDisplay.push({
             titulo: `RO · Normas y Cargo (${etiquetaPerfilCargo(perfilCargoDetectado)})`,
             sc: roEfectivo,
-            fuente: typeof roScore === "number" ? "Test RO" : "Telemetría",
+            fuente: typeof roScore === "number" ? "Test RO (Regla unificada)" : "Telemetría",
             esRiesgoDirecto: false
           });
         }
         if (vcScore !== null) {
-          listaDimsDisplay.push({ titulo: "VC · Validez de Respuesta", sc: vcScore, fuente: "Test", esRiesgoDirecto: false });
+          listaDimsDisplay.push({ titulo: "VC · Validez de Respuesta", sc: vcScore, fuente: "Test (Regla unificada)", esRiesgoDirecto: false });
         }
         if (subescalasTest) {
-          if (typeof subescalasTest.presionPct === "number") {
-            listaDimsDisplay.push({ titulo: "Subescala · Presión / Ritmo", sc: subescalasTest.presionPct, fuente: "Riesgo test", esRiesgoDirecto: true });
+          if (typeof presionPct === "number") {
+            listaDimsDisplay.push({ titulo: "Subescala · Presión / Ritmo", sc: presionPct, fuente: "Riesgo test", esRiesgoDirecto: true });
           }
-          if (typeof subescalasTest.entornoPct === "number") {
-            listaDimsDisplay.push({ titulo: "Subescala · Entorno / Normas", sc: subescalasTest.entornoPct, fuente: "Riesgo test", esRiesgoDirecto: true });
+          if (typeof entornoPct === "number") {
+            listaDimsDisplay.push({ titulo: "Subescala · Entorno / Normas", sc: entornoPct, fuente: "Riesgo test", esRiesgoDirecto: true });
           }
-          if (typeof subescalasTest.fatigaPct === "number") {
-            listaDimsDisplay.push({ titulo: "Subescala · Fatiga / Sueño", sc: subescalasTest.fatigaPct, fuente: "Riesgo test", esRiesgoDirecto: true });
+          if (typeof fatigaPct === "number") {
+            listaDimsDisplay.push({ titulo: "Subescala · Fatiga / Sueño", sc: fatigaPct, fuente: "Riesgo test", esRiesgoDirecto: true });
           }
         }
 
@@ -2103,9 +2104,11 @@
       const baseModulosPct = modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0);
       const aporteModulosPonderado = Math.round(baseModulosPct * 0.45);
       const scoresBaseTest = [d1Score, d2Score, d3Score, d4Score].filter((v) => typeof v === "number");
-      const desvPromedioTestPct = scoresBaseTest.length > 0
-        ? Math.round(scoresBaseTest.reduce((acc, sc) => acc + (100 - sc), 0) / scoresBaseTest.length)
-        : 0;
+      const desvPromedioTestPct = typeof riesgoBaseSubescalas === "number"
+        ? riesgoBaseSubescalas
+        : (scoresBaseTest.length > 0
+          ? Math.round(scoresBaseTest.reduce((acc, sc) => acc + (100 - sc), 0) / scoresBaseTest.length)
+          : 0);
       const testRiesgoPct = dimsObj
         ? Math.round(desvPromedioTestPct * PESO_TEST_RIESGO)
         : 0;
@@ -2121,16 +2124,16 @@
       const indiceAptitudEvaluacion = typeof pctRiesgoEvaluacion === "number" ? (100 - pctRiesgoEvaluacion) : null;
 
       document.getElementById("boxFormulaAuditoria").innerHTML = hayAlgunaEjecucion
-        ? `<strong>Fórmula Auditable del Dictamen:</strong> ` +
+        ? `<strong>Fórmula Unificada del Dictamen:</strong> ` +
           `% Riesgo/Desviación (${pctRiesgoEvaluacion}%) = ` +
           `[Aporte Módulos (${aporteModulosPonderado}% · base ${baseModulosPct}% × 0.45)] + ` +
-          `[Test D1–D4 (${testRiesgoPct}% · desvío prom. ${desvPromedioTestPct}% × ${PESO_TEST_RIESGO})] + ` +
+          `[Test D1–D4 (${testRiesgoPct}% · riesgo/desvío base ${desvPromedioTestPct}% × ${PESO_TEST_RIESGO})] + ` +
           `[Biometría/Sesión (${bioRiesgoPct}% · ${biometriaIntegra ? "OK" : "Pend."})] + ` +
           `[Latencia Equipo (${latenciaRiesgoPct}%)] + ` +
           `[HDV (${hdvRiesgoPct}%)] · ` +
           `% Aptitud Operativa = 100% − % Riesgo (${indiceAptitudEvaluacion}%) · ` +
-          `Cobertura Auditada (${etiquetaPerfilCargo(perfilCargoDetectado)} · ${modulosBateriaCargo.length} módulos requeridos) = ${pasosCompletos}/${pasosTotales} etapas (${pctCobertura}%) · ` +
-          `Telemetría real: ${modulosConTelemetriaCount}/${modulosRequeridosPerfil.length} módulos requeridos y Test ${testConDatosReales ? "con datos" : "sin datos"}.`
+          `Adecuación de cada eje = 100% − % Riesgo del eje · ` +
+          `Cobertura Auditada (${etiquetaPerfilCargo(perfilCargoDetectado)} · ${modulosBateriaCargo.length} módulos requeridos) = ${pasosCompletos}/${pasosTotales} etapas (${pctCobertura}%).`
         : `<strong>Sin evaluación ejecutada:</strong> los porcentajes y valores auditados se calculan una vez que se rinden los módulos requeridos para el cargo y se completa el proceso.`;
 
       function fmtPct(v) {
@@ -2458,7 +2461,7 @@
         <div class="sintesis-card">
           <span>1. Perfil Conductual (Test)</span>
           <p>${dimsObj
-            ? `Adecuación D1 ${d1Score}% · D2 ${d2Score}% · D3 ${d3Score}% · D4 ${d4Score}% (Desvío prom. ${desvPromedioTestPct}%)${typeof roScore === "number" ? " · RO " + roScore + "%" : ""}${alertaTest ? " · Alerta VC" : " · VC OK"}.`
+            ? `Adecuación D1 ${d1Score}% · D2 ${d2Score}% · D3 ${d3Score}% · D4 ${d4Score}% (Riesgo/Desvío base ${desvPromedioTestPct}%)${typeof roScore === "number" ? " · RO " + roScore + "%" : ""}${alertaTest ? " · Alerta VC" : " · VC OK"}.`
             : "Sin telemetría/desglose conductual capturado en esta sesión."}${trazaTest?.duracionSeg ? ` Duración: ${trazaTest.duracionSeg}s · Cambios: ${trazaTest.totalModificaciones ?? 0}.` : ""}</p>
         </div>
         <div class="sintesis-card">
