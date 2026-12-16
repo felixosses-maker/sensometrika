@@ -5,8 +5,12 @@
     EMPRESA: "smk_psico_consola_empresa",
     NOMINA: "smk_psico_consola_nomina",
     ULTIMO_INFORME: "smk_psico_ultimo_informe",
-    COLA_CORREOS: "smk_psico_cola_correos"
+    COLA_CORREOS: "smk_psico_cola_correos",
+    ULTIMA_SESION: "smk_psico_ultima_sesion_emitida"
   };
+
+  const PREFIX_CANON_SESION = "smk_psico_canon_sesion_";
+  const PREFIX_CANON_FOLIO = "smk_psico_canon_folio_";
 
   function parseJsonSafe(raw, fallback = null) {
     if (!raw) return fallback;
@@ -87,9 +91,24 @@
     return `smk_psico_informe_${String(folio || "").trim()}`;
   }
 
+  function claveCanonSesion(sessionId) {
+    return `${PREFIX_CANON_SESION}${String(sessionId || "SIN_SESION").trim()}`;
+  }
+
+  function claveCanonFolio(folio) {
+    return `${PREFIX_CANON_FOLIO}${String(folio || "SIN_FOLIO").trim()}`;
+  }
+
   function prioridadEstado(estado) {
     const e = String(estado || "").toUpperCase();
-    if (e === "EJECUTADO" || e === "APROBADO" || e === "CON OBSERVACIONES" || e === "REPROBADO / NO CONCLUYENTE") return 3;
+    if (
+      e === "EJECUTADO" ||
+      e === "APROBADO" ||
+      e === "CON OBSERVACIONES" ||
+      e === "REPROBADO / NO CONCLUYENTE"
+    ) {
+      return 3;
+    }
     if (e === "EN_EJECUCION" || e === "EN EVALUACIÓN") return 2;
     return 1;
   }
@@ -347,6 +366,223 @@
     return payloadCp;
   }
 
+  function guardarInformeCanonico(payload) {
+    if (!payload || typeof payload !== "object") return null;
+    const cRut = limpiarRut(payload.rut || payload.rutLimpio);
+    const sId = normalizarSessionId(payload.sessionId || payload.session, cRut);
+    const folio = String(payload.folio || "").trim();
+
+    const registro = {
+      ...payload,
+      rut: formatearRutChileno(payload.rut) || payload.rut || "",
+      rutLimpio: cRut,
+      sessionId: sId,
+      session: sId,
+      folio,
+      actualizadoEn: new Date().toISOString()
+    };
+
+    if (sId) {
+      storageSetSafe(claveCanonSesion(sId), JSON.stringify(registro));
+      storageSetSafe(STORAGE_KEYS.ULTIMA_SESION, sId);
+    }
+    if (folio) {
+      storageSetSafe(claveCanonFolio(folio), JSON.stringify(registro));
+      storageSetSafe(claveInformeFolio(folio), JSON.stringify(registro));
+    }
+    storageSetSafe(STORAGE_KEYS.ULTIMO_INFORME, JSON.stringify(registro));
+
+    guardarEstadoConsolidado({
+      rut: registro.rut,
+      rutLimpio: cRut,
+      sessionId: sId,
+      nombre: registro.nombre,
+      cargo: registro.cargo,
+      empresa: registro.empresa,
+      estado: "EJECUTADO",
+      informeListo: true,
+      folio: registro.folio || null,
+      dictamen: registro.dictamen || null,
+      pctRiesgoEvaluacion: typeof registro.riesgoPct === "number" ? registro.riesgoPct : registro.pctRiesgoEvaluacion,
+      indiceAptitudEvaluacion: typeof registro.aptitudPct === "number" ? registro.aptitudPct : registro.indiceAptitudEvaluacion,
+      pctCobertura: typeof registro.coberturaPct === "number" ? registro.coberturaPct : registro.pctCobertura,
+      fechaVencimiento: registro.venceFecha || registro.fechaVencimiento || null,
+      hash: registro.hashIntegridad || registro.hash || null
+    });
+
+    return registro;
+  }
+
+  function leerInformeCanonico({ sessionId = "", folio = "", rut = "" } = {}) {
+    const cRut = limpiarRut(rut);
+    const sId = sessionId ? normalizarSessionId(sessionId, cRut) : "";
+    const folioLimpio = String(folio || "").trim();
+
+    if (folioLimpio) {
+      const porFolio = parseJsonSafe(localStorage.getItem(claveCanonFolio(folioLimpio)), null)
+        || parseJsonSafe(localStorage.getItem(claveInformeFolio(folioLimpio)), null);
+      if (porFolio) return porFolio;
+    }
+
+    if (sId) {
+      const porSesion = parseJsonSafe(localStorage.getItem(claveCanonSesion(sId)), null);
+      if (porSesion) return porSesion;
+    }
+
+    const ultimo = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.ULTIMO_INFORME), null);
+    if (ultimo && typeof ultimo === "object") {
+      const ultSid = ultimo.sessionId ? normalizarSessionId(ultimo.sessionId, cRut) : "";
+      if (folioLimpio && ultimo.folio && ultimo.folio !== folioLimpio) return null;
+      if (sId && ultSid && ultSid !== sId) return null;
+      return ultimo;
+    }
+
+    return null;
+  }
+
+  function obtenerClienteSupabase() {
+    if (!window.supabase || typeof window.supabase.createClient !== "function") return null;
+    const cfg = window.SMK_SUPABASE_CONFIG || window.__SMK_SUPABASE__ || null;
+    const url = cfg?.url || window.SUPABASE_URL || "";
+    const key = cfg?.anonKey || cfg?.key || window.SUPABASE_ANON_KEY || "";
+    if (!url || !key) return null;
+    if (!window.__smkPsicoSbClient) {
+      window.__smkPsicoSbClient = window.supabase.createClient(url, key);
+    }
+    return window.__smkPsicoSbClient;
+  }
+
+  async function sincronizarInformeRemoto(registro) {
+    const sb = obtenerClienteSupabase();
+    if (!sb || !registro || !registro.folio) return false;
+
+    const fila = {
+      folio: registro.folio,
+      session_id: registro.sessionId,
+      rut: registro.rut,
+      rut_limpio: limpiarRut(registro.rut),
+      nombre: registro.nombre,
+      cargo: registro.cargo,
+      perfil_cargo: registro.perfilCargo,
+      empresa: registro.empresa,
+      dictamen: registro.dictamen,
+      riesgo_pct: registro.riesgoPct,
+      aptitud_pct: registro.aptitudPct,
+      cobertura_pct: registro.coberturaPct,
+      vigencia_dias: registro.vigenciaDias,
+      vence_fecha: registro.venceFecha,
+      hash_integridad: registro.hashIntegridad,
+      payload_json: registro,
+      updated_at: new Date().toISOString()
+    };
+
+    try {
+      const { error } = await sb
+        .from("certificados_folios")
+        .upsert(fila, { onConflict: "folio" });
+      return !error;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  async function consultarInformeRemoto({ sessionId = "", folio = "", rut = "" } = {}) {
+    const sb = obtenerClienteSupabase();
+    const folioLimpio = String(folio || "").trim();
+    const sId = sessionId ? normalizarSessionId(sessionId, limpiarRut(rut)) : "";
+    if (!sb || (!folioLimpio && !sId)) return null;
+
+    try {
+      let query = sb.from("certificados_folios").select("payload_json, folio, session_id").limit(1);
+      if (folioLimpio) {
+        query = query.eq("folio", folioLimpio);
+      } else {
+        query = query.eq("session_id", sId).order("updated_at", { ascending: false });
+      }
+      const { data, error } = await query;
+      if (error || !Array.isArray(data) || !data.length) return null;
+      const row = data[0];
+      const canon = row.payload_json && typeof row.payload_json === "object"
+        ? {
+            ...row.payload_json,
+            folio: row.payload_json.folio || row.folio,
+            sessionId: row.payload_json.sessionId || row.session_id
+          }
+        : null;
+      if (canon) {
+        guardarInformeCanonico(canon);
+      }
+      return canon;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function construirUrlValidacion({ folio, sessionId, rut }) {
+    const url = new URL("../validar.html", window.location.href);
+    url.search = "";
+    if (folio) url.searchParams.set("folio", String(folio).trim());
+    if (sessionId) url.searchParams.set("session", String(sessionId).trim());
+    const cRut = limpiarRut(rut);
+    if (cRut) url.searchParams.set("rut", formatearRutChileno(rut) || cRut);
+    return url.toString();
+  }
+
+  async function enviarCorreoPsico(params = {}) {
+    const destinatario = String(params.to || params.emailDestino || params.destinatario || "").trim();
+    if (!destinatario) {
+      return { ok: false, error: "Falta correo destinatario" };
+    }
+
+    const payload = {
+      tipo: params.tipo || "psico_dictamen_apr",
+      rama: "psico_sensometrico",
+      esPsico: true,
+      planNombre: "Pase Psicosensométrico",
+      from: params.from || "Sensometrika <notificaciones@sensometrika.com>",
+      to: destinatario,
+      emailDestino: destinatario,
+      bcc: params.bcc || "contacto@sensometrika.com",
+      replyTo: params.replyTo || "contacto@sensometrika.com",
+      nombreTrabajador: params.nombreTrabajador || params.nombre || "",
+      rutTrabajador: params.rutTrabajador || params.rut || "",
+      cargo: params.cargo || "",
+      empresa: params.empresa || "",
+      sessionId: params.sessionId || "",
+      folio: params.folio || "",
+      enlace: params.enlace || params.enlaceInforme || params.enlaceTrabajador || "",
+      enlaceInforme: params.enlaceInforme || params.enlace || "",
+      enlaceTrabajador: params.enlaceTrabajador || "",
+      subject: params.subject || `Pase Psicosensométrico · ${params.nombreTrabajador || params.nombre || "Evaluado"}`,
+      text: params.text || ""
+    };
+
+    try {
+      const resp = await fetch("/api/enviar-correo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const data = await resp.json().catch(() => ({ ok: true }));
+      return { ok: true, data };
+    } catch (err) {
+      const cola = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.COLA_CORREOS), []) || [];
+      cola.unshift({
+        destinatario,
+        folio: payload.folio || null,
+        sessionId: payload.sessionId || null,
+        fecha: new Date().toISOString(),
+        error: err && err.message ? err.message : "Error de red",
+        payload
+      });
+      storageSetSafe(STORAGE_KEYS.COLA_CORREOS, JSON.stringify(cola.slice(0, 100)));
+      return { ok: false, queued: true, error: err && err.message ? err.message : "Encolado localmente" };
+    }
+  }
+
   window.SmkPsicoSync = {
     STORAGE_KEYS,
     parseJsonSafe,
@@ -361,6 +597,12 @@
     guardarHdvConsolidado,
     leerHdvConsolidado,
     guardarModuloSesion,
-    guardarCheckpointSesion
+    guardarCheckpointSesion,
+    guardarInformeCanonico,
+    leerInformeCanonico,
+    sincronizarInformeRemoto,
+    consultarInformeRemoto,
+    construirUrlValidacion,
+    enviarCorreoPsico
   };
 })();

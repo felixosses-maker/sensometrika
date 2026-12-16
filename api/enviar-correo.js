@@ -1,6 +1,6 @@
 /**
-- Sensometrika - Servicio Serverless de Despacho de Correos (Resend API)
-- Archivo: api/enviar-correo.js
+ * Sensometrika - Servicio Serverless de Despacho de Correos (Resend API)
+ * Archivo: api/enviar-correo.js
  */
 const crypto = require('crypto');
 
@@ -49,6 +49,15 @@ function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceE
     tipo === 'informe_pericial_ro'
   ) {
     return true;
+  }
+  if (
+    tipo === 'psico_dictamen_apr' ||
+    tipo === 'psico_informe_pericial' ||
+    tipo === 'informe_pericial_psico' ||
+    tipo === 'enlace_trabajador_psico' ||
+    tipo === 'consola_empresa'
+  ) {
+    return false;
   }
   const combinado = [
     plan,
@@ -121,7 +130,7 @@ function describirPlanB2B(planRaw, { esPsico = false, esRiesgo = false } = {}) {
     if (p && p !== 'BASICO' && p !== 'BÁSICO') {
       return { codigo: p, etiqueta: `Pase Psicosensométrico · ${String(planRaw).trim()}` };
     }
-    return { codigo: 'PSICOSENSOMETRICO', etiqueta: 'Pase Psicosensométrico B2B' };
+    return { codigo: 'PSICO_SENSOMETRICO', etiqueta: 'Pase Psicosensométrico B2B' };
   }
   if (p.includes('ALTO') || p.includes('COMPLEJIDAD')) {
     return { codigo: 'ALTO_DESEMPENO', etiqueta: 'Plan Alto Desempeño (Evaluación Sensométrica B2B)' };
@@ -300,6 +309,7 @@ module.exports = async (req, res) => {
       linkInforme,
       urlValidacion,
       subject: customSubject,
+      text: customText,
       detalles,
       duracion_minutos
     } = req.body || {};
@@ -315,7 +325,7 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'Falta parámetro obligatorio: email, emailDestino o correo_apr.' });
     }
 
-    const enlaceEntrante = linkInforme || enlace || linkAcceso;
+    const enlaceEntrante = linkInforme || enlace || linkAcceso || urlValidacion;
     const destinatarioNombre =
       trabajador ||
       nombreTrabajador ||
@@ -546,7 +556,7 @@ module.exports = async (req, res) => {
 
       const metricaExtraHtml =
         pctAptitudFinal != null || pctRiesgoFinal != null
-          ? `<div><span style="color: #94a3b8;">Control / Riesgo:</span> <strong style="color: #e2e8f0;">${pctAptitudFinal ?? '--%'} Control / ${pctRiesgoFinal ?? '--%'} Riesgo</strong></div>`
+          ? `<div><span style="color: #94a3b8;">Aptitud / Riesgo:</span> <strong style="color: #e2e8f0;">${pctAptitudFinal ?? '--%'} Aptitud / ${pctRiesgoFinal ?? '--%'} Riesgo</strong></div>`
           : '';
       const vigenciaExtraHtml = fechaVencimiento || vigencia
         ? `<div><span style="color: #94a3b8;">Vigencia:</span> <strong style="color: #e2e8f0;">${fechaVencimiento || vigencia}</strong></div>`
@@ -554,7 +564,7 @@ module.exports = async (req, res) => {
       const sesionExtraHtml = sessionId
         ? `<div><span style="color: #94a3b8;">Sesión:</span> <strong style="color: #94a3b8;">${sessionId}</strong></div>`
         : '';
-      const validarExtraHtml = urlValidacion
+      const validarExtraHtml = urlValidacion && urlValidacion !== enlaceFinal
         ? `<p style="font-size: 11px; color: #64748b; margin: 12px 0 0 0; word-break: break-all;">
              Verificación oficial (QR):<br>
              <a href="${urlValidacion}" target="_blank" style="color: #34d399; text-decoration: underline;">${urlValidacion}</a>
@@ -824,7 +834,8 @@ module.exports = async (req, res) => {
       to: [correoFinal],
       ...(listaBcc.length ? { bcc: listaBcc } : {}),
       subject: asunto,
-      html: htmlContent
+      html: htmlContent,
+      ...(typeof customText === 'string' && customText.trim() ? { text: customText.trim() } : {})
     };
 
     const resendResponse = await fetch('https://api.resend.com/emails', {

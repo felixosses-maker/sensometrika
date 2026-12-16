@@ -623,16 +623,25 @@
       min-width: 0;
     }
 
+    /* Marco blanco sólido de alto contraste para lectura rápida en cámara */
     .qr-box {
-      width: 124px;
-      height: 124px;
+      width: 132px;
+      height: 132px;
       background: #ffffff;
       border-radius: 12px;
-      padding: 8px;
+      border: 2px solid #e2e8f0;
+      padding: 10px;
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+    }
+
+    #qrContainer img,
+    #qrContainer canvas {
+      width: 112px !important;
+      height: 112px !important;
+      display: block;
     }
 
     .hash-code {
@@ -871,10 +880,10 @@
   </div>
 
   <script>
-    (function () {
+    (async function () {
       const MAX_FOTOS_HDV = 3;
       const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
-      const SyncCore = window.SmkPsicoSync;
+      const SyncCore = window.SmkPsicoSync || null;
 
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
@@ -920,6 +929,7 @@
       const planEmpresa = parseJsonSafe(localStorage.getItem("sensometrika_plan_empresa")) || {};
 
       const sessionUrl = obtenerParamSeguro("session") || inviteIdParam;
+      const folioUrl = obtenerParamSeguro("folio");
       const rutUrl = obtenerParamSeguro("rut");
       const cleanRutUrl = SyncCore && typeof SyncCore.limpiarRut === "function"
         ? SyncCore.limpiarRut(rutUrl)
@@ -952,19 +962,51 @@
       );
       const sesionObj = sesionObjCoincide ? sesionObjRaw : {};
 
+      const rawSessionInicial = sessionUrl
+        || folioUrl
+        || (cleanRutUrl ? (localStorage.getItem(`sensometrika_active_session_${cleanRutUrl}`) || "") : "")
+        || usuarioSesion.session
+        || sesionObj.sessionId
+        || sesionObj.session
+        || (SyncCore && SyncCore.STORAGE_KEYS?.ULTIMA_SESION ? localStorage.getItem(SyncCore.STORAGE_KEYS.ULTIMA_SESION) : "")
+        || "";
+
+      const sessionIdInicial = SyncCore && typeof SyncCore.normalizarSessionId === "function"
+        ? SyncCore.normalizarSessionId(rawSessionInicial, cleanRutUrl)
+        : (!rawSessionInicial
+          ? (cleanRutUrl ? `SESION_PSICO_${cleanRutUrl}_LOCAL` : "SESION_PSICO_LOCAL")
+          : rawSessionInicial.replace(/^SESION_B2B_/, "SESION_PSICO_"));
+
+      // Leer snapshot canónico local y remoto para mantener identidad entre PC y celular
+      let informeCanonico = SyncCore && typeof SyncCore.leerInformeCanonico === "function"
+        ? SyncCore.leerInformeCanonico({ sessionId: sessionIdInicial, folio: folioUrl, rut: cleanRutUrl })
+        : null;
+
+      if (!informeCanonico && SyncCore && typeof SyncCore.consultarInformeRemoto === "function") {
+        informeCanonico = await SyncCore.consultarInformeRemoto({
+          sessionId: sessionIdInicial,
+          folio: folioUrl,
+          rut: cleanRutUrl
+        });
+      }
+
       const nombre = obtenerParamSeguro("nombre")
+        || informeCanonico?.nombre
         || usuarioSesion.nombre
         || sesionObj?.trabajador?.nombre
         || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado No Especificado");
       const rut = obtenerParamSeguro("rut")
+        || informeCanonico?.rut
         || usuarioSesion.rut
         || sesionObj?.trabajador?.rut
         || "No Informado";
       const cargo = obtenerParamSeguro("cargo")
+        || informeCanonico?.cargo
         || usuarioSesion.cargo
         || sesionObj?.trabajador?.cargo
         || "Operador";
       const empresa = obtenerParamSeguro("empresa")
+        || informeCanonico?.empresa
         || usuarioSesion.empresa
         || sesionObj?.trabajador?.empresa
         || consolaEmpresa.razonSocial
@@ -981,11 +1023,12 @@
       const maxModParam = obtenerParamSeguro("max_mod") || usuarioSesion.max_mod || "";
 
       const rawSession = sessionUrl
+        || informeCanonico?.sessionId
         || (cleanRut ? (localStorage.getItem(`sensometrika_active_session_${cleanRut}`) || "") : "")
         || usuarioSesion.session
         || sesionObj.sessionId
         || sesionObj.session
-        || "";
+        || sessionIdInicial;
 
       const sessionId = SyncCore && typeof SyncCore.normalizarSessionId === "function"
         ? SyncCore.normalizarSessionId(rawSession, cleanRut)
@@ -1028,6 +1071,7 @@
       const sesionCerradaEnMenu = Boolean(
         urlParams.get("postInforme") === "1"
         || urlParams.get("cerrada") === "1"
+        || Boolean(informeCanonico && informeCanonico.informeListo === true)
         || localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_post_informe`) === "true"
         || localStorage.getItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_sesion_cerrada`) === "true"
         || localStorage.getItem(`smk_psicosensometrico_${runScope}_post_informe`) === "true"
@@ -1360,6 +1404,7 @@
 
       const perfilCargoDetectado = normalizarPerfilCargo(
         obtenerParamSeguro("perfilCargo")
+        || informeCanonico?.perfilCargo
         || dualData?.perfilCargo
         || dualData?.rol_cargo
         || testData?.perfilCargo
@@ -1390,6 +1435,7 @@
       const correoEncargado = (
         obtenerParamSeguro("correo_apr")
         || obtenerParamSeguro("correoEncargado")
+        || informeCanonico?.correoEncargado
         || identidadGuardada?.correoEncargado
         || identidadGuardada?.correo_apr
         || usuarioSesion?.correoEncargado
@@ -1423,7 +1469,10 @@
         : "No registrada";
 
       const folioKey = `sensometrika_folio_${cleanRut || "SINRUT"}_${sessionId}`;
-      let folio = (estadoConsolidadoCore && estadoConsolidadoCore.folio) || localStorage.getItem(folioKey);
+      let folio = folioUrl
+        || informeCanonico?.folio
+        || (estadoConsolidadoCore && estadoConsolidadoCore.folio)
+        || localStorage.getItem(folioKey);
       if (!folio) {
         const baseNum = Math.abs(Array.from(`${cleanRut}|${sessionId}`).reduce((acc, ch) => ((acc << 5) - acc) + ch.charCodeAt(0), 0)) % 900000 + 100000;
         folio = `SMK-${baseNum}`;
@@ -1789,10 +1838,16 @@
       const latenciaRiesgoPct = (hayAlgunaEjecucion && alertaLatenciaAlta) ? 6 : 0;
       const hdvRiesgoPct = hayAlgunaEjecucion ? hdvAnalisis.aporteRiesgo : 0;
 
-      const pctRiesgoEvaluacion = hayAlgunaEjecucion
+      const riesgoCalculado = hayAlgunaEjecucion
         ? Math.max(0, Math.min(100, Math.round(baseModulosPct * 0.45 + testRiesgoPct + bioRiesgoPct + latenciaRiesgoPct + hdvRiesgoPct)))
         : null;
-      const indiceAptitudEvaluacion = typeof pctRiesgoEvaluacion === "number" ? (100 - pctRiesgoEvaluacion) : null;
+
+      const pctRiesgoEvaluacion = typeof riesgoCalculado === "number"
+        ? riesgoCalculado
+        : (typeof informeCanonico?.riesgoPct === "number" ? informeCanonico.riesgoPct : null);
+      const indiceAptitudEvaluacion = typeof pctRiesgoEvaluacion === "number"
+        ? (100 - pctRiesgoEvaluacion)
+        : (typeof informeCanonico?.aptitudPct === "number" ? informeCanonico.aptitudPct : null);
 
       document.getElementById("boxFormulaAuditoria").innerHTML = hayAlgunaEjecucion
         ? `<strong>Fórmula Auditable del Dictamen:</strong> ` +
@@ -1933,6 +1988,21 @@
         </tr>
       `).join("");
 
+      const tieneAlertasModulos = listaModulos.some(m => m.alerta);
+      const alertaTest = Boolean(testData?.validez?.alertaInconsistencia || testData?.inconsistenciaAlerta);
+      const hdvObservada = Boolean(hdvAnalisis.observacion || hdvAnalisis.alertaCritica);
+      const vigenciaAuto = calcularVigenciaAutomatica({
+        bateriaCompleta,
+        tieneAlertasModulos,
+        alertaTest,
+        hdvObservada,
+        pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0,
+        esModoInvite,
+        sesionCerradaEnMenu
+      });
+      const vigenciaMeses = informeCanonico?.vigenciaMeses || vigenciaAuto.meses;
+      const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
+
       const prescripciones = [];
       if (hdvAnalisis.alertaCritica || hdvAnalisis.observacion) {
         prescripciones.push(`<strong>Antecedente HDV (${hdvAnalisis.resumenCorto}):</strong> ${hdvAnalisis.detalle} Integrar revisión documental previa a asignación de ruta/equipo.`);
@@ -1946,21 +2016,6 @@
       if ((mPal.completado && mPal.antErrores > 2) || (mPunt.completado && mPunt.alerta)) {
         prescripciones.push(`<strong>Motricidad fina y coordinación:</strong> aplicar pausa de reinicio tras contacto/error para evitar arrastre de ineficiencia en trayectoria y punteo.`);
       }
-      const tieneAlertasModulos = listaModulos.some(m => m.alerta);
-      const alertaTest = Boolean(testData?.validez?.alertaInconsistencia || testData?.inconsistenciaAlerta);
-      const hdvObservada = Boolean(hdvAnalisis.observacion || hdvAnalisis.alertaCritica);
-      const vigenciaAuto = calcularVigenciaAutomatica({
-        bateriaCompleta,
-        tieneAlertasModulos,
-        alertaTest,
-        hdvObservada,
-        pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0,
-        esModoInvite,
-        sesionCerradaEnMenu
-      });
-      const vigenciaMeses = vigenciaAuto.meses;
-      const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
-
       if (prescripciones.length === 0) {
         prescripciones.push(hayAlgunaEjecucion
           ? `<strong>Control preventivo estándar:</strong> mantener monitoreo periódico según vigencia asignada (${vigenciaMeses === 6 ? "6 meses" : "1 año"}) y condiciones de descanso previas al turno.`
@@ -1981,10 +2036,10 @@
       document.getElementById("kpiFechaVence").textContent = (hdvPendienteBloqueo || !hayAlgunaEjecucion)
         ? "Sin emitir"
         : fechasVig.fechaVencimientoStr;
-      document.getElementById("lblFecha").textContent = fechasVig.fechaEmisionStr;
+      document.getElementById("lblFecha").textContent = informeCanonico?.fechaEmision || fechasVig.fechaEmisionStr;
       document.getElementById("lblVencimiento").textContent = (hdvPendienteBloqueo || !hayAlgunaEjecucion)
         ? "Sin emitir"
-        : fechasVig.fechaVencimientoStr;
+        : (informeCanonico?.venceFecha || fechasVig.fechaVencimientoStr);
       document.getElementById("metaVigenciaDetalle").textContent = hdvPendienteBloqueo
         ? "Pendiente hasta subir el archivo HDV y finalizar el proceso"
         : (!hayAlgunaEjecucion
@@ -2140,10 +2195,6 @@
       document.getElementById("metaCargo").textContent = cargo;
       document.getElementById("metaEmpresa").textContent = empresa;
 
-      const originBase = window.location.origin && window.location.origin !== "null"
-        ? window.location.origin
-        : "https://sensometrika.cl";
-
       const informeFinalizadoYListo = !hdvPendienteBloqueo && (bateriaCompleta || esModoInvite || sesionCerradaEnMenu);
 
       const payloadResumen = {
@@ -2178,12 +2229,25 @@
         h1 ^= rawStr.charCodeAt(i);
         h1 = Math.imul(h1, 0x01000193);
       }
-      const hashHex = `SMK-SHA-${(h1 >>> 0).toString(16).padStart(8, "0").toUpperCase()}-${rawStr.length.toString(16).toUpperCase()}`;
+      const hashHex = informeCanonico?.hashIntegridad
+        || `SMK-SHA-${(h1 >>> 0).toString(16).padStart(8, "0").toUpperCase()}-${rawStr.length.toString(16).toUpperCase()}`;
+
       document.getElementById("lblHashIntegridad").textContent = !informeFinalizadoYListo
         ? (hdvPendienteBloqueo ? "HASH DE INTEGRIDAD: BLOQUEADO (HDV PENDIENTE)" : "HASH DE INTEGRIDAD: PENDIENTE DE FINALIZAR EVALUACIÓN")
         : `HASH DE INTEGRIDAD: ${hashHex}`;
 
-      const qrUrl = `${originBase}/validar.html?folio=${encodeURIComponent(folio)}&rut=${encodeURIComponent(rut)}&session=${encodeURIComponent(sessionId)}&nombre=${encodeURIComponent(nombre)}&cargo=${encodeURIComponent(cargo)}&perfilCargo=${encodeURIComponent(perfilCargoDetectado)}&empresa=${encodeURIComponent(empresa)}&estado=${encodeURIComponent(estadoResumenCorto)}&vigenciaMeses=${vigenciaMeses}&vigenciaDias=${fechasVig.dias}&vence=${encodeURIComponent(fechasVig.fechaVencimientoStr)}&riesgoPct=${pctRiesgoEvaluacion ?? 0}&aptitudPct=${indiceAptitudEvaluacion ?? 0}&coberturaPct=${pctCobertura}&hash=${encodeURIComponent(hashHex)}`;
+      // URL corta y limpia para el QR: solo folio, session y rut (alta legibilidad en cámara)
+      const qrUrl = (SyncCore && typeof SyncCore.construirUrlValidacion === "function")
+        ? SyncCore.construirUrlValidacion({ folio, sessionId, rut })
+        : (() => {
+            const u = new URL("../validar.html", window.location.href);
+            u.search = "";
+            u.searchParams.set("folio", folio);
+            u.searchParams.set("session", sessionId);
+            if (cleanRut) u.searchParams.set("rut", rut);
+            return u.toString();
+          })();
+
       document.getElementById("lblUrlQr").textContent = !informeFinalizadoYListo
         ? (hdvPendienteBloqueo ? "No emitido hasta subir archivo HDV y finalizar proceso" : "No emitido hasta finalizar toda la evaluación")
         : qrUrl;
@@ -2197,8 +2261,10 @@
       } else if (typeof window.QRCode === "function") {
         new window.QRCode(qrContainer, {
           text: qrUrl,
-          width: 108,
-          height: 108,
+          width: 112,
+          height: 112,
+          colorDark: "#000000",
+          colorLight: "#ffffff",
           correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 1
         });
       } else {
@@ -2218,45 +2284,64 @@
           dictamen: dictamenTexto,
           estado: estadoResumenCorto,
           informeListo: true,
+          riesgoPct: pctRiesgoEvaluacion,
+          aptitudPct: indiceAptitudEvaluacion,
+          coberturaPct: pctCobertura,
           pctRiesgoEvaluacion,
           indiceAptitudEvaluacion,
           pctCobertura,
           vigenciaMeses,
           vigenciaDias: fechasVig.dias,
           vigenciaMotivo: vigenciaAuto.motivo,
+          venceFecha: fechasVig.fechaVencimientoStr,
           fechaVencimiento: fechasVig.fechaVencimientoStr,
           hdvEstado: hdvAnalisis.estado,
+          bioFirma: firmaImg ? "Firma y sesión registradas" : (biometriaIntegra ? "Biometría registrada" : "Pendiente"),
           sesionValidada,
           registroBiometricoCumplido: biometriaIntegra,
+          hashIntegridad: hashHex,
           hash: hashHex,
           urlValidacion: qrUrl,
-          fechaEmision: fechasVig.fechaEmisionStr
+          fechaEmision: fechasVig.fechaEmisionStr,
+          modulos: listaModulos.map((m) => ({
+            nombre: m.nombre,
+            metrica: m.principal,
+            precision: m.estabilidad,
+            errores: m.errores,
+            estado: m.alerta ? "OBSERVADO" : "EJECUTADO"
+          }))
         };
+
         localStorage.setItem(`smk_psico_vigencia_meses_${cleanRut || "SINRUT"}_${sessionId}`, String(vigenciaMeses));
         localStorage.setItem(`smk_psico_informe_${folio}`, JSON.stringify(resumenInforme));
         localStorage.setItem("smk_psico_ultimo_informe", JSON.stringify(resumenInforme));
 
-        if (SyncCore && !esModoInvite && typeof SyncCore.guardarEstadoConsolidado === "function") {
-          SyncCore.guardarEstadoConsolidado({
-            rut,
-            sessionId,
-            runScope,
-            nombre,
-            cargo,
-            empresa,
-            estado: "EJECUTADO",
-            informeListo: true,
-            modulosCount: modulosCompletadosCount,
-            folio,
-            dictamen: dictamenTexto,
-            estadoResumen: estadoResumenCorto,
-            pctRiesgoEvaluacion,
-            indiceAptitudEvaluacion,
-            pctCobertura,
-            vigenciaMeses,
-            fechaVencimiento: fechasVig.fechaVencimientoStr,
-            hash: hashHex
-          });
+        if (SyncCore && !esModoInvite) {
+          if (typeof SyncCore.guardarInformeCanonico === "function") {
+            SyncCore.guardarInformeCanonico(resumenInforme);
+          }
+          if (typeof SyncCore.guardarEstadoConsolidado === "function") {
+            SyncCore.guardarEstadoConsolidado({
+              rut,
+              sessionId,
+              runScope,
+              nombre,
+              cargo,
+              empresa,
+              estado: "EJECUTADO",
+              informeListo: true,
+              modulosCount: modulosCompletadosCount,
+              folio,
+              dictamen: dictamenTexto,
+              estadoResumen: estadoResumenCorto,
+              pctRiesgoEvaluacion,
+              indiceAptitudEvaluacion,
+              pctCobertura,
+              vigenciaMeses,
+              fechaVencimiento: fechasVig.fechaVencimientoStr,
+              hash: hashHex
+            });
+          }
         }
 
         if (esModoInvite) {
@@ -2325,6 +2410,11 @@
               });
             }
 
+            let guardadoRemotoOk = false;
+            if (SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function") {
+              guardadoRemotoOk = await SyncCore.sincronizarInformeRemoto(resumenInforme);
+            }
+
             try {
               if (window.supabase && typeof window.supabase.createClient === "function") {
                 const SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
@@ -2344,13 +2434,15 @@
                 }]);
 
                 if (error) {
-                  estadoBase = error.code === "23505" ? `Folio ${folio} verificado` : "Respaldo local activo";
+                  estadoBase = (error.code === "23505" || guardadoRemotoOk) ? `Folio ${folio} verificado` : "Respaldo local activo";
                 } else {
                   estadoBase = `Respaldado en BD · ${folio}`;
                 }
+              } else if (guardadoRemotoOk) {
+                estadoBase = `Respaldado en BD · ${folio}`;
               }
             } catch (_e) {
-              estadoBase = "Respaldo local activo";
+              estadoBase = guardadoRemotoOk ? `Respaldado en BD · ${folio}` : "Respaldo local activo";
             }
 
             if (!correoEncargado) {
@@ -2359,10 +2451,11 @@
             }
 
             const claveEnvio = `smk_psico_enviado_correo_${folio}`;
-            const mailtoUrl = `mailto:${encodeURIComponent(correoEncargado)}?subject=${encodeURIComponent(
-              `Informe Psicosensométrico · ${nombre} (${rut}) · Folio ${folio}`
-            )}&body=${encodeURIComponent(
-              `Estimado/a Encargado/a,\n\nSe ha generado el Informe Pericial Psicosensométrico:\n` +
+            const asuntoPsico = `Pase Psicosensométrico · ${nombre} (${rut}) · Folio ${folio}`;
+            const cuerpoPsico =
+              `SENSOMETRIKA — Pase Psicosensométrico\n\n` +
+              `Estimado/a Encargado/a,\n\n` +
+              `Se ha generado el Informe Pericial Psicosensométrico:\n` +
               `- Evaluado: ${nombre}\n` +
               `- RUT: ${rut}\n` +
               `- Cargo / Perfil: ${cargo} (${perfilCargoDetectado})\n` +
@@ -2374,28 +2467,35 @@
               `- Riesgo / Desviación: ${pctRiesgoEvaluacion}% · Aptitud: ${indiceAptitudEvaluacion}% · Cobertura: ${pctCobertura}%\n` +
               `- Dictamen: ${dictamenTexto}\n` +
               `- Hash: ${hashHex}\n` +
-              `- Validación QR: ${qrUrl}\n\nSENSOMETRIKA`
-            )}`;
+              `- Validación QR: ${qrUrl}\n\nSENSOMETRIKA`;
+
+            const mailtoUrl = `mailto:${encodeURIComponent(correoEncargado)}?subject=${encodeURIComponent(asuntoPsico)}&body=${encodeURIComponent(cuerpoPsico)}`;
 
             if (localStorage.getItem(claveEnvio) === "true") {
               syncEl.innerHTML = `${estadoBase} · <a href="${mailtoUrl}" style="color:#38bdf8;font-weight:700;">Encargado: ${correoEncargado}</a>`;
               return;
             }
 
-            try {
-              const resp = await fetch("/api/enviar-informe-psico", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ destinatario: correoEncargado, informe: resumenInforme })
-              });
-              if (!resp.ok) throw new Error("Sin endpoint backend");
-              localStorage.setItem(claveEnvio, "true");
-              syncEl.textContent = `${estadoBase} · Enviado a ${correoEncargado}`;
-            } catch (_err) {
-              localStorage.setItem(claveEnvio, "true");
-              const cola = parseJsonSafe(localStorage.getItem("smk_psico_cola_correos")) || [];
-              cola.unshift({ destinatario: correoEncargado, folio, fecha: new Date().toISOString(), informe: resumenInforme });
-              localStorage.setItem("smk_psico_cola_correos", JSON.stringify(cola));
+            const resCorreo = (SyncCore && typeof SyncCore.enviarCorreoPsico === "function")
+              ? await SyncCore.enviarCorreoPsico({
+                  tipo: "psico_dictamen_apr",
+                  to: correoEncargado,
+                  nombreTrabajador: nombre,
+                  rutTrabajador: rut,
+                  cargo,
+                  empresa,
+                  sessionId,
+                  folio,
+                  enlaceInforme: qrUrl,
+                  subject: asuntoPsico,
+                  text: cuerpoPsico
+                })
+              : { ok: false };
+
+            localStorage.setItem(claveEnvio, "true");
+            if (resCorreo && resCorreo.ok) {
+              syncEl.textContent = `${estadoBase} · Pase Psicosensométrico enviado a ${correoEncargado}`;
+            } else {
               syncEl.innerHTML = `${estadoBase} · <a href="${mailtoUrl}" style="color:#38bdf8;font-weight:700;">Correo encargado (${correoEncargado})</a>`;
             }
           })();
