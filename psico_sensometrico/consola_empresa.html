@@ -1176,7 +1176,9 @@
       let nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), []);
       let ultimoRegistroActualPsico = null;
       let telemetriaRemotaPorClave = {};
-      let suscripcionRealtimeActiva = false;
+      let clienteRealtime = null;
+      let canalRealtime = null;
+      let timerPolling = null;
       let ultimoSnapshotRender = "";
 
       const linkComprarMas = document.getElementById("btnComprarMasPsico");
@@ -1632,15 +1634,22 @@
         return null;
       }
 
+      function actualizarIndicadorLive(estado, texto) {
+        const pillEl = document.getElementById("lblEstadoLive");
+        if (!pillEl) return;
+        if (estado === "live") {
+          pillEl.className = "live-pill";
+          pillEl.textContent = texto || "● En Vivo · Multi-Terminal Conectado";
+        } else {
+          pillEl.className = "live-pill local";
+          pillEl.textContent = texto || "● En Vivo · Modo Local";
+        }
+      }
+
       async function hidratarResultadosTiempoRealDesdeSupabasePsico() {
         const sb = await esperarClienteSupabase(5);
-        const pillEl = document.getElementById("lblEstadoLive");
-
         if (!sb) {
-          if (pillEl) {
-            pillEl.className = "live-pill local";
-            pillEl.textContent = "● En Vivo · Modo Local";
-          }
+          actualizarIndicadorLive("local", "● En Vivo · Modo Local");
           return;
         }
 
@@ -1653,16 +1662,12 @@
 
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
-            if (pillEl) {
-              pillEl.className = "live-pill local";
-              pillEl.textContent = "● En Vivo · Modo Local";
-            }
+            actualizarIndicadorLive("local", "● En Vivo · Modo Local");
             return;
           }
 
-          if (pillEl) {
-            pillEl.className = "live-pill";
-            pillEl.textContent = "● En Vivo · Multi-Terminal Conectado";
+          if (!canalRealtime) {
+            actualizarIndicadorLive("live", "● En Vivo · Multi-Terminal Conectado");
           }
 
           const mapa = {};
@@ -1695,7 +1700,7 @@
               coinciden.forEach(function (f) {
                 const modCode = String(f.module_code || "").toUpperCase();
                 const m = f.metrics || {};
-                if (f.is_valid_test === false || m.alerta_consistencia === true) {
+                if (f.is_valid_test === false || m.alerta_consistencia === true || m.inconsistenciaAlerta === true) {
                   alertaConsistencia = true;
                 }
                 if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true || m.informe_generado === true) {
@@ -1708,18 +1713,19 @@
                   m.modulos_completados.forEach(function (idMod) { modulosDetectados.add(String(idMod)); });
                 }
                 if (modCode.indexOf("REACT") !== -1) modulosDetectados.add("reactimetro");
+                if (modCode.indexOf("FACTORES") !== -1 || modCode.indexOf("TEST") !== -1 || modCode.indexOf("CARGO") !== -1) {
+                  modulosDetectados.add("test_factores");
+                }
                 if (modCode.indexOf("PALANCA") !== -1) modulosDetectados.add("palancas");
                 if (modCode.indexOf("PUNTEO") !== -1) modulosDetectados.add("punteo");
                 if (modCode.indexOf("VIGILANCIA") !== -1 || modCode.indexOf("FATIGA") !== -1) modulosDetectados.add("vigilancia");
                 if (modCode.indexOf("DUAL") !== -1 || modCode.indexOf("COGNIT") !== -1) modulosDetectados.add("carga_dual");
-                if (modCode.indexOf("TEST") !== -1 || modCode.indexOf("CARGO") !== -1) {
-                  modulosDetectados.add("test_cargo");
-                }
                 if (modCode.indexOf("INFORME_PSICO") !== -1 || modCode.indexOf("ENCARGADO") !== -1 || modCode.indexOf("INFORME_PERICIAL") !== -1) {
                   modulosDetectados.add("informe");
                   if (m.veredicto || m.dictamen) dictamen = m.veredicto || m.dictamen;
                   if (m.folio) folio = m.folio;
-                  if (typeof m.indice_aptitud_evaluacion === "number") indicePct = m.indice_aptitud_evaluacion;
+                  if (typeof m.pctAptitudFinal === "number") indicePct = m.pctAptitudFinal;
+                  else if (typeof m.indice_aptitud_evaluacion === "number") indicePct = m.indice_aptitud_evaluacion;
                   else if (typeof m.indice_integrado === "number") indicePct = m.indice_integrado;
                 }
               });
@@ -1739,21 +1745,19 @@
 
           telemetriaRemotaPorClave = mapa;
         } catch (_err) {
-          if (pillEl) {
-            pillEl.className = "live-pill local";
-            pillEl.textContent = "● En Vivo · Modo Local";
-          }
+          actualizarIndicadorLive("local", "● En Vivo · Modo Local");
         }
       }
 
       async function suscribirRealtimeSupabasePsico() {
-        if (suscripcionRealtimeActiva) return;
+        if (canalRealtime) return;
         const sb = await esperarClienteSupabase(6);
         if (!sb || typeof sb.channel !== "function") return;
-        suscripcionRealtimeActiva = true;
+        clienteRealtime = sb;
 
         try {
-          sb.channel(`smk-psico-consola-${empresaDataPsico.sessionId || "live"}`)
+          const nombreCanal = `smk-psico-consola-${(empresaDataPsico.sessionId || "live").replace(/[^A-Za-z0-9_-]/g, "_")}`;
+          canalRealtime = sb.channel(nombreCanal)
             .on(
               "postgres_changes",
               { event: "*", schema: "public", table: "evaluaciones_pro_b2b" },
@@ -1761,8 +1765,29 @@
                 sincronizarTiempoRealPsico(true);
               }
             )
-            .subscribe();
-        } catch (_e) {}
+            .subscribe(function (status) {
+              if (status === "SUBSCRIBED") {
+                actualizarIndicadorLive("live", "● En Vivo · Realtime Activo");
+              } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+                actualizarIndicadorLive("local", "● En Vivo · Polling Activo");
+              }
+            });
+        } catch (_e) {
+          canalRealtime = null;
+        }
+      }
+
+      function limpiarRecursosTiempoReal() {
+        if (timerPolling) {
+          clearInterval(timerPolling);
+          timerPolling = null;
+        }
+        if (clienteRealtime && canalRealtime && typeof clienteRealtime.removeChannel === "function") {
+          try {
+            clienteRealtime.removeChannel(canalRealtime);
+          } catch (_e) {}
+        }
+        canalRealtime = null;
       }
 
       async function enviarTelemetriaSupabase(moduleCode, metrics, isValid) {
@@ -2371,6 +2396,9 @@
         renderizarTodoPsico(false);
       });
 
+      window.addEventListener("beforeunload", limpiarRecursosTiempoReal);
+      window.addEventListener("pagehide", limpiarRecursosTiempoReal);
+
       document.addEventListener("DOMContentLoaded", async function () {
         const rutInput = document.getElementById("inTrabajadorRut");
         if (rutInput) {
@@ -2383,7 +2411,7 @@
         }
 
         suscribirRealtimeSupabasePsico();
-        setInterval(function () { sincronizarTiempoRealPsico(false); }, 3000);
+        timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 3000);
 
         renderizarTodoPsico(true);
         await sincronizarTiempoRealPsico(true);

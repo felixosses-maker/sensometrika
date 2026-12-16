@@ -545,23 +545,33 @@
         return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
       }
 
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
       const urlParams = new URLSearchParams(window.location.search);
       const claveModulo = urlParams.get("modulo") || "vigilancia";
-      const rutParam = urlParams.get("rut") || localStorage.getItem("sensometrika_rut") || "";
-      const nombreParam = urlParams.get("nombre") || localStorage.getItem("sensometrika_nombre") || "Evaluado";
-      const empresaParam = urlParams.get("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
-      const cleanRut = rutParam.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
-      const sessionId =
-        urlParams.get("session") ||
-        localStorage.getItem("smk_psicosensometrico_session_activa") ||
-        localStorage.getItem("sensometrika_session_activa") ||
-        `SESION_PSICO_${cleanRut}_LOCAL`;
+      const usrPsico = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
 
-      const modeEfectivo = (urlParams.get("mode") || "b2b").trim();
-      const planEfectivo = (urlParams.get("plan") || localStorage.getItem("sensometrika_b2b_plan") || "").trim();
-      const ordenEfectiva = (urlParams.get("orden") || "").trim();
-      const blocksEfectivos = (urlParams.get("blocks") || "").trim();
-      const maxModEfectivo = (urlParams.get("max_mod") || "").trim();
+      const rutParam = (urlParams.get("rut") || "").trim();
+      const cleanRut = (rutParam || usrPsico.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
+      const nombreParam = (urlParams.get("nombre") || "").trim() || usrPsico.nombre || "Evaluado";
+      const empresaParam = (urlParams.get("empresa") || "").trim() || usrPsico.empresa || "PSICOSENSOMETRICO_B2B";
+
+      const sessionId = (
+        urlParams.get("session") ||
+        urlParams.get("invite_id") ||
+        usrPsico.session ||
+        localStorage.getItem("smk_psicosensometrico_session_activa") ||
+        `SESION_PSICO_${cleanRut}_LOCAL`
+      ).trim();
+
+      const modeEfectivo = (urlParams.get("mode") || usrPsico.mode || "b2b").trim();
+      const planEfectivo = (urlParams.get("plan") || usrPsico.plan || "").trim();
+      const ordenEfectiva = (urlParams.get("orden") || usrPsico.orden || "").trim();
+      const blocksEfectivos = (urlParams.get("blocks") || usrPsico.blocks || "").trim();
+      const maxModEfectivo = (urlParams.get("max_mod") || usrPsico.max_mod || "").trim();
       const planScope = sanitizarParteClave(
         [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
           .filter(Boolean)
@@ -580,15 +590,13 @@
       function obtenerLatenciaEquipo() {
         const desdeQuery = parseInt(urlParams.get("latenciaMs") || "0", 10);
         if (desdeQuery > 0) return desdeQuery;
-        try {
-          const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
-          const desdeStorage = parseInt(localStorage.getItem(`${baseKey}_latencia_ms`) || "0", 10);
-          if (desdeStorage > 0) return desdeStorage;
-          const usr = JSON.parse(localStorage.getItem("smk_psicosensometrico_usuario") || "{}");
-          return parseInt(usr.latenciaEquipoMs || "0", 10) || 0;
-        } catch (_e) {
-          return 0;
+        const baseKey = `smk_psicosensometrico_${cleanRut}_${sessionId}`;
+        const desdeStorage = parseInt(localStorage.getItem(`${baseKey}_latencia_ms`) || "0", 10);
+        if (desdeStorage > 0) return desdeStorage;
+        if (usrPsico && usrPsico.session === sessionId) {
+          return parseInt(usrPsico.latenciaEquipoMs || "0", 10) || 0;
         }
+        return 0;
       }
 
       const latenciaEquipoMs = obtenerLatenciaEquipo();
@@ -624,22 +632,24 @@
 
       function yaEjecutadoEnSesion() {
         if (sesionCerradaPorInforme) return true;
-        try {
-          if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") return true;
-          const keysBase = [
-            `smk_psicosensometrico_${cleanRut}_${sessionId}`,
-            `smk_psicosensometrico_${runScope}`
-          ];
-          for (const baseKey of keysBase) {
-            const rendidos = JSON.parse(localStorage.getItem(`${baseKey}_modulos_rendidos`) || "{}");
-            if (rendidos && rendidos.vigilancia === true) return true;
-            const modPayload = JSON.parse(localStorage.getItem(`${baseKey}_modulo_vigilancia`) || "null");
-            if (modPayload && (modPayload.estado === "completado" || modPayload.completado === true)) return true;
-          }
-          return false;
-        } catch (_e) {
-          return false;
+        if (localStorage.getItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`) === "true") return true;
+        if (localStorage.getItem(`sensometrika_vigilancia_${cleanRut}_${sessionId}`) === "true") return true;
+
+        const keysBase = [
+          `smk_psicosensometrico_${cleanRut}_${sessionId}`,
+          `smk_psicosensometrico_${runScope}`
+        ];
+        for (const baseKey of keysBase) {
+          const rendidos = parseJsonSafe(localStorage.getItem(`${baseKey}_modulos_rendidos`));
+          if (rendidos && (rendidos.vigilancia === true || rendidos[claveModulo] === true)) return true;
+
+          const modVigilancia = parseJsonSafe(localStorage.getItem(`${baseKey}_modulo_vigilancia`));
+          if (modVigilancia && (modVigilancia.estado === "completado" || modVigilancia.completado === true)) return true;
+
+          const modClave = parseJsonSafe(localStorage.getItem(`${baseKey}_modulo_${claveModulo}`));
+          if (modClave && (modClave.estado === "completado" || modClave.completado === true)) return true;
         }
+        return false;
       }
 
       function getEnvSafe() {
@@ -649,15 +659,16 @@
         return {
           marcarModuloCompletado(modId, payload) {
             try {
-              const payloadFinal = { ...payload, completado: true };
+              const payloadFinal = { ...payload, completado: true, sessionId, runScope };
               [
                 `smk_psicosensometrico_${cleanRut}_${sessionId}`,
                 `smk_psicosensometrico_${runScope}`
               ].forEach((baseKey) => {
                 localStorage.setItem(`${baseKey}_modulo_${modId}`, JSON.stringify(payloadFinal));
                 const rendidosKey = `${baseKey}_modulos_rendidos`;
-                const rendidos = JSON.parse(localStorage.getItem(rendidosKey) || "{}");
+                const rendidos = parseJsonSafe(localStorage.getItem(rendidosKey)) || {};
                 rendidos[modId] = true;
+                if (claveModulo && claveModulo !== modId) rendidos[claveModulo] = true;
                 localStorage.setItem(rendidosKey, JSON.stringify(rendidos));
               });
             } catch (_e) {}
@@ -668,7 +679,7 @@
             if (!params.get("rut") && rutParam) params.set("rut", rutParam);
             if (!params.get("nombre") && nombreParam) params.set("nombre", nombreParam);
             if (!params.get("empresa") && empresaParam) params.set("empresa", empresaParam);
-            if (!params.get("session") && sessionId) params.set("session", sessionId);
+            if (sessionId) params.set("session", sessionId);
             if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
             if (!params.get("plan") && planEfectivo) params.set("plan", planEfectivo);
             if (!params.get("orden") && ordenEfectiva) params.set("orden", ordenEfectiva);
@@ -982,6 +993,7 @@
             imagen: dataUrl,
             timestamp: ts,
             modulo: claveModulo,
+            sessionId,
             distanciaCm: distanciaMedidaCm
           };
           localStorage.setItem(`sensometrika_cp_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(reg));
@@ -1059,9 +1071,10 @@
       }
 
       async function guardarResultadoOficial(payload, bioReg) {
-        env.marcarModuloCompletado("vigilancia", payload);
+        const payloadConSesion = { ...payload, sessionId, runScope };
+        env.marcarModuloCompletado("vigilancia", payloadConSesion);
         const efectividad = Math.max(10, Math.min(100, 100 - (lapsos * 12) - (anticipaciones * 8)));
-        const payloadResumen = { ...payload, efectividad };
+        const payloadResumen = { ...payloadConSesion, efectividad };
 
         try {
           const registroEstandar = {
@@ -1085,9 +1098,19 @@
             timestamp: new Date().toISOString()
           };
           localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`, "true");
+          localStorage.setItem(`sensometrika_vigilancia_${cleanRut}_${sessionId}`, "true");
           localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
+          localStorage.setItem(`sensometrika_last_vigilancia_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
           localStorage.setItem(`smk_psicosensometrico_${cleanRut}_${sessionId}_vigilancia`, JSON.stringify(payloadResumen));
           localStorage.setItem(`smk_psicosensometrico_${runScope}_vigilancia`, JSON.stringify(payloadResumen));
+
+          const sesConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"));
+          if (sesConsolidada && (sesConsolidada.sessionId === sessionId || sesConsolidada.session === sessionId)) {
+            sesConsolidada.modulos = sesConsolidada.modulos && typeof sesConsolidada.modulos === "object" ? sesConsolidada.modulos : {};
+            sesConsolidada.modulos.vigilancia = { completado: true, sessionId, data: payloadResumen };
+            sesConsolidada.modulos.fatiga_pvt = { completado: true, sessionId, data: payloadResumen };
+            localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesConsolidada));
+          }
         } catch (_e) {}
 
         await enviarTelemetriaSupabase("VIGILANCIA_PVT_OFICIAL", {

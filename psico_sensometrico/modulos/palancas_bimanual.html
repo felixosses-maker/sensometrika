@@ -526,7 +526,7 @@
       const esFlujoDemo =
         urlParams.get("flujo") === "demo" ||
         modeParam === "demo" ||
-        localStorage.getItem("sensometrika_flujo_demo_activo") === "true";
+        (urlParams.get("demo") === "1" && localStorage.getItem("sensometrika_flujo_demo_activo") === "true");
 
       function obtenerDatosSesion() {
         let usrPsico = {};
@@ -549,7 +549,6 @@
           usrPsico.session ||
           localStorage.getItem("smk_psicosensometrico_session_activa") ||
           localStorage.getItem("sensometrika_session_activa") ||
-          localStorage.getItem(`sensometrika_active_session_${cleanRut}`) ||
           `SESION_PSICO_${cleanRut}`;
 
         const planScope = sanitizarParteClave(
@@ -558,7 +557,6 @@
         const runScope = `${cleanRut}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
         localStorage.setItem("sensometrika_session_activa", sessionId);
-        localStorage.setItem(`sensometrika_active_session_${cleanRut}`, sessionId);
         return { rut, nombre, empresa, cleanRut, sessionId, runScope };
       }
 
@@ -787,10 +785,10 @@
             imagen: dataUrl,
             timestamp: ts,
             modulo: claveModulo,
+            sessionId,
             distanciaCm: distanciaMedidaCm
           };
           localStorage.setItem(`sensometrika_cp_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(reg));
-          localStorage.setItem(`sensometrika_cp_${claveModulo}_${cleanRut}`, JSON.stringify(reg));
           return reg;
         } catch (_e) {
           return null;
@@ -804,6 +802,7 @@
           rut,
           cleanRut,
           sessionId,
+          runScope,
           modo: esFlujoDemo ? "demo" : (isB2C ? "b2c" : "b2b"),
           aprobado: payloadModulo.aprobado,
           efectividad: payloadModulo.efectividad,
@@ -826,12 +825,12 @@
 
         localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}`, "true");
         localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(registroEstandar));
-        localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}`, "true");
-        localStorage.setItem(`sensometrika_last_${claveModulo}_${cleanRut}`, JSON.stringify(registroEstandar));
         localStorage.setItem(`medico_${claveModulo}_${cleanRut}_${sessionId}`, "true");
 
         const payloadMenu = {
           ...payloadModulo,
+          sessionId,
+          runScope,
           precisionPct: payloadModulo.efectividad,
           roces: payloadModulo.contactos,
           estado: "completado",
@@ -862,22 +861,16 @@
           localStorage.setItem(`sensometrika_modulos_ejecutados_${cleanRut}_${sessionId}`, JSON.stringify(mapSes));
         } catch (_e) {}
 
-        try {
-          const mapGlobal = JSON.parse(localStorage.getItem("sensometrika_modulos_rendidos") || "{}");
-          mapGlobal[claveModulo] = true;
-          localStorage.setItem("sensometrika_modulos_rendidos", JSON.stringify(mapGlobal));
-        } catch (_e) {}
-
         if (esFlujoDemo) {
           localStorage.setItem(`sensometrika_demo_completado_${claveModulo}_${cleanRut}_${sessionId}`, "true");
         }
 
-        localStorage.setItem("sensometrika_palancas", JSON.stringify(payloadModulo));
+        localStorage.setItem("sensometrika_palancas", JSON.stringify(payloadMenu));
         let hist = [];
         try {
           hist = JSON.parse(localStorage.getItem("sensometrika_historial_palancas")) || [];
         } catch (_e) {}
-        hist.push(payloadModulo);
+        hist.push(payloadMenu);
         localStorage.setItem("sensometrika_historial_palancas", JSON.stringify(hist));
 
         await enviarTelemetriaSupabase("PALANCAS_BIMANUAL_RONDA", {
@@ -1171,7 +1164,10 @@
       }
 
       function actualizarFisica(dtSeg, ahoraMs) {
-        if (estaBloqueado || pausadoPorDistancia) return;
+        if (estaBloqueado || pausadoPorDistancia) {
+          ultimoTick = ahoraMs;
+          return;
+        }
 
         if (teclas.arriba) py -= velocidadPuntero;
         if (teclas.abajo) py += velocidadPuntero;
@@ -1219,7 +1215,7 @@
             mContactos.textContent = String(contactos);
             if ("vibrate" in navigator) navigator.vibrate(25);
           }
-          tiempoErrorMs += (ahoraMs - ultimoTick);
+          tiempoErrorMs += Math.max(0, ahoraMs - ultimoTick);
           mError.textContent = `${(tiempoErrorMs / 1000).toFixed(1)} s`;
         } else {
           enBorde = false;
@@ -1255,8 +1251,6 @@
 
         simConsumidas = 1;
         localStorage.setItem(keySimSesion, "1");
-        localStorage.setItem(`simulaciones_palancas_${cleanRut}`, "1");
-        localStorage.setItem("simulaciones_palancas", "1");
 
         const bioCapturada = capturarCheckpointBiometrico();
         const aprobado = llegoMeta && contactos <= 3 && segError <= 2.5 && pctAtraso <= 45;

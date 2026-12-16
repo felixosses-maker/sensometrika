@@ -531,7 +531,7 @@
         </div>
         <div class="guia-paso">
           <span class="guia-paso-tit">3. Complete todos los módulos con telemetría para habilitar el cierre</span>
-          <span class="guia-paso-txt">El informe se emite y remite al encargado solo cuando los módulos y el test registran telemetría real en la sesión.</span>
+          <span class="guia-paso-txt">El informe se emite y remite al encargado solo cuando los módulos y el test registran telemetría real en la sesión activa.</span>
         </div>
       </div>
 
@@ -755,18 +755,17 @@
       );
       const runScope = `${rutKey}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
-      const sesionesCandidatas = Array.from(new Set([
+      // Aislamiento estricto por sesión activa (solo variantes de la misma sesión, nunca de otras sesiones del RUT)
+      const sesionesEstricas = Array.from(new Set([
         sessionId,
-        sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_"),
-        cleanRut ? localStorage.getItem(`sensometrika_active_session_${cleanRut}`) : "",
-        usrPsico.session
+        sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_")
       ].filter(Boolean)));
 
-      const scopesCandidatos = Array.from(new Set([
+      const scopesEstricos = Array.from(new Set([
         runScope,
         `${rutKey}_${sessionId}`,
         sessionId,
-        ...sesionesCandidatas.flatMap((sKey) => [
+        ...sesionesEstricas.flatMap((sKey) => [
           `${rutKey}_${planScope}_${sanitizarParteClave(sKey)}`,
           `${rutKey}_${sKey}`,
           `${planScope}_${sanitizarParteClave(sKey)}`,
@@ -775,7 +774,7 @@
         ])
       ].filter(Boolean)));
 
-      const rutCandidatos = Array.from(new Set([rutKey, cleanRut, "SINRUT", "SRUT"].filter(Boolean)));
+      const rutEstricto = Array.from(new Set([rutKey, cleanRut, "SINRUT", "SRUT"].filter(Boolean)));
 
       const prefijosScope = Array.from(new Set([
         `smk_psicosensometrico_${runScope}`,
@@ -792,6 +791,14 @@
       const clavePostInformeDirecta = `smk_psicosensometrico_${rutKey}_${sessionId}_post_informe`;
       const claveBloqueadoDirecta = `smk_psicosensometrico_${rutKey}_${sessionId}_bloqueado`;
       const clavePostInformeScoped = `smk_psicosensometrico_${runScope}_post_informe`;
+
+      function perteneceASesionActiva(registro) {
+        const parsed = parseJsonSafe(registro);
+        if (!parsed || typeof parsed !== "object") return false;
+        const regSession = parsed.sessionId || parsed.session || parsed.sesion || parsed.meta?.sessionId || parsed.meta?.session || "";
+        if (!regSession) return false;
+        return sesionesEstricas.includes(String(regSession).trim());
+      }
 
       function estaVerificadoParaSesion() {
         if (!sessionId) return false;
@@ -810,7 +817,7 @@
         const usrValido = Boolean(
           usrPsico
           && (usrPsico.verificado === true || usrPsico.registroCompletado === true)
-          && (!usrPsico.session || usrPsico.session === sessionId)
+          && usrPsico.session === sessionId
           && (!cleanRut || !normalizarRut(usrPsico.rut || "") || normalizarRut(usrPsico.rut || "") === cleanRut)
         );
 
@@ -872,7 +879,7 @@
 
         if (modId === "test_factores") {
           return Boolean(
-            (inner.dimensiones && typeof inner.dimensiones === "object") ||
+            (inner.dimensiones && typeof inner.dimensiones === "object" && Object.keys(inner.dimensiones).length > 0) ||
             typeof inner.riesgoOperacionalPct === "number" ||
             typeof inner.indiceRiesgoPct === "number" ||
             typeof inner.scoreGlobal === "number"
@@ -916,21 +923,32 @@
       function moduloTieneTelemetriaEnSesion(modId) {
         const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
 
+        // 1. Sesión consolidada solo si coincide exactamente sessionId
         const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"));
-        if (sesGlobal && sesGlobal.modulos && typeof sesGlobal.modulos === "object") {
+        if (
+          sesGlobal
+          && sesGlobal.modulos
+          && typeof sesGlobal.modulos === "object"
+          && sesionesEstricas.includes(String(sesGlobal.session || sesGlobal.sessionId || "").trim())
+        ) {
           for (const cid of candidatosId) {
-            if (tieneTelemetriaRealObjeto(modId, sesGlobal.modulos[cid])) return true;
+            const entrada = sesGlobal.modulos[cid];
+            if (tieneTelemetriaRealObjeto(modId, entrada)) {
+              const entradaSession = entrada?.sessionId || entrada?.session || sesGlobal.session || sesGlobal.sessionId || "";
+              if (sesionesEstricas.includes(String(entradaSession).trim())) return true;
+            }
           }
         }
 
+        // 2. Claves explícitamente ligadas a rut + sessionId / scope de esta sesión
         for (const cid of candidatosId) {
-          for (const rKey of rutCandidatos) {
-            for (const scKey of scopesCandidatos) {
+          for (const rKey of rutEstricto) {
+            for (const scKey of scopesEstricos) {
               const c1 = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulo_${cid}`));
               if (tieneTelemetriaRealObjeto(modId, c1)) return true;
 
               const c2 = parseJsonSafe(localStorage.getItem(`sensometrika_last_${cid}_${rKey}_${scKey}`));
-              if (tieneTelemetriaRealObjeto(modId, c2)) return true;
+              if (tieneTelemetriaRealObjeto(modId, c2) && perteneceASesionActiva(c2)) return true;
 
               const c3 = parseJsonSafe(localStorage.getItem(`sensometrika_psico_${cid}_${rKey}_${scKey}`));
               if (tieneTelemetriaRealObjeto(modId, c3)) return true;
@@ -938,8 +956,6 @@
               const c4 = parseJsonSafe(localStorage.getItem(`sensometrika_${cid}_${rKey}_${scKey}`));
               if (tieneTelemetriaRealObjeto(modId, c4)) return true;
             }
-            const c5 = parseJsonSafe(localStorage.getItem(`sensometrika_last_${cid}_${rKey}`));
-            if (tieneTelemetriaRealObjeto(modId, c5)) return true;
           }
         }
 
@@ -950,6 +966,10 @@
         if (!val) return false;
         if (val === true || val === "completado" || val === "ejecutado") return true;
         if (typeof val === "object") {
+          if (val.sessionId || val.session) {
+            const sVal = String(val.sessionId || val.session).trim();
+            if (!sesionesEstricas.includes(sVal)) return false;
+          }
           return Boolean(
             val.completado === true ||
             val.ejecutado === true ||
@@ -1102,7 +1122,7 @@
         }
 
         const sesObj = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
-        if (!sesObj.session || sesObj.session === sessionId || sesObj.sessionId === sessionId) {
+        if (sesObj && sesionesEstricas.includes(String(sesObj.session || sesObj.sessionId || "").trim())) {
           sesObj.session = sessionId;
           sesObj.sessionId = sessionId;
           sesObj.checkpoints = sesObj.checkpoints && typeof sesObj.checkpoints === "object" ? sesObj.checkpoints : {};
@@ -1169,7 +1189,7 @@
         if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
           SyncCore.guardarHdvConsolidado(fallbackRut, sessionId, hdvEstadoObj, runScope);
         }
-        if (usrPsico && normalizarRut(usrPsico.rut || "") === cleanRut) {
+        if (usrPsico && usrPsico.session === sessionId && normalizarRut(usrPsico.rut || "") === cleanRut) {
           usrPsico.hdv = hdvEstadoObj;
           usrPsico.hdvPendiente = !tieneRespaldoHdvValido();
           usrPsico.informeHabilitado = tieneRespaldoHdvValido();
@@ -1208,13 +1228,10 @@
         const nominaGlobal = parseJsonSafe(localStorage.getItem("smk_psico_consola_nomina"));
         if (Array.isArray(nominaGlobal)) {
           const match = nominaGlobal.find(r =>
-            r && (r.sessionId === sessionId || normalizarRut(r.rut) === cleanRut) && r.correo_apr
+            r && (r.sessionId === sessionId || r.session === sessionId)
           );
           if (match && match.correo_apr) return String(match.correo_apr).trim();
         }
-        const claveUltima = `sensometrika_b2b_ultima_consola_${cleanRut || "GENERAL"}`;
-        const ultConsola = parseJsonSafe(localStorage.getItem(claveUltima));
-        if (ultConsola && ultConsola.correo_apr) return String(ultConsola.correo_apr).trim();
         return "";
       }
 
@@ -1285,9 +1302,9 @@
 
       function crearEnvFallback() {
         const idKeyScoped = `smk_psicosensometrico_${runScope}_identidad`;
-        const idKeyLegado = `smk_psicosensometrico_${rutKey}_${sessionId}_identidad`;
+        const idKeySesion = `smk_psicosensometrico_${rutKey}_${sessionId}_identidad`;
         const idSesion = parseJsonSafe(localStorage.getItem(idKeyScoped))
-          || (!planEfectivo && !blocksEfectivos && !ordenEfectiva ? parseJsonSafe(localStorage.getItem(idKeyLegado)) : null)
+          || parseJsonSafe(localStorage.getItem(idKeySesion))
           || {};
 
         return {
@@ -1308,7 +1325,7 @@
             if (!params.get("empresa") && fallbackEmpresa) params.set("empresa", fallbackEmpresa);
             if (!params.get("perfilCargo") && perfilCargo) params.set("perfilCargo", perfilCargo);
             if (!params.get("cupos") && cupos) params.set("cupos", String(cupos));
-            if (!params.get("session") && sessionId) params.set("session", sessionId);
+            if (sessionId) params.set("session", sessionId);
             if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
             if (!params.get("plan") && planEfectivo) params.set("plan", planEfectivo);
             if (!params.get("orden") && ordenEfectiva) params.set("orden", ordenEfectiva);
@@ -1410,7 +1427,7 @@
       function renderizarListaModulos() {
         listaEl.innerHTML = estadosModulosActuales.map((m) => {
           const extraQuery = typeof env.construirQuery === "function"
-            ? env.construirQuery({ modulo: m.id, cargo: fallbackCargo, perfilCargo })
+            ? env.construirQuery({ modulo: m.id, cargo: fallbackCargo, perfilCargo, session: sessionId })
             : queryBase;
           const href = m.quemado ? "javascript:void(0)" : `${m.archivo}${extraQuery}`;
 
@@ -1424,7 +1441,7 @@
             badgeClase = "done";
             badgeTexto = "✓ TELEMETRÍA OK";
           } else if (m.marcadoSinDatos) {
-            descTexto = "Marcado sin telemetría real: ejecute nuevamente para capturar métricas.";
+            descTexto = "Marcado sin telemetría real en esta sesión: ejecute para capturar métricas.";
             badgeClase = "warn";
             badgeTexto = "⚠ SIN TELEMETRÍA";
             cardExtraClass = "sin-telemetria";
@@ -1467,7 +1484,7 @@
         const params = new URLSearchParams(queryBase.startsWith("?") ? queryBase.slice(1) : queryBase);
         if (!params.get("env")) params.set("env", "psicosensometrico");
         if (!params.get("mode") && modeEfectivo) params.set("mode", modeEfectivo);
-        if (!params.get("session") && sessionId) params.set("session", sessionId);
+        if (sessionId) params.set("session", sessionId);
         if (!params.get("rut") && fallbackRut && fallbackRut !== "--") params.set("rut", fallbackRut);
         if (!params.get("nombre") && fallbackNombre) params.set("nombre", fallbackNombre);
         if (!params.get("cargo") && fallbackCargo && fallbackCargo !== "--") params.set("cargo", fallbackCargo);
@@ -1515,21 +1532,22 @@
           }
 
           const sesConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
-          sesConsolidada.session = sessionId;
-          sesConsolidada.sessionId = sessionId;
-          sesConsolidada.cerrada = true;
-          sesConsolidada.informeListo = true;
-          try {
-            localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesConsolidada));
-          } catch (_e) {}
+          if (!sesConsolidada.session || sesionesEstricas.includes(String(sesConsolidada.session || sesConsolidada.sessionId || "").trim())) {
+            sesConsolidada.session = sessionId;
+            sesConsolidada.sessionId = sessionId;
+            sesConsolidada.cerrada = true;
+            sesConsolidada.informeListo = true;
+            try {
+              localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesConsolidada));
+            } catch (_e) {}
+          }
 
           const nomina = parseJsonSafe(localStorage.getItem("smk_psico_consola_nomina"));
           if (Array.isArray(nomina)) {
             const nominaActualizada = nomina.map((item) => {
               if (!item || typeof item !== "object") return item;
-              const mismoRut = cleanRut && normalizarRut(item.rut) === cleanRut;
               const mismaSession = sessionId && (item.sessionId === sessionId || item.session === sessionId);
-              if (mismaSession || mismoRut) {
+              if (mismaSession) {
                 return {
                   ...item,
                   estado: "EJECUTADO",
@@ -1687,7 +1705,7 @@
           btnInforme.setAttribute("aria-disabled", "true");
           btnInforme.textContent = `🔒 Telemetría válida: ${conTelemetriaCountActual} de ${totalRequeridosActual}`;
           if (modulosSinTelemetria.length > 0) {
-            estadoEnvioEl.textContent = `Hay ${modulosSinTelemetria.length} módulo(s) marcado(s) sin telemetría real: no se emite informe sin telemetría.`;
+            estadoEnvioEl.textContent = `Hay ${modulosSinTelemetria.length} módulo(s) marcado(s) sin telemetría real en esta sesión: no se emite informe sin telemetría.`;
             estadoEnvioEl.className = "estado-envio-informe warn";
           } else {
             estadoEnvioEl.textContent = requiereHdv && !hdvOk
