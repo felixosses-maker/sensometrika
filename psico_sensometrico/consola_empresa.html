@@ -7,6 +7,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../guardia-acceso.js"></script>
   <script src="../supabase-telemetry.js" defer></script>
+  <script src="psico-sync-core.js"></script>
   <style>
     :root {
       --bg-principal: #040810;
@@ -830,6 +831,7 @@
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
       const STORAGE_EMPRESA_PSICO = "smk_psico_consola_empresa";
       const STORAGE_NOMINA_PSICO = "smk_psico_nomina_enlaces_v1";
+      const SyncCore = window.SmkPsicoSync || null;
 
       function obtenerParamSeguro(clave) {
         const v = urlParams.get(clave);
@@ -837,6 +839,9 @@
       }
 
       function limpiarRut(rut) {
+        if (SyncCore && typeof SyncCore.limpiarRut === "function") {
+          return SyncCore.limpiarRut(rut);
+        }
         return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
       }
 
@@ -861,6 +866,11 @@
       }
 
       function parseSafe(raw, fallback) {
+        if (!raw) return fallback;
+        if (typeof raw === "object") return raw;
+        if (SyncCore && typeof SyncCore.parseJsonSafe === "function") {
+          return SyncCore.parseJsonSafe(raw, fallback);
+        }
         try {
           const parsed = JSON.parse(raw);
           return parsed !== null && parsed !== undefined ? parsed : fallback;
@@ -892,12 +902,34 @@
         return def;
       }
 
+      function normalizarClaveSesion(sId, cRut) {
+        const raw = String(sId || "").trim();
+        if (!raw) return "";
+        if (SyncCore && typeof SyncCore.normalizarSessionId === "function") {
+          return SyncCore.normalizarSessionId(raw, cRut);
+        }
+        return raw.replace(/^SESION_B2B_/, "SESION_PSICO_");
+      }
+
+      function sesionCoincide(a, b, cRut) {
+        const x = String(a || "").trim();
+        const y = String(b || "").trim();
+        if (!x || !y) return false;
+        if (x === y) return true;
+        return normalizarClaveSesion(x, cRut) === normalizarClaveSesion(y, cRut);
+      }
+
       function buscarInformeLocalPorSesion(sId, folioCand, cRut) {
+        if (SyncCore && typeof SyncCore.leerInformeCanonico === "function") {
+          const canon = SyncCore.leerInformeCanonico({ sessionId: sId, folio: folioCand, rut: cRut });
+          if (canon) return canon;
+        }
+
         const ultimoInf = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
         if (
           ultimoInf &&
           (
-            (sId && ultimoInf.sessionId === sId) ||
+            (sId && sesionCoincide(ultimoInf.sessionId || ultimoInf.session, sId, cRut)) ||
             (folioCand && ultimoInf.folio === folioCand) ||
             (cRut && limpiarRut(ultimoInf.rut) === cRut && !sId)
           )
@@ -915,7 +947,7 @@
           if (!k || k.indexOf("smk_psico_informe_") !== 0) continue;
           const obj = parseSafe(localStorage.getItem(k), null);
           if (!obj) continue;
-          if ((sId && obj.sessionId === sId) || (folioCand && obj.folio === folioCand)) {
+          if ((sId && sesionCoincide(obj.sessionId || obj.session, sId, cRut)) || (folioCand && obj.folio === folioCand)) {
             return obj;
           }
         }
@@ -930,11 +962,13 @@
           const prefijos = candidatosRut.flatMap(function (rKey) {
             return [
               `smk_psico_${rKey}_`,
+              `smk_psicosensometrico_${rKey}_`,
               `sensometrika_psico_cp_${rKey}_`,
               `sensometrika_psico_firma_${rKey}_`,
               `sensometrika_psico_foto_${rKey}_`,
               `sensometrika_psico_folio_${rKey}_`,
-              `sensometrika_psico_active_session_${rKey}`
+              `sensometrika_psico_active_session_${rKey}`,
+              `sensometrika_active_session_${rKey}`
             ];
           });
 
@@ -961,6 +995,7 @@
           }
           const sesionPrevia =
             localStorage.getItem(`sensometrika_psico_active_session_${rutLimpio}`) ||
+            localStorage.getItem(`sensometrika_active_session_${rutLimpio}`) ||
             localStorage.getItem("smk_psico_session") ||
             "";
 
@@ -973,6 +1008,7 @@
 
           localStorage.setItem(`smk_psico_ultimo_eval_${rutLimpio}`, token);
           localStorage.setItem(`sensometrika_psico_active_session_${rutLimpio}`, sessionId);
+          localStorage.setItem(`sensometrika_active_session_${rutLimpio}`, sessionId);
           localStorage.setItem("smk_psico_session", sessionId);
 
           return { token: token, sessionId: sessionId };
@@ -1181,6 +1217,7 @@
       let canalRealtime = null;
       let timerPolling = null;
       let ultimoSnapshotRender = "";
+      let sincronizandoEnCurso = false;
 
       const linkComprarMas = document.getElementById("btnComprarMasPsico");
       if (linkComprarMas) {
@@ -1455,19 +1492,25 @@
 
       function claveTrabajadorPsico(rut, sessionId) {
         const cRut = limpiarRut(rut);
-        return sessionId ? `${cRut}|${sessionId}` : cRut;
+        return sessionId ? `${cRut}|${normalizarClaveSesion(sessionId, cRut)}` : cRut;
       }
 
       function obtenerDetalleProgresoTrabajadorPsico(item) {
         const cRut = limpiarRut(item.rut);
         const sId = String(item.sessionId || "").trim();
+        const sNorm = normalizarClaveSesion(sId, cRut);
         const modulosDetectadosSet = new Set();
 
-        if (sId) {
-          const prefijosSes = [
-            `smk_psico_${sId}_modulo_`,
-            cRut ? `smk_psico_${cRut}_${sId}_modulo_` : null
-          ].filter(Boolean);
+        const variantesSesion = Array.from(new Set([sId, sNorm, sId.replace(/^SESION_PSICO_/, "SESION_B2B_")].filter(Boolean)));
+
+        if (variantesSesion.length > 0) {
+          const prefijosSes = variantesSesion.flatMap(function (sk) {
+            return [
+              `smk_psico_${sk}_modulo_`,
+              cRut ? `smk_psico_${cRut}_${sk}_modulo_` : null,
+              cRut ? `smk_psicosensometrico_${cRut}_${sk}_modulo_` : null
+            ].filter(Boolean);
+          });
 
           for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
@@ -1480,34 +1523,46 @@
             }
           }
 
-          const resMap = parseSafe(localStorage.getItem(`smk_psico_resultados_${sId}`), null);
-          if (resMap && typeof resMap === "object") {
-            Object.entries(resMap).forEach(function (entry) {
-              const modKey = entry[0];
-              const modVal = entry[1];
-              if (modKey && modKey.indexOf("_") !== 0 && modVal && typeof modVal === "object") {
-                if (modVal.completado === true || modVal.estado === "completado" || modVal.estado === "EJECUTADO") {
-                  modulosDetectadosSet.add(modKey);
+          variantesSesion.forEach(function (sk) {
+            const resMap = parseSafe(localStorage.getItem(`smk_psico_resultados_${sk}`), null);
+            if (resMap && typeof resMap === "object") {
+              Object.entries(resMap).forEach(function (entry) {
+                const modKey = entry[0];
+                const modVal = entry[1];
+                if (modKey && modKey.indexOf("_") !== 0 && modVal && typeof modVal === "object") {
+                  if (modVal.completado === true || modVal.estado === "completado" || modVal.estado === "EJECUTADO") {
+                    modulosDetectadosSet.add(modKey);
+                  }
                 }
-              }
-            });
-          }
+              });
+            }
 
-          const cuestSes = parseSafe(localStorage.getItem(`smk_psico_${sId}_cuestionario`), null);
-          if (cuestSes && (cuestSes.completado === true || cuestSes.estado === "completado" || cuestSes.estado === "EJECUTADO")) {
-            modulosDetectadosSet.add("test_cargo");
-          }
+            const cuestSes = parseSafe(localStorage.getItem(`smk_psico_${sk}_cuestionario`), null);
+            if (cuestSes && (cuestSes.completado === true || cuestSes.estado === "completado" || cuestSes.estado === "EJECUTADO")) {
+              modulosDetectadosSet.add("test_cargo");
+            }
+          });
         }
 
         const infLista = parseSafe(localStorage.getItem("smk_psico_informes_empresa"), []);
-        const infRegLista = (sId && Array.isArray(infLista))
-          ? infLista.find(function (x) { return x && x.sessionId === sId; })
+        const infRegLista = (variantesSesion.length > 0 && Array.isArray(infLista))
+          ? infLista.find(function (x) { return x && variantesSesion.some(function (sk) { return sesionCoincide(x.sessionId || x.session, sk, cRut); }); })
           : null;
         const infLocalCanonico = buscarInformeLocalPorSesion(sId, item.ultimoFolio, cRut);
         const infReg = Object.assign({}, infLocalCanonico || {}, infRegLista || {});
-        const resumenSes = sId ? parseSafe(localStorage.getItem(`smk_psico_dashboard_resumen_${sId}`), null) : null;
-        const sesionGuardada = sId ? parseSafe(localStorage.getItem(`smk_psico_sesion_${sId}`), null) : null;
-        const remoto = telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)] || null;
+
+        const resumenSes = variantesSesion.reduce(function (acc, sk) {
+          return acc || parseSafe(localStorage.getItem(`smk_psico_dashboard_resumen_${sk}`), null);
+        }, null);
+
+        const sesionGuardada = variantesSesion.reduce(function (acc, sk) {
+          return acc || parseSafe(localStorage.getItem(`smk_psico_sesion_${sk}`), null);
+        }, null);
+
+        const remoto =
+          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)] ||
+          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm)] ||
+          null;
 
         const modulosResumen = Array.isArray(infReg && infReg.modulosCompletados)
           ? infReg.modulosCompletados.length
@@ -1536,9 +1591,12 @@
         );
 
         const sesionCerrada = Boolean(
-          (sId && localStorage.getItem(`smk_psico_${sId}_cerrada`) === "true") ||
-          (sId && cRut && localStorage.getItem(`smk_psico_${cRut}_${sId}_cerrada`) === "true") ||
-          (sId && cRut && localStorage.getItem(`smk_psicosensometrico_${cRut}_${sId}_post_informe`) === "true") ||
+          variantesSesion.some(function (sk) {
+            return localStorage.getItem(`smk_psico_${sk}_cerrada`) === "true" ||
+              (cRut && localStorage.getItem(`smk_psico_${cRut}_${sk}_cerrada`) === "true") ||
+              (cRut && localStorage.getItem(`smk_psicosensometrico_${cRut}_${sk}_post_informe`) === "true") ||
+              (cRut && localStorage.getItem(`smk_psicosensometrico_${cRut}_${sk}_sesion_cerrada`) === "true");
+          }) ||
           (remoto && remoto.sesionCerrada)
         );
 
@@ -1554,9 +1612,13 @@
         );
 
         const verificado = Boolean(
-          (sId && cRut && localStorage.getItem(`smk_psico_${cRut}_${sId}_verificado`) === "true") ||
-          (sId && cRut && localStorage.getItem(`sensometrika_psico_foto_${cRut}_${sId}`)) ||
-          (sId && cRut && localStorage.getItem(`sensometrika_psico_firma_${cRut}_${sId}`)) ||
+          variantesSesion.some(function (sk) {
+            return (cRut && localStorage.getItem(`smk_psico_${cRut}_${sk}_verificado`) === "true") ||
+              (cRut && localStorage.getItem(`sensometrika_psico_foto_${cRut}_${sk}`)) ||
+              (cRut && localStorage.getItem(`sensometrika_psico_firma_${cRut}_${sk}`)) ||
+              (cRut && localStorage.getItem(`sensometrika_firma_${cRut}_${sk}`)) ||
+              (cRut && localStorage.getItem(`sensometrika_biometria_ok_${cRut}_${sk}`) === "true");
+          }) ||
           (remoto && remoto.verificadoRemoto)
         );
 
@@ -1727,7 +1789,7 @@
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
-            .limit(400);
+            .limit(500);
 
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
@@ -1746,17 +1808,21 @@
             const cRut = limpiarRut(item.rut);
             const sId = String(item.sessionId || "").trim();
             const tok = String(item.token || "").trim();
-            if (!cRut || !sId) return;
+            if (!cRut && !sId) return;
 
             const coinciden = filas.filter(function (f) {
               const modCode = String(f.module_code || "").toUpperCase();
-              if (modCode === "PSICO_ENLACE_TRABAJADOR_EMITIDO") return false;
+              if (modCode === "PSICO_ENLACE_TRABAJADOR_EMITIDO" || modCode === "PSICO_CONSOLA_EMPRESA_ABIERTA") return false;
               const fRut = limpiarRut(f.evaluated_rut);
-              if (fRut !== cRut) return false;
               const m = f.metrics || {};
-              const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
+              const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
               const rTok = String(m.token_trabajador || m.token || "").trim();
-              return (rSes && rSes === sId) || (tok && rTok === tok);
+
+              const matchSes = Boolean(sId && rSes && sesionCoincide(rSes, sId, cRut));
+              const matchTok = Boolean(tok && rTok && rTok === tok);
+              const matchRutSinSes = Boolean(cRut && fRut === cRut && !rSes && !rTok);
+
+              return matchSes || matchTok || matchRutSinSes;
             });
 
             if (coinciden.length > 0) {
@@ -1793,7 +1859,7 @@
                 if (modCode.indexOf("DUAL") !== -1 || modCode.indexOf("COGNIT") !== -1) modulosDetectados.add("carga_dual");
                 if (modCode.indexOf("INFORME_PSICO") !== -1 || modCode.indexOf("ENCARGADO") !== -1 || modCode.indexOf("INFORME_PERICIAL") !== -1) {
                   modulosDetectados.add("informe");
-                  if (m.veredicto || m.dictamen) dictamen = m.veredicto || m.dictamen;
+                  if (m.veredicto || m.dictamen || m.estado_resumen) dictamen = m.veredicto || m.dictamen || m.estado_resumen;
                   if (m.folio) folio = m.folio;
                   if (typeof m.pctAptitudFinal === "number") indicePct = m.pctAptitudFinal;
                   else if (typeof m.indice_aptitud_evaluacion === "number") indicePct = m.indice_aptitud_evaluacion;
@@ -1801,7 +1867,7 @@
                 }
               });
 
-              mapa[claveTrabajadorPsico(item.rut, item.sessionId)] = {
+              const payloadRemoto = {
                 modulosCount: modulosDetectados.size,
                 dictamen: dictamen,
                 folio: folio,
@@ -1811,6 +1877,11 @@
                 alertaConsistencia: alertaConsistencia,
                 sesionCerrada: sesionCerrada
               };
+
+              mapa[claveTrabajadorPsico(item.rut, sId)] = payloadRemoto;
+              if (sId) {
+                mapa[claveTrabajadorPsico(item.rut, normalizarClaveSesion(sId, cRut))] = payloadRemoto;
+              }
             }
           });
 
@@ -1967,61 +2038,6 @@
         return data.id || data.messageId || "OK";
       }
 
-      async function dispararInformeAutomaticoPsicoSiCorresponde(item, det) {
-        const infLocal = buscarInformeLocalPorSesion(item.sessionId, det && det.folio, limpiarRut(item.rut));
-        const folioFinal = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || item.token;
-        const flagKey = `smk_psico_enviado_correo_${folioFinal}`;
-        const autoFlagKey = `smk_psico_auto_informe_enviado_${item.sessionId}`;
-        if (localStorage.getItem(flagKey) === "true" || localStorage.getItem(autoFlagKey) === "true") return;
-
-        localStorage.setItem(autoFlagKey, "true");
-        localStorage.setItem(flagKey, "true");
-
-        const urlInforme = construirLinkInformePsico(item, det);
-        const urlValidar = construirLinkValidacionPsico(item, det);
-        const dictamenFinal = (det && det.dictamen) || (infLocal && infLocal.dictamen) || "PASE PSICOSENSOMÉTRICO EVALUADO Y REGISTRADO";
-        const aptitudFinal = (infLocal && typeof infLocal.aptitudPct === "number")
-          ? infLocal.aptitudPct
-          : (typeof det.indicePct === "number" ? det.indicePct : null);
-        const riesgoFinal = (infLocal && typeof infLocal.riesgoPct === "number") ? infLocal.riesgoPct : null;
-        const vencimientoFinal = (infLocal && (infLocal.fechaVencimiento || infLocal.venceFecha)) || "";
-
-        try {
-          const resp = await fetch(ENDPOINT_CORREO, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              tipo: "psico_dictamen_apr",
-              rama: "psico_sensometrico",
-              env: "psicosensometrico",
-              from: REMITENTE_OFICIAL,
-              bcc: "contacto@sensometrika.com",
-              replyTo: "contacto@sensometrika.com",
-              to: empresaDataPsico.correoApr,
-              emailDestino: empresaDataPsico.correoApr,
-              correo_apr: empresaDataPsico.correoApr,
-              nombreTrabajador: item.nombre,
-              rutTrabajador: item.rut,
-              cargo: item.cargo,
-              empresa: empresaDataPsico.empresa,
-              rutEmpresa: item.rutEmpresa || empresaDataPsico.rutEmpresa || "",
-              sessionId: item.sessionId,
-              folio: folioFinal,
-              dictamen: dictamenFinal,
-              pctAptitudFinal: aptitudFinal,
-              pctRiesgoFinal: riesgoFinal,
-              fechaVencimiento: vencimientoFinal,
-              enlace: urlInforme,
-              linkInforme: urlInforme,
-              enlaceInforme: urlInforme,
-              urlValidacion: urlValidar,
-              subject: `Informe Psicosensométrico ${folioFinal} · ${item.nombre} (${empresaDataPsico.empresa})`
-            })
-          });
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        } catch (_err) {}
-      }
-
       function copiarTextoPsico(texto, tituloModal, cuerpoModal) {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(texto).then(function () {
@@ -2080,10 +2096,8 @@
         const nominaEmp = obtenerNominaEmpresaPsico();
         let ejecutadasCount = 0;
         const detallesPorToken = {};
-        const recienEjecutados = [];
 
         nominaEmp.forEach(function (item) {
-          const estadoPrevio = item.estado;
           const det = obtenerDetalleProgresoTrabajadorPsico(item);
           item.estado = det.estado;
           item.informeListo = det.informeListo;
@@ -2093,9 +2107,6 @@
 
           if (det.estado === "EJECUTADO" && det.informeListo) {
             ejecutadasCount++;
-            if (estadoPrevio !== "EJECUTADO") {
-              recienEjecutados.push(item);
-            }
           }
         });
 
@@ -2120,10 +2131,6 @@
         }
         ultimoSnapshotRender = snapshotActual;
         guardarNominaPsico();
-
-        recienEjecutados.forEach(function (item) {
-          dispararInformeAutomaticoPsicoSiCorresponde(item, detallesPorToken[item.token]);
-        });
 
         renderizarSelectorCodigosCompraPsico();
         renderizarChipsCargosComprados();
@@ -2400,6 +2407,7 @@
           codigo_compra: codCompraAsignado,
           token_trabajador: tokenData.token,
           session_trabajador: tokenData.sessionId,
+          session_id: tokenData.sessionId,
           correo_enviado: correoEnviado,
           correo_error: motivoError || null,
           cupos_emitidos: obtenerNominaEmpresaPsico().length,
@@ -2411,9 +2419,15 @@
       }
 
       async function sincronizarTiempoRealPsico(forzarRender) {
-        nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
-        await hidratarResultadosTiempoRealDesdeSupabasePsico();
-        renderizarTodoPsico(Boolean(forzarRender));
+        if (sincronizandoEnCurso) return;
+        sincronizandoEnCurso = true;
+        try {
+          nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
+          await hidratarResultadosTiempoRealDesdeSupabasePsico();
+          renderizarTodoPsico(Boolean(forzarRender));
+        } finally {
+          sincronizandoEnCurso = false;
+        }
       }
 
       document.getElementById("selCodigoCompraPsico").addEventListener("change", function (e) {
@@ -2455,7 +2469,7 @@
         await sincronizarTiempoRealPsico(true);
       });
 
-document.querySelectorAll(".filter-pill").forEach(function (pill) {
+      document.querySelectorAll(".filter-pill").forEach(function (pill) {
         pill.addEventListener("click", function () {
           document.querySelectorAll(".filter-pill").forEach(function (p) { p.classList.remove("active"); });
           pill.classList.add("active");
@@ -2466,15 +2480,26 @@ document.querySelectorAll(".filter-pill").forEach(function (pill) {
 
       window.addEventListener("storage", function () {
         nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
-        renderizarTodoPsico(false);
+        renderizarTodoPsico(true);
+      });
+
+      window.addEventListener("smk:psico:sync", function () {
+        sincronizarTiempoRealPsico(true);
+      });
+
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible") {
+          sincronizarTiempoRealPsico(true);
+        }
       });
 
       window.addEventListener("beforeunload", limpiarRecursosTiempoReal);
       window.addEventListener("pagehide", limpiarRecursosTiempoReal);
 
-      document.addEventListener("DOMContentLoaded", async function () {
+      async function iniciarConsolaPsico() {
         const rutInput = document.getElementById("inTrabajadorRut");
-        if (rutInput) {
+        if (rutInput && !rutInput.dataset.rutBound) {
+          rutInput.dataset.rutBound = "1";
           rutInput.addEventListener("input", function (e) {
             const formateado = formatearRutChileno(e.target.value);
             e.target.value = formateado;
@@ -2483,8 +2508,10 @@ document.querySelectorAll(".filter-pill").forEach(function (pill) {
           });
         }
 
-        suscribirRealtimeSupabasePsico();
-        timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 3000);
+        await suscribirRealtimeSupabasePsico();
+        if (!timerPolling) {
+          timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 2500);
+        }
 
         renderizarTodoPsico(true);
         await sincronizarTiempoRealPsico(true);
@@ -2495,7 +2522,13 @@ document.querySelectorAll(".filter-pill").forEach(function (pill) {
           cupos_disponibles: Math.max(0, (empresaDataPsico.cuposTotal || 0) - obtenerNominaEmpresaPsico().length),
           cargos_comprados: empresaDataPsico.comprados || []
         }, true);
-      });
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", iniciarConsolaPsico);
+      } else {
+        iniciarConsolaPsico();
+      }
     })();
   </script>
 </body>
