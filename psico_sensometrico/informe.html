@@ -792,6 +792,7 @@
       <button type="button" id="btnVolverMenu" class="btn-ui">← Menú Psicosensométrico</button>
       <div class="action-group">
         <span id="txtSyncBd" class="sync-status">Verificando registro...</span>
+        <button type="button" id="btnCopiarLinkApr" class="btn-ui">🔗 Copiar Link Informe</button>
         <button type="button" id="btnImprimir" class="btn-ui primary">🖨 Imprimir / Guardar PDF</button>
       </div>
     </div>
@@ -955,6 +956,8 @@
   </div>
 
   <script>
+    window.__SMK_ENVIO_CORREO_EN_CURSO__ = window.__SMK_ENVIO_CORREO_EN_CURSO__ || {};
+
     (async function () {
       const MAX_FOTOS_HDV = 3;
       const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
@@ -2363,6 +2366,7 @@
       const gridSintesisEl = document.getElementById("gridSintesisFactores");
       const btnImprimir = document.getElementById("btnImprimir");
       const btnVolverMenu = document.getElementById("btnVolverMenu");
+      const btnCopiarLinkApr = document.getElementById("btnCopiarLinkApr");
       const syncEl = document.getElementById("txtSyncBd");
       const hdvBloqueoBox = document.getElementById("hdvBloqueoBox");
       const inpHdvInformeArchivo = document.getElementById("inpHdvInformeArchivo");
@@ -2627,6 +2631,25 @@
         return u.toString();
       })();
 
+      btnCopiarLinkApr.addEventListener("click", async () => {
+        const linkObjetivo = informeFinalizadoYListo ? urlInformeDirecto : window.location.href;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(linkObjetivo);
+          } else {
+            const tmp = document.createElement("textarea");
+            tmp.value = linkObjetivo;
+            document.body.appendChild(tmp);
+            tmp.select();
+            document.execCommand("copy");
+            document.body.removeChild(tmp);
+          }
+          const textoPrevio = btnCopiarLinkApr.textContent;
+          btnCopiarLinkApr.textContent = "✓ Link Copiado";
+          setTimeout(() => { btnCopiarLinkApr.textContent = textoPrevio; }, 1800);
+        } catch (_e) {}
+      });
+
       document.getElementById("lblUrlQr").textContent = !informeFinalizadoYListo
         ? (hdvPendienteBloqueo
           ? "No emitido hasta subir archivo HDV y finalizar proceso"
@@ -2730,7 +2753,11 @@
         if (esModoInvite) {
           syncEl.textContent = "Modo Invitación Demo";
         } else {
-          (async function syncSupabaseYCorreo() {
+          (async function syncSupabaseYCorreoUnaVez() {
+            const claveEnvioFirme = `smk_psico_enviado_correo_${folio}_${sessionId}`;
+            const claveEnvioFolio = `smk_psico_enviado_correo_${folio}`;
+            const lockKey = `${folio}__${sessionId}__${correoEncargado.toLowerCase()}`;
+
             let estadoBase = "Respaldo local activo";
             const aprobadoConsolidado = hayAlgunaEjecucion
               && bateriaCompleta
@@ -2770,6 +2797,8 @@
                   estado_resumen: estadoResumenCorto,
                   dictamen: dictamenTexto,
                   resumen_ejecutivo: resumenEjecutivoTexto,
+                  link_informe: urlInformeDirecto,
+                  url_validacion_qr: qrUrl,
                   pct_riesgo_evaluacion: pctRiesgoEvaluacion,
                   indice_aptitud_evaluacion: indiceAptitudEvaluacion,
                   pct_cobertura: pctCobertura,
@@ -2803,8 +2832,6 @@
 
             try {
               if (window.supabase && typeof window.supabase.createClient === "function") {
-                const SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
-                const SUPABASE_ANON_KEY = "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711";
                 const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
                 const { error } = await client.from("certificados_folios").insert([{
@@ -2850,26 +2877,31 @@
               `• Sesión y Biometría: ${sesionValidada ? "Validada" : "Pendiente"} | ${biometriaIntegra ? "Biometría cumplida" : "Biometría pendiente"} | HDV: ${hdvAnalisis.resumenCorto}\n` +
               `• Síntesis: ${resumenEjecutivoTexto}\n` +
               `• Integridad (Hash): ${hashHex}\n` +
-              `• Enlace Informe: ${urlInformeDirecto}\n` +
+              `• Enlace Directo Informe APR: ${urlInformeDirecto}\n` +
               `• Validación QR: ${qrUrl}\n` +
               `========================================`;
 
-            const claveEnvio = `smk_psico_enviado_correo_${folio}`;
             const asuntoPsico = `[${estadoResumenCorto}] Informe Psicosensométrico ${folio} · ${nombre} (${rut})`;
             const cuerpoPsico =
               `SENSOMETRIKA — Informe Pericial Psicosensométrico\n\n` +
-              `Estimado/a Encargado/a,\n\n` +
-              `Se ha generado el Informe Pericial Psicosensométrico del trabajador. A continuación se adjunta el resumen ejecutivo listo para lectura rápida o reenvío:\n\n` +
+              `Estimado/a Encargado/a APR,\n\n` +
+              `Se ha generado el Informe Pericial Psicosensométrico del trabajador. Puede abrir directamente el informe desde este enlace:\n` +
+              `${urlInformeDirecto}\n\n` +
               `${resumenCorreoBloque}\n\n` +
               `Nota preventiva: este reporte es de carácter preventivo y de control operacional; no reemplaza evaluación médica ocupacional ni certificación de autoridad.\n\n` +
               `SENSOMETRIKA`;
 
             const mailtoUrl = `mailto:${encodeURIComponent(correoEncargado)}?subject=${encodeURIComponent(asuntoPsico)}&body=${encodeURIComponent(cuerpoPsico)}`;
 
-            if (localStorage.getItem(claveEnvio) === "true") {
-              syncEl.innerHTML = `${estadoBase} · <a href="${mailtoUrl}" style="color:#38bdf8;font-weight:700;">Encargado: ${correoEncargado}</a>`;
+            const yaEnviadoStorage = localStorage.getItem(claveEnvioFirme) === "true" || localStorage.getItem(claveEnvioFolio) === "true";
+            if (yaEnviadoStorage || window.__SMK_ENVIO_CORREO_EN_CURSO__[lockKey]) {
+              syncEl.innerHTML = `${estadoBase} · <a href="${urlInformeDirecto}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:700;">Abrir Informe APR</a> · <a href="${mailtoUrl}" style="color:#94a3b8;font-weight:700;">Encargado: ${correoEncargado}</a>`;
               return;
             }
+
+            window.__SMK_ENVIO_CORREO_EN_CURSO__[lockKey] = true;
+            localStorage.setItem(claveEnvioFirme, "true");
+            localStorage.setItem(claveEnvioFolio, "true");
 
             const resCorreo = (SyncCore && typeof SyncCore.enviarCorreoPsico === "function")
               ? await SyncCore.enviarCorreoPsico({
@@ -2901,11 +2933,14 @@
                 })
               : { ok: false };
 
+            window.__SMK_ENVIO_CORREO_EN_CURSO__[lockKey] = false;
+
             if (resCorreo && resCorreo.ok) {
-              localStorage.setItem(claveEnvio, "true");
-              syncEl.textContent = `${estadoBase} · Informe Psicosensométrico enviado a ${correoEncargado}`;
+              syncEl.innerHTML = `${estadoBase} · Enviado a ${correoEncargado} · <a href="${urlInformeDirecto}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:700;">Link Informe</a>`;
             } else {
-              syncEl.innerHTML = `${estadoBase} · <a href="${mailtoUrl}" style="color:#38bdf8;font-weight:700;">Correo encargado (${correoEncargado})</a>`;
+              localStorage.removeItem(claveEnvioFirme);
+              localStorage.removeItem(claveEnvioFolio);
+              syncEl.innerHTML = `${estadoBase} · <a href="${urlInformeDirecto}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:700;">Link Informe</a> · <a href="${mailtoUrl}" style="color:#f59e0b;font-weight:700;">Enviar a ${correoEncargado}</a>`;
             }
           })();
         }
