@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SENSOMETRIKA | Informe Pericial Psicosensométrico</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -1024,6 +1024,13 @@
         return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
       }
 
+      function normalizarSessionBase(s) {
+        return String(s || "")
+          .trim()
+          .replace(/^SESION_B2B_/, "SESION_PSICO_")
+          .replace(/^SESION_PRO_/, "SESION_PSICO_");
+      }
+
       const esModoInvite = (obtenerParamSeguro("mode")).toLowerCase() === "invite" || Boolean(obtenerParamSeguro("invite_id"));
       const inviteIdParam = obtenerParamSeguro("invite_id");
 
@@ -1053,8 +1060,8 @@
         if (modId === "test_factores") return ["test_factores", "factores_humanos", "test", "test_psicologico", "cuestionario"];
         if (modId === "vigilancia") return ["vigilancia", "fatiga_pvt", "pvt", "fatiga"];
         if (modId === "palancas") return ["palancas", "palancas_bimanual", "bimanual"];
-        if (modId === "reactimetro") return ["reactimetro", "reactimetro_avanzado", "reaccion"];
-        if (modId === "punteo") return ["punteo", "precision", "punteo_precision"];
+        if (modId === "reactimetro") return ["reactimetro", "reactimetro_pro", "reactimetro_avanzado", "reaccion"];
+        if (modId === "punteo") return ["punteo", "precision", "punteo_precision", "punteo_ritmo"];
         return [modId];
       }
 
@@ -1068,7 +1075,8 @@
           "efectividad", "porcentaje", "precision", "punteo_pct",
           "promedioMs", "promedioTiempo", "latenciaPromedioMs", "promedioCompensadoMs",
           "toques", "contactos", "roces", "anticipaciones", "errores", "lapsos",
-          "dimensiones", "subescalasRiesgo", "puntaje", "score", "resultado"
+          "dimensiones", "subescalasRiesgo", "puntaje", "score", "resultado",
+          "resumen", "metricas"
         ];
         return clavesMetricas.some((k) => k in obj && obj[k] !== undefined && obj[k] !== null);
       }
@@ -1096,13 +1104,21 @@
           if (!window.supabase || typeof window.supabase.createClient !== "function" || !urlSupa || !keySupa) return {};
 
           const client = window.supabase.createClient(urlSupa, keySupa);
-          const { data, error } = await client
+          let query = client
             .from("evaluaciones_pro_b2b")
             .select("module_code, evaluated_rut, metrics, created_at")
             .order("created_at", { ascending: false })
-            .limit(80);
+            .limit(120);
 
+          if (rutTexto && rutTexto !== "No Informado") {
+            query = query.eq("evaluated_rut", rutTexto);
+          }
+
+          const { data, error } = await query;
           if (error || !Array.isArray(data)) return {};
+
+          const sesionesNorm = sesionesCandidatas.map(normalizarSessionBase).filter(Boolean);
+          const sessionNormActual = normalizarSessionBase(sessionId);
 
           const recuperados = {};
           for (const row of data) {
@@ -1112,10 +1128,11 @@
 
             const mMetrics = row?.metrics && typeof row.metrics === "object" ? row.metrics : {};
             const rowSession = String(mMetrics.session_id || mMetrics.session || mMetrics.sessionId || "").trim();
+            const rowSessionNorm = normalizarSessionBase(rowSession);
             const coincideSes = !rowSession
               || sesionesCandidatas.includes(rowSession)
               || rowSession === sessionId
-              || rowSession.replace(/^SESION_B2B_/, "SESION_PSICO_") === sessionId;
+              || (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual));
             if (!coincideSes) continue;
 
             const codeNorm = String(row.module_code || mMetrics.module_code || "").toLowerCase();
@@ -1152,12 +1169,12 @@
         const cleanRutUsr = SyncCore && typeof SyncCore.limpiarRut === "function"
           ? SyncCore.limpiarRut(usuarioSesionRaw.rut)
           : limpiarRutFallback(usuarioSesionRaw.rut);
-        const usrSessionNorm = String(usuarioSesionRaw.session || usuarioSesionRaw.sessionId || "").replace(/^SESION_B2B_/, "SESION_PSICO_");
-        const sessionUrlNorm = String(sessionUrl || "").replace(/^SESION_B2B_/, "SESION_PSICO_");
+        const usrSessionNorm = normalizarSessionBase(usuarioSesionRaw.session || usuarioSesionRaw.sessionId || "");
+        const sessionUrlNorm = normalizarSessionBase(sessionUrl || "");
         const usrCoincideSesion = Boolean(
           usuarioSesionRaw &&
           (
-            (sessionUrlNorm && usrSessionNorm === sessionUrlNorm) ||
+            (sessionUrlNorm && usrSessionNorm && usrSessionNorm === sessionUrlNorm) ||
             (!sessionUrl && cleanRutUsr && (!cleanRutUrl || cleanRutUsr === cleanRutUrl)) ||
             (!sessionUrl && !cleanRutUrl && (usuarioSesionRaw.rut || usuarioSesionRaw.nombre))
           )
@@ -1165,14 +1182,14 @@
         const usuarioSesion = usrCoincideSesion ? usuarioSesionRaw : {};
 
         const sesionObjRaw = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
-        const sesionObjSession = String(sesionObjRaw.sessionId || sesionObjRaw.session || "").replace(/^SESION_B2B_/, "SESION_PSICO_").trim();
+        const sesionObjSession = normalizarSessionBase(sesionObjRaw.sessionId || sesionObjRaw.session || "");
         const sesionObjRut = SyncCore && typeof SyncCore.limpiarRut === "function"
           ? SyncCore.limpiarRut(sesionObjRaw.rut || sesionObjRaw.trabajador?.rut)
           : limpiarRutFallback(sesionObjRaw.rut || sesionObjRaw.trabajador?.rut);
         const sesionObjCoincide = Boolean(
           sesionObjRaw &&
           (
-            (sessionUrlNorm && sesionObjSession === sessionUrlNorm) ||
+            (sessionUrlNorm && sesionObjSession && sesionObjSession === sessionUrlNorm) ||
             (!sessionUrl && sesionObjRut && (!cleanRutUrl || sesionObjRut === cleanRutUrl)) ||
             (!sessionUrl && !cleanRutUrl && (sesionObjRaw.sessionId || sesionObjRaw.session))
           )
@@ -1192,7 +1209,7 @@
           ? SyncCore.normalizarSessionId(rawSessionInicial, cleanRutUrl)
           : (!rawSessionInicial
             ? (cleanRutUrl ? `SESION_PSICO_${cleanRutUrl}_LOCAL` : "SESION_PSICO_LOCAL")
-            : rawSessionInicial.replace(/^SESION_B2B_/, "SESION_PSICO_"));
+            : normalizarSessionBase(rawSessionInicial));
 
         let informeCanonico = SyncCore && typeof SyncCore.leerInformeCanonico === "function"
           ? SyncCore.leerInformeCanonico({ sessionId: sessionIdInicial, folio: folioUrl, rut: cleanRutUrl })
@@ -1255,7 +1272,7 @@
           ? SyncCore.normalizarSessionId(rawSession, cleanRut)
           : (!rawSession
             ? (cleanRut ? `SESION_PSICO_${cleanRut}_LOCAL` : "SESION_PSICO_LOCAL")
-            : rawSession.replace(/^SESION_B2B_/, "SESION_PSICO_"));
+            : normalizarSessionBase(rawSession));
 
         const planScope = sanitizarParteClave(
           [modeParam, planParam, ordenParam, blocksParam, maxModParam]
@@ -1267,8 +1284,8 @@
         const sesionesCandidatas = Array.from(new Set([
           rawSession,
           sessionId,
-          rawSession ? rawSession.replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
-          sessionId ? sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
+          rawSession ? String(rawSession).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
+          sessionId ? String(sessionId).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
           cleanRut ? localStorage.getItem(`sensometrika_active_session_${cleanRut}`) : "",
           usuarioSesion.session,
           sesionObj.sessionId,
@@ -1276,8 +1293,10 @@
         ].filter(Boolean)));
 
         const scopesCandidatos = Array.from(new Set([
+          runScope,
           ...sesionesCandidatas.flatMap((sKey) => [
             sKey,
+            `${cleanRut || "SINRUT"}_${planScope}_${sanitizarParteClave(sKey)}`,
             `${planScope}_${sanitizarParteClave(sKey)}`,
             `b2b_DEFAULT_${sanitizarParteClave(sKey)}`,
             `psicosensometrico_DEFAULT_${sanitizarParteClave(sKey)}`
@@ -1471,7 +1490,8 @@
 
         function buscarModuloEnLocalStorageAmplio(modId) {
           const aliases = getAliasesModulo(modId);
-          const sesionesNorm = sesionesCandidatas.map(s => String(s || "").replace(/^SESION_B2B_/, "SESION_PSICO_"));
+          const sesionesNorm = sesionesCandidatas.map(normalizarSessionBase).filter(Boolean);
+          const sessionNormActual = normalizarSessionBase(sessionId);
           try {
             for (let i = 0; i < localStorage.length; i++) {
               const k = localStorage.key(i);
@@ -1479,8 +1499,9 @@
               const kLower = k.toLowerCase();
               if (!aliases.some((a) => kLower.includes(a.toLowerCase()))) continue;
 
-              const kNorm = k.replace(/^SESION_B2B_/, "SESION_PSICO_");
-              const coincideSesion = sesionesNorm.some((s) => s && kNorm.includes(s));
+              const kNorm = normalizarSessionBase(k);
+              const coincideSesion = sesionesNorm.some((s) => s && kNorm.includes(s))
+                || (sessionNormActual && kNorm.includes(sessionNormActual));
               const coincideRut = cleanRut && limpiarRutFallback(k).includes(cleanRut);
               if (!coincideSesion && !coincideRut) continue;
 
@@ -1511,6 +1532,9 @@
           }
 
           for (const alias of aliases) {
+            const pDirectoRun = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_${alias}`)));
+            if (pDirectoRun) return pDirectoRun;
+
             for (const rKey of rutCandidatos) {
               for (const scKey of scopesCandidatos) {
                 const p1 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulo_${alias}`)));
@@ -1575,6 +1599,9 @@
             }
           }
 
+          const rendidosRun = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulos_rendidos`));
+          if (rendidosRun && aliases.some((a) => rendidosRun[a] === true)) return true;
+
           for (const alias of aliases) {
             for (const rKey of rutCandidatos) {
               for (const scKey of scopesCandidatos) {
@@ -1602,19 +1629,21 @@
 
         function extraerDualMetricas(d) {
           if (!d) return { rutaPct: 0, blancosPct: 0, audioMs: 0, falsas: 0, omisiones: 0, totalErrAudio: 0, distCm: null, okDual: true };
-          const rutaPct = typeof d.bimanual_tracking_pct === "number" ? d.bimanual_tracking_pct
-            : (typeof d.precisionRuta === "number" ? d.precisionRuta
-            : (typeof d.ruta_pct === "number" ? d.ruta_pct : 0));
-          const blancosPct = typeof d.target_click_pct === "number" ? d.target_click_pct
-            : (typeof d.aciertosBlancos === "number" ? d.aciertosBlancos
-            : (typeof d.blancos_pct === "number" ? d.blancos_pct
-            : (typeof d.precision === "number" ? d.precision : 0)));
-          const audioMs = Number(d.audio_rt_neto_ms ?? d.tiempoReaccionAudio ?? d.audioMs ?? 0) || 0;
-          const falsas = Number(d.falsas_alarmas_audio ?? d.falsasAlarmas ?? 0) || 0;
-          const omisiones = Number(d.omisiones_audio ?? d.omisiones ?? 0) || 0;
-          const totalErrAudio = typeof d.erroresAudio === "number" ? d.erroresAudio : (falsas + omisiones);
-          const distCm = typeof d.distanciaAvgCm === "number" ? d.distanciaAvgCm : null;
-          const okDual = typeof d.go_no_go_flag === "boolean" ? d.go_no_go_flag : (typeof d.aprobado === "boolean" ? d.aprobado : true);
+          const src = (d.resumen && typeof d.resumen === "object") ? { ...d.resumen, ...d } : d;
+          const rutaPct = typeof src.bimanual_tracking_pct === "number" ? src.bimanual_tracking_pct
+            : (typeof src.precisionRuta === "number" ? src.precisionRuta
+            : (typeof src.ruta_pct === "number" ? src.ruta_pct
+            : (typeof src.precisionGlobal === "number" ? src.precisionGlobal : 0)));
+          const blancosPct = typeof src.target_click_pct === "number" ? src.target_click_pct
+            : (typeof src.aciertosBlancos === "number" ? src.aciertosBlancos
+            : (typeof src.blancos_pct === "number" ? src.blancos_pct
+            : (typeof src.precision === "number" ? src.precision : 0)));
+          const audioMs = Number(src.audio_rt_neto_ms ?? src.tiempoReaccionAudio ?? src.tiempoReaccionMs ?? src.audioMs ?? 0) || 0;
+          const falsas = Number(src.falsas_alarmas_audio ?? src.falsasAlarmas ?? 0) || 0;
+          const omisiones = Number(src.omisiones_audio ?? src.omisiones ?? 0) || 0;
+          const totalErrAudio = typeof src.erroresAudio === "number" ? src.erroresAudio : (falsas + omisiones);
+          const distCm = typeof src.distanciaAvgCm === "number" ? src.distanciaAvgCm : null;
+          const okDual = typeof src.go_no_go_flag === "boolean" ? src.go_no_go_flag : (typeof src.aprobado === "boolean" ? src.aprobado : true);
           return { rutaPct, blancosPct, audioMs, falsas, omisiones, totalErrAudio, distCm, okDual };
         }
 
@@ -1827,7 +1856,8 @@
             typeof d.puntaje === "number" ||
             typeof d.score === "number" ||
             typeof d.dimensiones === "object" ||
-            typeof d.subescalasRiesgo === "object"
+            typeof d.subescalasRiesgo === "object" ||
+            (d.resumen && typeof d.resumen === "object")
           );
         }
 
@@ -2234,7 +2264,7 @@
 
         const pctCobertura = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
         const bateriaCompleta = modulosRequeridosPerfil.every(m => m.completado) && testMarcado;
-        const hayAlgunaEjecucion = pasosCompletos > 0 || sesionMarcadaCerrada;
+        const hayAlgunaEjecucion = pasosCompletos > 0 || listaModulos.some(m => m.completado) || sesionMarcadaCerrada;
 
         const baseModulosPct = modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0);
         const aporteModulosPonderado = Math.round(baseModulosPct * 0.45);
