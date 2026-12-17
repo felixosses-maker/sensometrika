@@ -1011,6 +1011,12 @@
         return String(val || "").replace(/[^0-9Kk]/g, "").toUpperCase();
       }
 
+      function normalizarPorcentaje(val) {
+        if (typeof val !== "number" || Number.isNaN(val)) return null;
+        if (val > 0 && val <= 1) return Math.round(val * 1000) / 10;
+        return Math.round(val * 10) / 10;
+      }
+
       function parseJsonSafe(raw) {
         if (!raw) return null;
         if (typeof raw === "object") return raw;
@@ -1108,7 +1114,7 @@
             .from("evaluaciones_pro_b2b")
             .select("module_code, evaluated_rut, metrics, created_at")
             .order("created_at", { ascending: false })
-            .limit(120);
+            .limit(250);
 
           if (rutTexto && rutTexto !== "No Informado") {
             query = query.eq("evaluated_rut", rutTexto);
@@ -1286,6 +1292,8 @@
           sessionId,
           rawSession ? String(rawSession).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
           sessionId ? String(sessionId).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
+          rawSession ? String(rawSession).replace(/^SESION_PSICO_/, "SESION_PRO_") : "",
+          sessionId ? String(sessionId).replace(/^SESION_PSICO_/, "SESION_PRO_") : "",
           cleanRut ? localStorage.getItem(`sensometrika_active_session_${cleanRut}`) : "",
           usuarioSesion.session,
           sesionObj.sessionId,
@@ -1630,14 +1638,16 @@
         function extraerDualMetricas(d) {
           if (!d) return { rutaPct: 0, blancosPct: 0, audioMs: 0, falsas: 0, omisiones: 0, totalErrAudio: 0, distCm: null, okDual: true };
           const src = (d.resumen && typeof d.resumen === "object") ? { ...d.resumen, ...d } : d;
-          const rutaPct = typeof src.bimanual_tracking_pct === "number" ? src.bimanual_tracking_pct
+          const rawRuta = typeof src.bimanual_tracking_pct === "number" ? src.bimanual_tracking_pct
             : (typeof src.precisionRuta === "number" ? src.precisionRuta
             : (typeof src.ruta_pct === "number" ? src.ruta_pct
             : (typeof src.precisionGlobal === "number" ? src.precisionGlobal : 0)));
-          const blancosPct = typeof src.target_click_pct === "number" ? src.target_click_pct
+          const rawBlancos = typeof src.target_click_pct === "number" ? src.target_click_pct
             : (typeof src.aciertosBlancos === "number" ? src.aciertosBlancos
             : (typeof src.blancos_pct === "number" ? src.blancos_pct
             : (typeof src.precision === "number" ? src.precision : 0)));
+          const rutaPct = normalizarPorcentaje(rawRuta) ?? 0;
+          const blancosPct = normalizarPorcentaje(rawBlancos) ?? 0;
           const audioMs = Number(src.audio_rt_neto_ms ?? src.tiempoReaccionAudio ?? src.tiempoReaccionMs ?? src.audioMs ?? 0) || 0;
           const falsas = Number(src.falsas_alarmas_audio ?? src.falsasAlarmas ?? 0) || 0;
           const omisiones = Number(src.omisiones_audio ?? src.omisiones ?? 0) || 0;
@@ -1725,7 +1735,7 @@
               if (sLat > 0) return sLat;
             }
           }
-          return parseInt(dualData?.latenciaCompensadaMs || identidadGuardada?.latenciaEquipoMs || sesionObj?.latenciaEquipoMs || "0", 10) || 0;
+          return parseInt(dualData?.latenciaCompensadaMs || identidadGuardada?.latenciaEquipoMs || sesionObj?.latenciaEquipoMs || informeCanonico?.latenciaEquipoMs || "0", 10) || 0;
         })();
 
         const calReact = reactData?.calibracionEquipo || null;
@@ -1876,10 +1886,11 @@
           }
 
           const antErrores = Number(data.anticipaciones ?? data.toques ?? data.contactos ?? data.roces ?? data.errores ?? data.lapsos ?? 0) || 0;
-          const prec = typeof data.precision === "number" ? data.precision
+          const rawPrec = typeof data.precision === "number" ? data.precision
             : (typeof data.efectividad === "number" ? data.efectividad
             : (typeof data.porcentaje === "number" ? data.porcentaje
             : (typeof data.punteo_pct === "number" ? data.punteo_pct : null)));
+          const prec = normalizarPorcentaje(rawPrec);
           const promMs = data.promedioCompensadoMs ?? data.promedioMs ?? data.promedioTiempo ?? data.latenciaPromedioMs ?? null;
           const aprobadoFlag = typeof data.aprobado === "boolean" ? data.aprobado : true;
 
@@ -1996,7 +2007,8 @@
           const crudoMs = d.promedioCrudoMs ?? null;
           const compMs = d.promedioCompensadoMs ?? null;
           const sigma = d.desviacionMs ?? d.sigmaMs ?? d.dispersionMs ?? null;
-          const prec = d.precision ?? d.efectividad ?? d.porcentaje ?? d.punteo_pct ?? d.puntaje ?? d.score ?? null;
+          const rawPrec = d.precision ?? d.efectividad ?? d.porcentaje ?? d.punteo_pct ?? d.puntaje ?? d.score ?? null;
+          const prec = normalizarPorcentaje(rawPrec);
           const antErrores = d.anticipaciones ?? d.toques ?? d.contactos ?? d.roces ?? d.errores ?? d.lapsos ?? 0;
           const aprobadoFlag = typeof d.aprobado === "boolean" ? d.aprobado : null;
 
@@ -2257,7 +2269,7 @@
 
         const modulosCompletadosCount = modulosRequeridosPerfil.filter(m => m.completado).length;
         const totalModulosCount = Math.max(1, modulosRequeridosPerfil.length);
-        const testConDatosReales = Boolean(dimsObj);
+        const testConDatosReales = Boolean(dimsObj || typeof riesgoBaseSubescalas === "number");
         const testMarcado = testConDatosReales || estaMarcadoEnSesion("test_factores");
         const pasosTotales = totalModulosCount + 1;
         const pasosCompletos = modulosCompletadosCount + (testMarcado ? 1 : 0);
@@ -2274,7 +2286,7 @@
           : (scoresBaseTest.length > 0
             ? Math.round(scoresBaseTest.reduce((acc, sc) => acc + (100 - sc), 0) / scoresBaseTest.length)
             : 0);
-        const testRiesgoPct = dimsObj
+        const testRiesgoPct = testConDatosReales
           ? Math.round(desvPromedioTestPct * PESO_TEST_RIESGO)
           : 0;
         const bioRiesgoPct = (hayAlgunaEjecucion && !biometriaIntegra) ? 6 : 0;
@@ -2832,11 +2844,13 @@
               : (typeof palData?.contactos === "number"
                 ? palData.contactos
                 : (typeof palData?.roces === "number" ? palData.roces : null));
-            const punteoValor = typeof puntData?.punteo_pct === "number"
-              ? puntData.punteo_pct
-              : (typeof puntData?.efectividad === "number"
-                ? puntData.efectividad
-                : (typeof puntData?.precision === "number" ? puntData.precision : null));
+            const punteoValor = normalizarPorcentaje(
+              typeof puntData?.punteo_pct === "number"
+                ? puntData.punteo_pct
+                : (typeof puntData?.efectividad === "number"
+                  ? puntData.efectividad
+                  : (typeof puntData?.precision === "number" ? puntData.precision : null))
+            );
 
             if (forzarRemoto && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
               await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
