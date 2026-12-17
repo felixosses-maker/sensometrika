@@ -8,6 +8,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
   <script src="../supabase-telemetry.js" defer></script>
+  <script src="../psico-sync-core.js"></script>
   <style>
     :root {
       --bg-color: #060b13;
@@ -595,6 +596,8 @@
     (function () {
       'use strict';
 
+      const SyncCore = window.SmkPsicoSync || null;
+
       function sanitizarParteClave(val) {
         return String(val || '').replace(/[^A-Za-z0-9_-]/g, '_');
       }
@@ -652,12 +655,17 @@
       const perfilCargo = urlParams.get('perfilCargo') || datosUsuario.perfilCargo || localStorage.getItem('sensometrika_cargo_perfil') || 'conductor';
       const planActivo = (urlParams.get('plan') || localStorage.getItem('sensometrika_b2b_plan') || 'BASICO').toUpperCase();
       const rutEvaluado = urlParams.get('rut') || datosUsuario.rut || localStorage.getItem('sensometrika_rut') || '12345678-K';
-      const cleanRut = rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || '12345678K';
-      const sessionId = urlParams.get('session')
+      const cleanRut = SyncCore && typeof SyncCore.limpiarRut === 'function'
+        ? (SyncCore.limpiarRut(rutEvaluado) || '12345678K')
+        : (rutEvaluado.replace(/[^0-9Kk]/g, '').toUpperCase() || '12345678K');
+      const rawSession = urlParams.get('session')
         || datosUsuario.session
         || localStorage.getItem('smk_psicosensometrico_session_activa')
         || localStorage.getItem('sensometrika_session_activa')
         || `SESION_PRO_${cleanRut}_${Date.now()}`;
+      const sessionId = SyncCore && typeof SyncCore.normalizarSessionId === 'function'
+        ? SyncCore.normalizarSessionId(rawSession, cleanRut)
+        : rawSession;
 
       const modeEfectivo = (modeParam || 'b2b').trim();
       const ordenParam = (urlParams.get('orden') || '').trim();
@@ -933,6 +941,7 @@
       }
 
       function volverMenu() {
+        evaluacionEnCurso = false;
         limpiarTimers();
         apagarLuces();
         setAvanzarEstado(false);
@@ -1045,8 +1054,10 @@
         if (deadlineEsperaLuzMs > 0) {
           programarEsperaLuz(deadlineEsperaLuzMs - pausaInicioMs);
         }
-        if (deadlineVentanaRespuestaMs > 0) {
+        if (deadlineVentanaRespuestaMs > 0 && (estadoLuz === 'ROJO' || estadoLuz === 'AMARILLO')) {
           programarVentanaRespuesta(deadlineVentanaRespuestaMs - pausaInicioMs, estadoLuz);
+        } else {
+          deadlineVentanaRespuestaMs = 0;
         }
         if (deadlineSiguienteEstimuloMs > 0) {
           programarSiguienteEstimulo(deadlineSiguienteEstimuloMs - pausaInicioMs);
@@ -1389,6 +1400,14 @@
 
         if (esFlujoDemo) {
           localStorage.setItem(`sensometrika_demo_completado_${claveModulo}_${cleanRut}_${sessionId}`, 'true');
+        } else if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === 'function') {
+          SyncCore.guardarEstadoConsolidado({
+            rut: rutEvaluado,
+            sessionId,
+            runScope,
+            estado: 'EN_EJECUCION',
+            modulosEjecutados: [{ id: 'reactimetro', completado: true, timestamp: payloadCompleto.fecha }]
+          });
         }
 
         await enviarTelemetriaSupabase('REACTIMETRO_PRO_OFICIAL', {
@@ -1493,6 +1512,11 @@
         }
       });
 
+      window.addEventListener('blur', () => setAvanzarEstado(false));
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) setAvanzarEstado(false);
+      });
+
       if (btnInfo) {
         btnInfo.addEventListener('click', () => {
           mostrarModal(
@@ -1513,11 +1537,14 @@
         });
       }
 
-      window.addEventListener('beforeunload', () => {
+      function limpiarSalidaReactimetroPro() {
         evaluacionEnCurso = false;
         limpiarTimers();
         detenerCamara();
-      });
+      }
+
+      window.addEventListener('beforeunload', limpiarSalidaReactimetroPro);
+      window.addEventListener('pagehide', limpiarSalidaReactimetroPro);
 
       configurarLogo();
       if (esFlujoDemo) {

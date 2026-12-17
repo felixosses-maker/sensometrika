@@ -8,6 +8,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
   <script src="../supabase-telemetry.js" defer></script>
+  <script src="./psico-sync-core.js"></script>
   <style>
     :root {
       --bg-color: #060b13;
@@ -541,6 +542,8 @@
   <script src="../smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
+      const SyncCore = window.SmkPsicoSync || null;
+
       function sanitizarParteClave(val) {
         return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
       }
@@ -555,17 +558,22 @@
       const usrPsico = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario")) || {};
 
       const rutParam = (urlParams.get("rut") || "").trim();
-      const cleanRut = (rutParam || usrPsico.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
+      const cleanRut = SyncCore && typeof SyncCore.limpiarRut === "function"
+        ? (SyncCore.limpiarRut(rutParam || usrPsico.rut || "") || "SRUT")
+        : ((rutParam || usrPsico.rut || "").replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT");
       const nombreParam = (urlParams.get("nombre") || "").trim() || usrPsico.nombre || "Evaluado";
       const empresaParam = (urlParams.get("empresa") || "").trim() || usrPsico.empresa || "PSICOSENSOMETRICO_B2B";
 
-      const sessionId = (
+      const rawSessionId = (
         urlParams.get("session") ||
         urlParams.get("invite_id") ||
         usrPsico.session ||
         localStorage.getItem("smk_psicosensometrico_session_activa") ||
         `SESION_PSICO_${cleanRut}_LOCAL`
       ).trim();
+      const sessionId = SyncCore && typeof SyncCore.normalizarSessionId === "function"
+        ? SyncCore.normalizarSessionId(rawSessionId, cleanRut)
+        : rawSessionId;
 
       const modeEfectivo = (urlParams.get("mode") || usrPsico.mode || "b2b").trim();
       const planEfectivo = (urlParams.get("plan") || usrPsico.plan || "").trim();
@@ -1019,6 +1027,7 @@
 
       function volverMenuPsicosensometrico() {
         clearTimeout(timerEspera);
+        timerEspera = null;
         estadoCiclo = "IDLE";
         detenerCamara();
         env.irA("menu_b2b.html");
@@ -1111,6 +1120,16 @@
             sesConsolidada.modulos.fatiga_pvt = { completado: true, sessionId, data: payloadResumen };
             localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesConsolidada));
           }
+
+          if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
+            SyncCore.guardarEstadoConsolidado({
+              rut: rutParam || cleanRut,
+              sessionId,
+              runScope,
+              estado: "EN_EJECUCION",
+              modulosEjecutados: [{ id: "vigilancia", completado: true, timestamp: payload.timestamp }]
+            });
+          }
         } catch (_e) {}
 
         await enviarTelemetriaSupabase("VIGILANCIA_PVT_OFICIAL", {
@@ -1158,6 +1177,7 @@
 
       async function cerrarFase() {
         clearTimeout(timerEspera);
+        timerEspera = null;
         deadlineEsperaMs = 0;
         pausadoPorDistancia = false;
         estadoCiclo = "IDLE";
@@ -1263,6 +1283,7 @@
         }
         if (estadoCiclo === "ESPERA") {
           clearTimeout(timerEspera);
+          timerEspera = null;
           deadlineEsperaMs = 0;
           if (fase === "OFICIAL") anticipaciones++;
           actualizarMetricasUI(null, null);
@@ -1327,10 +1348,14 @@
         }
       });
 
-      window.addEventListener("beforeunload", () => {
+      function limpiarSalidaVigilancia() {
         clearTimeout(timerEspera);
+        timerEspera = null;
         detenerCamara();
-      });
+      }
+
+      window.addEventListener("beforeunload", limpiarSalidaVigilancia);
+      window.addEventListener("pagehide", limpiarSalidaVigilancia);
 
       if (!moduloBloqueadoInicial) {
         if (document.readyState === "loading") {

@@ -591,6 +591,26 @@
       const SyncCore = window.SmkPsicoSync || null;
       const urlParams = new URLSearchParams(window.location.search);
 
+      const BATERIAS_PERFIL_MODULOS = {
+        conductor: ["reactimetro", "vigilancia", "punteo"],
+        conductor_bus_interurbano: ["reactimetro", "vigilancia", "cargadual", "punteo"],
+        operador: ["palancas", "punteo", "cargadual", "reactimetro"],
+        supervisor: ["vigilancia", "cargadual"],
+        brigadista: ["vigilancia", "reactimetro", "punteo"],
+        general: ["reactimetro", "palancas", "punteo", "vigilancia", "cargadual"]
+      };
+
+      function normalizarPerfilCargo(raw) {
+        const p = String(raw || "").toLowerCase();
+        if (!p) return "conductor";
+        if (p.includes("interurb") || p.includes("bus")) return "conductor_bus_interurbano";
+        if (p.includes("cond")) return "conductor";
+        if (p.includes("oper") || p.includes("maquin") || p.includes("skidder") || p.includes("harvester")) return "operador";
+        if (p.includes("super") || p.includes("jefe")) return "supervisor";
+        if (p.includes("brigad") || p.includes("motosierr")) return "brigadista";
+        return "general";
+      }
+
       function escaparHtml(str) {
         const div = document.createElement("div");
         div.textContent = String(str || "");
@@ -697,7 +717,7 @@
       const ordenEfectiva = (urlParams.get("orden") || (usrPsico && usrPsico.orden) || "").trim();
       const blocksEfectivos = (urlParams.get("blocks") || (usrPsico && usrPsico.blocks) || "").trim();
       const maxModEfectivo = (urlParams.get("max_mod") || (usrPsico && usrPsico.max_mod) || "").trim();
-      const perfilCargo = (urlParams.get("perfilCargo") || (usrPsico && usrPsico.perfilCargo) || "").trim();
+      const perfilCargoRaw = (urlParams.get("perfilCargo") || (usrPsico && usrPsico.perfilCargo) || "").trim();
 
       const planScope = sanitizarParteClave(
         [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
@@ -745,6 +765,9 @@
         (estadoConsolidado && estadoConsolidado.cargo) ||
         (usrPsico && usrPsico.cargo) ||
         "Perfil Operacional";
+
+      const perfilCargoCodigo = normalizarPerfilCargo(perfilCargoRaw || cargoTrabajador);
+      const modulosPerfilActivos = BATERIAS_PERFIL_MODULOS[perfilCargoCodigo] || BATERIAS_PERFIL_MODULOS.general;
 
       const empresaTrabajador =
         (resumenSesion && resumenSesion.empresa) ||
@@ -839,6 +862,13 @@
         return found ? found.estado : null;
       }
 
+      function estaSolicitadoPorPerfil(codigo, modKeys) {
+        const estadoPrevio = estadoPrevioDeModulo(codigo);
+        if (estadoPrevio === "NO_CORRESPONDE_PERFIL") return false;
+        if (estadoPrevio === "PENDIENTE" || estadoPrevio === "EJECUTADO") return true;
+        return modKeys.some(k => modulosPerfilActivos.includes(k));
+      }
+
       function construirModulosDesdeSesion() {
         const latReact = mReact && (mReact.promedioMs ?? mReact.promedio ?? mReact.promedioTiempo);
         const antReact = mReact && (mReact.anticipaciones ?? 0);
@@ -852,13 +882,11 @@
         const latPvt = mVigilancia && (mVigilancia.promedioMs ?? mVigilancia.latenciaMedia ?? mVigilancia.promedioTiempo ?? mVigilancia.promedio);
         const lapsosPvt = mVigilancia && (mVigilancia.lapsos ?? 0);
 
-        const estadoPrevioVig = estadoPrevioDeModulo("VIGILANCIA");
         const vigilanciaSolicitada = Boolean(
           modulosRendidosMap.vigilancia ||
           modulosRendidosMap.pvt ||
           mVigilancia ||
-          estadoPrevioVig === "PENDIENTE" ||
-          estadoPrevioVig === "EJECUTADO"
+          estaSolicitadoPorPerfil("VIGILANCIA", ["vigilancia", "pvt", "fatiga"])
         );
 
         const catalogo = [
@@ -866,7 +894,7 @@
             codigo: "REACTIMETRO",
             nombre: "Tiempo de Reacción y Frenado",
             ejecutado: Boolean(modulosRendidosMap.reactimetro || modulosRendidosMap.reactimetro_avanzado || mReact),
-            solicitado: estadoPrevioDeModulo("REACTIMETRO") !== "NO_CORRESPONDE_PERFIL",
+            solicitado: estaSolicitadoPorPerfil("REACTIMETRO", ["reactimetro", "reactimetro_avanzado"]),
             resumenEjecutado: latReact != null
               ? `Tiempo promedio: ${Math.round(Number(latReact))} ms${antReact ? ` · ${antReact} anticipación(es)` : " · Sin anticipaciones"}`
               : "Prueba de respuesta ante estímulos completada.",
@@ -878,7 +906,7 @@
             codigo: "PALANCAS",
             nombre: "Coordinación Bimanual (Palancas)",
             ejecutado: Boolean(modulosRendidosMap.palancas || modulosRendidosMap.palancas_bimanual || mPalancas),
-            solicitado: estadoPrevioDeModulo("PALANCAS") !== "NO_CORRESPONDE_PERFIL",
+            solicitado: estaSolicitadoPorPerfil("PALANCAS", ["palancas", "palancas_bimanual"]),
             resumenEjecutado: precPal != null
               ? `Precisión de trayectoria: ${Math.round(Number(precPal))}% · ${rocesPal} contacto(s) de borde`
               : "Prueba de coordinación bimanual completada.",
@@ -890,7 +918,7 @@
             codigo: "PUNTEO",
             nombre: "Coordinación Visomotriz (Punteo)",
             ejecutado: Boolean(modulosRendidosMap.punteo || mPunteo),
-            solicitado: estadoPrevioDeModulo("PUNTEO") !== "NO_CORRESPONDE_PERFIL",
+            solicitado: estaSolicitadoPorPerfil("PUNTEO", ["punteo"]),
             resumenEjecutado: precPunt != null
               ? `Efectividad: ${Math.round(Number(precPunt))}%${aciertosPunt !== null ? ` (${aciertosPunt} aciertos)` : ""}`
               : "Prueba de seguimiento y punteo completada.",
@@ -1037,6 +1065,7 @@
         rut: rutFormateado !== "—" ? rutFormateado : null,
         nombre: nombreTrabajador,
         cargo: cargoTrabajador,
+        perfilCargo: perfilCargoCodigo,
         empresa: empresaTrabajador,
         fechaCierre: ejecutadosList.length > 0
           ? ((resumenSesion && resumenSesion.fechaCierre) || new Date().toISOString())
@@ -1125,6 +1154,7 @@
                 session_id: sessionId,
                 run_scope: runScope,
                 cargo: cargoTrabajador,
+                perfil_cargo: perfilCargoCodigo,
                 estado_bateria: estadoBateria,
                 informe_generado: informeListo,
                 sesion_cerrada: informeListo,
@@ -1217,7 +1247,7 @@
         if (!paramsMenu.get("orden") && ordenEfectiva) paramsMenu.set("orden", ordenEfectiva);
         if (!paramsMenu.get("blocks") && blocksEfectivos) paramsMenu.set("blocks", blocksEfectivos);
         if (!paramsMenu.get("max_mod") && maxModEfectivo) paramsMenu.set("max_mod", maxModEfectivo);
-        if (!paramsMenu.get("perfilCargo") && perfilCargo) paramsMenu.set("perfilCargo", perfilCargo);
+        if (!paramsMenu.get("perfilCargo") && perfilCargoCodigo) paramsMenu.set("perfilCargo", perfilCargoCodigo);
         paramsMenu.set("env", "psicosensometrico");
         if (informeListo) {
           paramsMenu.set("postInforme", "1");

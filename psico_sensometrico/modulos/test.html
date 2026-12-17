@@ -6,6 +6,7 @@
   <title>SENSOMETRIKA | Factores Humanos y Riesgo Operacional</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../supabase-telemetry.js" defer></script>
+  <script src="./psico-sync-core.js"></script>
   <style>
     :root {
       --bg-color: #060b13;
@@ -620,6 +621,7 @@
   <script src="../smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
+      const SyncCore = window.SmkPsicoSync || null;
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = ["../sensometrika.jpg", "./sensometrika.jpg", "sensometrika.jpg", "../../sensometrika.jpg"];
       let idxLogo = 0;
@@ -645,6 +647,9 @@
       }
 
       function limpiarRut(val) {
+        if (SyncCore && typeof SyncCore.limpiarRut === "function") {
+          return SyncCore.limpiarRut(val);
+        }
         return String(val || "").replace(/[^0-9Kk]/g, "").toUpperCase();
       }
 
@@ -673,11 +678,14 @@
       const correoAprEfectivo = (urlParams.get("correo_apr") || urlParams.get("correoEncargado") || usrGuardado.correo_apr || "").trim();
       const cuposEfectivo = (urlParams.get("cupos") || usrGuardado.cupos || "").trim();
 
-      const sessionId = (urlParams.get("session") || "").trim()
+      const rawSessionId = (urlParams.get("session") || "").trim()
         || inviteIdParam
         || usrGuardado.session
         || localStorage.getItem("smk_psicosensometrico_session_activa")
         || `SESION_PSICO_${rutKey}_${sanitizarParteClave([modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos].filter(Boolean).join("_") || "UNICA")}`;
+      const sessionId = SyncCore && typeof SyncCore.normalizarSessionId === "function"
+        ? SyncCore.normalizarSessionId(rawSessionId, rutKey)
+        : rawSessionId;
 
       const planScope = sanitizarParteClave(
         [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
@@ -1010,25 +1018,55 @@
           { titulo: `Parte F · Riesgo y Control Operacional del Cargo (${PERFILES_META[perfilCargo].etiqueta})`, filtro: i => i.dim === "RO" }
         ];
 
-        formEl.innerHTML = secciones.map(sec => {
+        formEl.innerHTML = "";
+        secciones.forEach(sec => {
           const itemsSec = todosItems.filter(sec.filtro);
-          return `
-            <div class="grupo-titulo">${sec.titulo}</div>
-            ${itemsSec.map(item => `
-              <div class="item-box" id="box_${item.id}">
-                <div class="item-header">
-                  <div class="item-texto">${item.id}. ${item.texto}</div>
-                  <button type="button" class="btn-escuchar" data-escuchar-id="${item.id}" title="Escuchar pregunta en voz alta">🔊 Escuchar</button>
-                </div>
-                <div class="likert-row">
-                  ${[1, 2, 3, 4, 5].map(val => `
-                    <button type="button" class="likert-btn" data-id="${item.id}" data-val="${val}" ${sesionCerradaPorInforme ? "disabled" : ""}>${val}</button>
-                  `).join("")}
-                </div>
-              </div>
-            `).join("")}
-          `;
-        }).join("");
+          const tituloEl = document.createElement("div");
+          tituloEl.className = "grupo-titulo";
+          tituloEl.textContent = sec.titulo;
+          formEl.appendChild(tituloEl);
+
+          itemsSec.forEach(item => {
+            const boxEl = document.createElement("div");
+            boxEl.className = "item-box";
+            boxEl.id = `box_${item.id}`;
+
+            const headerEl = document.createElement("div");
+            headerEl.className = "item-header";
+
+            const textoEl = document.createElement("div");
+            textoEl.className = "item-texto";
+            textoEl.textContent = `${item.id}. ${item.texto}`;
+
+            const btnEscucharEl = document.createElement("button");
+            btnEscucharEl.type = "button";
+            btnEscucharEl.className = "btn-escuchar";
+            btnEscucharEl.dataset.escucharId = item.id;
+            btnEscucharEl.title = "Escuchar pregunta en voz alta";
+            btnEscucharEl.textContent = "🔊 Escuchar";
+
+            headerEl.appendChild(textoEl);
+            headerEl.appendChild(btnEscucharEl);
+
+            const likertRowEl = document.createElement("div");
+            likertRowEl.className = "likert-row";
+
+            [1, 2, 3, 4, 5].forEach(val => {
+              const btnVal = document.createElement("button");
+              btnVal.type = "button";
+              btnVal.className = "likert-btn";
+              btnVal.dataset.id = item.id;
+              btnVal.dataset.val = String(val);
+              btnVal.textContent = String(val);
+              if (sesionCerradaPorInforme) btnVal.disabled = true;
+              likertRowEl.appendChild(btnVal);
+            });
+
+            boxEl.appendChild(headerEl);
+            boxEl.appendChild(likertRowEl);
+            formEl.appendChild(boxEl);
+          });
+        });
       }
 
       function actualizarProgreso() {
@@ -1056,6 +1094,7 @@
         const id = btn.dataset.id;
         const val = parseInt(btn.dataset.val, 10);
         const valorAnterior = respuestas[id] || null;
+        if (valorAnterior === val) return;
         const esModificacion = valorAnterior !== null && valorAnterior !== val;
 
         respuestas[id] = val;
@@ -1226,6 +1265,16 @@
         sesionConsolidada.modulos.test_factores = payloadTest;
         sesionConsolidada.perfilCargo = perfilCargo;
         localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionConsolidada));
+
+        if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
+          SyncCore.guardarEstadoConsolidado({
+            rut,
+            sessionId,
+            runScope,
+            estado: "EN_EJECUCION",
+            modulosEjecutados: [{ id: "test_factores", completado: true, timestamp: payloadTest.trazabilidad.finIso }]
+          });
+        }
 
         try {
           await enviarTelemetriaSupabase("FACTORES_HUMANOS_RIESGO", {

@@ -8,6 +8,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
   <script src="../supabase-telemetry.js" defer></script>
+  <script src="../psico-sync-core.js"></script>
   <style>
     :root {
       --bg-color: #060b13;
@@ -443,6 +444,8 @@
   <script src="../smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
+      const SyncCore = window.SmkPsicoSync || null;
+
       function sanitizarParteClave(val) {
         return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
       }
@@ -452,12 +455,17 @@
       const rutParam = urlParams.get("rut") || localStorage.getItem("sensometrika_rut") || "";
       const nombreParam = urlParams.get("nombre") || localStorage.getItem("sensometrika_nombre") || "Evaluado";
       const empresaParam = urlParams.get("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
-      const cleanRut = rutParam.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
-      const sessionId =
+      const cleanRut = SyncCore && typeof SyncCore.limpiarRut === "function"
+        ? (SyncCore.limpiarRut(rutParam) || "SRUT")
+        : (rutParam.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT");
+      const rawSession =
         urlParams.get("session") ||
         localStorage.getItem("smk_psicosensometrico_session_activa") ||
         localStorage.getItem("sensometrika_session_activa") ||
         `SESION_PSICO_${cleanRut}_LOCAL`;
+      const sessionId = SyncCore && typeof SyncCore.normalizarSessionId === "function"
+        ? SyncCore.normalizarSessionId(rawSession, cleanRut)
+        : rawSession;
 
       const modeParam = (urlParams.get("mode") || "b2b").trim();
       const planParam = (urlParams.get("plan") || "").trim();
@@ -803,6 +811,7 @@
         if (!corriendo || pausadoPorDistancia) return;
         pausadoPorDistancia = true;
         pausaInicioMs = performance.now();
+        pulsoZonaMs = 0;
         if (rafId) cancelAnimationFrame(rafId);
         enviarTelemetriaSupabase("PUNTEO_PAUSA_DISTANCIA", {
           rostro_detectado: rostroDetectado,
@@ -916,6 +925,16 @@
           sesionCons.modulos = sesionCons.modulos || {};
           sesionCons.modulos.punteo = payloadCompleto;
           localStorage.setItem("sensometrika_psico_sesion", JSON.stringify(sesionCons));
+
+          if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
+            SyncCore.guardarEstadoConsolidado({
+              rut: rutParam || cleanRut,
+              sessionId,
+              runScope,
+              estado: "EN_EJECUCION",
+              modulosEjecutados: [{ id: "punteo", completado: true, timestamp: payloadCompleto.timestamp }]
+            });
+          }
         } catch (_e) {}
 
         await enviarTelemetriaSupabase("PUNTEO_VISOMOTRIZ_OFICIAL", {
@@ -964,9 +983,10 @@
         if (ahora - ultimoToqueMs < 130) return;
         ultimoToqueMs = ahora;
 
+        const margenVertical = (ZONA_ALTO / 2) + 12;
         const objetivoEnZona = blancos.find(b =>
           b.estado === "ACTIVO" &&
-          Math.abs(b.y - ZONA_Y) <= ZONA_ALTO * 0.72
+          Math.abs(b.y - ZONA_Y) <= margenVertical
         );
 
         if (objetivoEnZona) {
@@ -1069,7 +1089,7 @@
           ctx.setLineDash([]);
         }
 
-        const pulsoActivo = (now - pulsoZonaMs) < 160;
+        const pulsoActivo = pulsoZonaMs > 0 && (now - pulsoZonaMs) < 160;
         ctx.fillStyle = pulsoActivo ? pulsoZonaColor : "rgba(234, 179, 8, 0.14)";
         ctx.fillRect(18, ZONA_Y - ZONA_ALTO / 2, canvas.width - 36, ZONA_ALTO);
         ctx.strokeStyle = "#eab308";
@@ -1193,10 +1213,16 @@
         }
       });
 
-      window.addEventListener("beforeunload", () => {
-        if (rafId) cancelAnimationFrame(rafId);
+      function limpiarSalidaPunteo() {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
         detenerCamara();
-      });
+      }
+
+      window.addEventListener("beforeunload", limpiarSalidaPunteo);
+      window.addEventListener("pagehide", limpiarSalidaPunteo);
 
       dibujarEscena(performance.now());
       if (fase !== "BLOQUEADO") {

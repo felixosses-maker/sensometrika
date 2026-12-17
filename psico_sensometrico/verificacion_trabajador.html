@@ -874,18 +874,14 @@
       });
 
       const sesionGuardada = parseJsonSafe(localStorage.getItem("sensometrika_sesion")) || {};
-      const tokenParam = obtenerParamSeguro("token") || sesionGuardada.token || "";
-      const correoAprParam = obtenerParamSeguro("correo_apr") || sesionGuardada.correo_apr || "";
-      const rutEmpresaParam = obtenerParamSeguro("rutEmpresa") || sesionGuardada.rutEmpresa || "";
-      const codigoCompraParam = obtenerParamSeguro("codigoCompra") || sesionGuardada.codigoCompra || "";
+      const tokenParam = obtenerParamSeguro("token") || "";
+      const correoAprParam = obtenerParamSeguro("correo_apr") || "";
+      const rutEmpresaParam = obtenerParamSeguro("rutEmpresa") || "";
+      const codigoCompraParam = obtenerParamSeguro("codigoCompra") || "";
       const perfilCargoParam = obtenerParamSeguro("perfilCargo")
-        || sesionGuardada.perfilCargo
         || localStorage.getItem("sensometrika_cargo_perfil")
         || "conductor";
-      const cuposParam = obtenerParamSeguro("cupos")
-        || sesionGuardada.cantidadEvaluaciones
-        || localStorage.getItem("sensometrika_b2b_cupos")
-        || "";
+      const cuposParam = obtenerParamSeguro("cupos") || "";
 
       const rutUrlParam = obtenerParamSeguro("rut");
       const cleanRutUrl = limpiarRut(rutUrlParam);
@@ -898,15 +894,15 @@
           sessionId,
           nombre: "",
           rut: rutUrlParam || "",
-          cargo: sesionGuardada.cargo || localStorage.getItem("sensometrika_cargo") || "",
-          empresa: sesionGuardada.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "",
+          cargo: obtenerParamSeguro("cargo") || localStorage.getItem("sensometrika_cargo") || "",
+          empresa: obtenerParamSeguro("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "",
           latenciaEquipoMs: 0,
           obtenerIdentidad() {
             return {
               nombre: "",
               rut: rutUrlParam || "",
-              cargo: sesionGuardada.cargo || localStorage.getItem("sensometrika_cargo") || "",
-              empresa: sesionGuardada.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "",
+              cargo: obtenerParamSeguro("cargo") || localStorage.getItem("sensometrika_cargo") || "",
+              empresa: obtenerParamSeguro("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "",
               foto: "",
               firma: "",
               latenciaEquipoMs: 0
@@ -923,14 +919,23 @@
         : crearEnvFallback();
 
       const usrGlobalPrevio = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"));
+      const usrGlobalCoincide = Boolean(
+        usrGlobalPrevio &&
+        !usrGlobalPrevio.bloqueado &&
+        (
+          (sessionUrlParam && usrGlobalPrevio.session === sessionUrlParam) ||
+          (!sessionUrlParam && cleanRutUrl && limpiarRut(usrGlobalPrevio.rut) === cleanRutUrl)
+        )
+      );
+
       const sesionBaseEfectiva = sessionUrlParam
-        || (usrGlobalPrevio && usrGlobalPrevio.session && !usrGlobalPrevio.bloqueado && (!cleanRutUrl || limpiarRut(usrGlobalPrevio.rut) === cleanRutUrl) ? usrGlobalPrevio.session : "")
+        || (usrGlobalCoincide ? usrGlobalPrevio.session : "")
         || env.sessionId
         || `SESION_PSICO_${cleanRutUrl || "EVAL"}_${Date.now()}`;
 
       function estaSesionCerradaPorInforme(rClean) {
         if (!sesionBaseEfectiva) return false;
-        const candidatosRut = [rClean, cleanRutUrl, limpiarRut(usrGlobalPrevio?.rut)].filter(Boolean);
+        const candidatosRut = [rClean, cleanRutUrl, usrGlobalCoincide ? limpiarRut(usrGlobalPrevio?.rut) : ""].filter(Boolean);
         for (const r of candidatosRut) {
           if (
             localStorage.getItem(`smk_psicosensometrico_${r}_${sesionBaseEfectiva}_post_informe`) === "true" ||
@@ -944,13 +949,13 @@
 
       function buscarIdentidadDeEstaSesion() {
         if (!sesionBaseEfectiva) return null;
-        const candidatosRut = [cleanRutUrl, limpiarRut(usrGlobalPrevio?.rut)].filter(Boolean);
+        const candidatosRut = [cleanRutUrl, usrGlobalCoincide ? limpiarRut(usrGlobalPrevio?.rut) : ""].filter(Boolean);
         for (const r of candidatosRut) {
           const idSes = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${r}_${sesionBaseEfectiva}_identidad`));
           if (idSes && idSes.session === sesionBaseEfectiva) return idSes;
         }
         if (
-          usrGlobalPrevio &&
+          usrGlobalCoincide &&
           usrGlobalPrevio.session === sesionBaseEfectiva &&
           (!cleanRutUrl || limpiarRut(usrGlobalPrevio.rut) === cleanRutUrl)
         ) {
@@ -1060,7 +1065,7 @@
       }
 
       if (sesionBloqueada) {
-        const destinoBloqueo = construirUrlMenuDesdeRegistro(identidadSesionActual || usrGlobalPrevio);
+        const destinoBloqueo = construirUrlMenuDesdeRegistro(identidadSesionActual || (usrGlobalCoincide ? usrGlobalPrevio : null));
         window.location.replace(destinoBloqueo);
         return;
       }
@@ -1105,12 +1110,10 @@
         || "";
       const cargoInicial = obtenerParamSeguro("cargo")
         || (esReingresoEnCurso ? identidadSesionActual?.cargo : "")
-        || sesionGuardada.cargo
         || localStorage.getItem("sensometrika_cargo")
         || "";
       const empresaInicial = obtenerParamSeguro("empresa")
         || (esReingresoEnCurso ? identidadSesionActual?.empresa : "")
-        || sesionGuardada.empresa
         || localStorage.getItem("sensometrika_b2b_empresa")
         || "";
 
@@ -1729,7 +1732,15 @@
           };
           const guardoHdv = guardarStorageSeguro(`${baseClaveSesion}_hdv`, JSON.stringify(payloadHdv));
           if (!guardoHdv && adjuntosHdv.length > 0) {
-            const payloadHdvLigero = { ...payloadHdv, adjuntos: [] };
+            const payloadHdvLigero = {
+              ...payloadHdv,
+              adjuntos: adjuntosHdv.map(a => ({
+                nombre: a.nombre,
+                tipo: a.tipo,
+                esFoto: a.esFoto,
+                tamanoKb: a.tamanoKb
+              }))
+            };
             guardarStorageSeguro(`${baseClaveSesion}_hdv`, JSON.stringify(payloadHdvLigero));
           }
           if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
@@ -1755,6 +1766,7 @@
           perfilCargo: perfilCargoParam,
           cupos: cuposParam,
           session: sesionId,
+          sessionId: sesionId,
           runScope: runScopeFinal,
           entorno: "PSICOSENSOMETRICO_CERRADO",
           latenciaEquipoMs,
@@ -1839,6 +1851,7 @@
           if (firmaUrl && cleanNuevoRut) {
             guardarStorageSeguro(`sensometrika_firma_${cleanNuevoRut}_${sesionId}`, firmaUrl);
             guardarStorageSeguro(`sensometrika_firma_${cleanNuevoRut}_${runScopeFinal}`, firmaUrl);
+            guardarStorageSeguro(`smk_psicosensometrico_${cleanNuevoRut}_${sesionId}_firma`, firmaUrl);
             guardarStorageSeguro(`${baseClaveSesion}_firma`, firmaUrl);
           }
 
@@ -1855,6 +1868,8 @@
                   cargo,
                   perfil_cargo: perfilCargoParam,
                   codigo_compra: codigoCompraParam,
+                  token_trabajador: tokenParam || null,
+                  session_trabajador: sesionId,
                   session_id: sesionId,
                   run_scope: runScopeFinal,
                   es_reingreso: esReingresoEnCurso,

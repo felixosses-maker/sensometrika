@@ -83,8 +83,14 @@
     }
   };
 
+  function numSafe(val, fallback = 0) {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
   function clamp(val, min = 0, max = 100) {
-    return Math.max(min, Math.min(max, Math.round(val)));
+    const n = numSafe(val, min);
+    return Math.max(min, Math.min(max, Math.round(n)));
   }
 
   function resolverConfigPerfil(perfilRaw, cargoRaw) {
@@ -100,15 +106,16 @@
    * 1. Auditoría de Cadena de Custodia Biométrica (CP1, CP2, CP3, Firma, Latencia)
    */
   function analizarBiometria(biometria = {}) {
+    const bio = biometria && typeof biometria === "object" ? biometria : {};
     const hallazgos = [];
     const alertas = [];
     let puntos = 0;
 
-    const tieneCp1 = Boolean(biometria.cp1 && String(biometria.cp1).startsWith("data:image"));
-    const tieneCp2 = Boolean(biometria.cp2 && String(biometria.cp2).startsWith("data:image"));
-    const tieneCp3 = Boolean(biometria.cp3 && String(biometria.cp3).startsWith("data:image"));
-    const tieneFirma = Boolean(biometria.firma && String(biometria.firma).startsWith("data:image"));
-    const latenciaMs = Number(biometria.latenciaEquipoMs || 0);
+    const tieneCp1 = Boolean(bio.cp1 && String(bio.cp1).startsWith("data:image"));
+    const tieneCp2 = Boolean(bio.cp2 && String(bio.cp2).startsWith("data:image"));
+    const tieneCp3 = Boolean(bio.cp3 && String(bio.cp3).startsWith("data:image"));
+    const tieneFirma = Boolean(bio.firma && String(bio.firma).startsWith("data:image"));
+    const latenciaMs = Math.max(0, numSafe(bio.latenciaEquipoMs, 0));
 
     if (tieneCp1) {
       puntos += 35;
@@ -160,6 +167,7 @@
    * 2. Evaluación de Módulos Psicosensométricos y Cognitivos
    */
   function analizarModulos(modulos = {}, limites) {
+    const mods = modulos && typeof modulos === "object" ? modulos : {};
     const detalle = [];
     const alertasCriticas = [];
     const observaciones = [];
@@ -167,10 +175,10 @@
     const scoresCognitivo = [];
 
     // A) Reactímetro
-    if (modulos.reactimetro) {
-      const m = modulos.reactimetro;
-      const ms = Number(m.promedioMs || m.rtNetoMs || 0);
-      const errores = Number(m.errores || m.anticipaciones || 0);
+    if (mods.reactimetro && typeof mods.reactimetro === "object") {
+      const m = mods.reactimetro;
+      const ms = Math.max(0, numSafe(m.promedioMs ?? m.rtNetoMs, 0));
+      const errores = Math.max(0, numSafe(m.errores ?? m.anticipaciones, 0));
       const okMs = ms > 0 && ms <= limites.reactimetroMaxMs;
       const okErr = errores <= 2;
       const score = ms > 0 ? clamp(100 - Math.max(0, (ms - 250) * 0.22) - (errores * 8)) : 0;
@@ -191,10 +199,10 @@
     }
 
     // B) Palancas Bimanual
-    if (modulos.palancas) {
-      const m = modulos.palancas;
-      const pct = Number(m.precisionPct || m.efectividad || 0);
-      const fueraPista = Number(m.errores || m.salidasPista || 0);
+    if (mods.palancas && typeof mods.palancas === "object") {
+      const m = mods.palancas;
+      const pct = Math.max(0, numSafe(m.precisionPct ?? m.efectividad, 0));
+      const fueraPista = Math.max(0, numSafe(m.errores ?? m.salidasPista, 0));
       const ok = pct >= limites.palancasMinPct;
       const score = clamp(pct - Math.min(15, fueraPista * 1.5));
       scoresPsicomotriz.push(score);
@@ -211,9 +219,9 @@
     }
 
     // C) Punteo Visomotriz
-    if (modulos.punteo) {
-      const m = modulos.punteo;
-      const pct = Number(m.precisionPct || m.efectividad || 0);
+    if (mods.punteo && typeof mods.punteo === "object") {
+      const m = mods.punteo;
+      const pct = Math.max(0, numSafe(m.precisionPct ?? m.efectividad, 0));
       const ok = pct >= limites.punteoMinPct;
       const score = clamp(pct);
       scoresPsicomotriz.push(score);
@@ -230,10 +238,10 @@
     }
 
     // D) Vigilancia y Fatiga (PVT)
-    if (modulos.vigilancia) {
-      const m = modulos.vigilancia;
-      const ms = Number(m.promedioMs || m.rtNetoMs || 0);
-      const lapsos = Number(m.lapsos || m.omisiones || 0);
+    if (mods.vigilancia && typeof mods.vigilancia === "object") {
+      const m = mods.vigilancia;
+      const ms = Math.max(0, numSafe(m.promedioMs ?? m.rtNetoMs, 0));
+      const lapsos = Math.max(0, numSafe(m.lapsos ?? m.omisiones, 0));
       const okMs = ms > 0 && ms <= limites.vigilanciaMaxMs;
       const okLapsos = lapsos <= limites.vigilanciaMaxLapsos;
       const score = ms > 0 ? clamp(100 - Math.max(0, (ms - 260) * 0.2) - (lapsos * 10)) : 0;
@@ -253,11 +261,11 @@
     }
 
     // E) Carga Dual Cognitiva
-    if (modulos.carga_dual) {
-      const m = modulos.carga_dual;
-      const rutaPct = Number(m.bimanual_tracking_pct || m.precisionPct || 0);
-      const audioMs = Number(m.audio_rt_neto_ms || m.promedioMs || 0);
-      const falsas = Number(m.falsas_alarmas_audio || 0);
+    if (mods.carga_dual && typeof mods.carga_dual === "object") {
+      const m = mods.carga_dual;
+      const rutaPct = Math.max(0, numSafe(m.bimanual_tracking_pct ?? m.precisionPct, 0));
+      const audioMs = Math.max(0, numSafe(m.audio_rt_neto_ms ?? m.promedioMs, 0));
+      const falsas = Math.max(0, numSafe(m.falsas_alarmas_audio, 0));
       const okRuta = rutaPct >= limites.cargaDualMinPct;
       const okAudio = audioMs === 0 || audioMs <= limites.cargaDualMaxAudioMs;
       const scoreAudio = audioMs > 0 ? clamp(100 - Math.max(0, (audioMs - 300) * 0.15)) : 80;
@@ -293,28 +301,38 @@
    * 3. Evaluación del Test de Factores Humanos y Conducta (28 Ítems)
    */
   function analizarTestFactores(testData = null, minGlobalPct = 70) {
-    if (!testData) {
+    if (!testData || typeof testData !== "object") {
       return {
         ejecutado: false,
         score: 0,
         dimensiones: [],
+        deseabilidadAlerta: false,
         alertasCriticas: ["Test de Factores Humanos (28 ítems) no ejecutado."],
         observaciones: []
       };
     }
 
     const dimensiones = Array.isArray(testData.dimensiones) ? testData.dimensiones : [];
-    const globalPct = Number(testData.puntajeGlobalPct || testData.scoreGlobal || 0);
+    const promedioDims = dimensiones.length
+      ? dimensiones.reduce((acc, d) => acc + numSafe(d && (d.porcentaje ?? d.score), 0), 0) / dimensiones.length
+      : 0;
+    const rawGlobal = testData.puntajeGlobalPct ?? testData.scoreGlobal;
+    const globalPct = rawGlobal !== undefined && rawGlobal !== null && Number.isFinite(Number(rawGlobal))
+      ? Number(rawGlobal)
+      : promedioDims;
+
     const deseabilidadAlerta = Boolean(testData.alertaDeseabilidad || testData.inconsistencia);
     const alertasCriticas = [];
     const observaciones = [];
 
     dimensiones.forEach((d) => {
-      const pct = Number(d.porcentaje || d.score || 0);
+      if (!d || typeof d !== "object") return;
+      const pct = numSafe(d.porcentaje ?? d.score, 0);
+      const nomDim = d.nombre || "Dimensión";
       if (pct < 60) {
-        alertasCriticas.push(`Dimensión conductual crítica: ${d.nombre} (${pct}%).`);
+        alertasCriticas.push(`Dimensión conductual crítica: ${nomDim} (${pct}%).`);
       } else if (pct < minGlobalPct) {
-        observaciones.push(`Dimensión conductual a reforzar: ${d.nombre} (${pct}%).`);
+        observaciones.push(`Dimensión conductual a reforzar: ${nomDim} (${pct}%).`);
       }
     });
 
@@ -322,7 +340,7 @@
       observaciones.push("Se detectó patrón de deseabilidad social / respuestas defensivas en el cuestionario.");
     }
     if (globalPct < minGlobalPct) {
-      alertasCriticas.push(`Índice global de Factores Humanos bajo estándar (${globalPct}% vs ≥${minGlobalPct}%).`);
+      alertasCriticas.push(`Índice global de Factores Humanos bajo estándar (${clamp(globalPct)}% vs ≥${minGlobalPct}%).`);
     }
 
     return {
@@ -339,7 +357,9 @@
    * 4. Evaluación Documental de Hoja de Vida del Conductor (HDV)
    */
   function analizarHdv(hdv = null, requiereHdv = false) {
-    if (!requiereHdv && (!hdv || !hdv.requerido)) {
+    const doc = hdv && typeof hdv === "object" ? hdv : null;
+
+    if (!requiereHdv && (!doc || !doc.requerido)) {
       return {
         aplica: false,
         bloqueante: false,
@@ -352,15 +372,15 @@
     }
 
     const tieneRespaldo = Boolean(
-      hdv && (
-        (Array.isArray(hdv.adjuntos) && hdv.adjuntos.length > 0) ||
-        hdv.archivoNombre ||
-        hdv.cargadoEnConsola ||
-        hdv.hdvPendiente === false
+      doc && (
+        (Array.isArray(doc.adjuntos) && doc.adjuntos.length > 0) ||
+        doc.archivoNombre ||
+        doc.cargadoEnConsola ||
+        doc.hdvPendiente === false
       )
     );
 
-    if (!hdv || hdv.estado === "PENDIENTE_CARGA" || hdv.hdvPendiente === true || !tieneRespaldo) {
+    if (!doc || doc.estado === "PENDIENTE_CARGA" || doc.hdvPendiente === true || !tieneRespaldo) {
       return {
         aplica: true,
         bloqueante: true,
@@ -372,19 +392,19 @@
       };
     }
 
-    const estado = String(hdv.estado || "SIN_ANOTACIONES").toUpperCase();
-    const archivo = hdv.archivoNombre || "Documento verificado";
-    const gravísimas = Number(hdv.infraccionesGravisimas || 0);
-    const graves = Number(hdv.infraccionesGraves || 0);
+    const estado = String(doc.estado || "SIN_ANOTACIONES").toUpperCase();
+    const archivo = doc.archivoNombre || "Documento verificado";
+    const gravisimas = Math.max(0, numSafe(doc.infraccionesGravisimas, 0));
+    const graves = Math.max(0, numSafe(doc.infraccionesGraves, 0));
 
-    if (gravísimas > 0 || estado === "RECHAZADA_HDV") {
+    if (gravisimas > 0 || estado === "RECHAZADA_HDV") {
       return {
         aplica: true,
         bloqueante: false,
         score: 25,
         estado,
-        resumen: `HDV (${archivo}) con infracciones gravísimas registradas (${gravísimas}).`,
-        alertasCriticas: [`Historial vial crítico en HDV: ${gravísimas} infracción(es) gravísima(s).`],
+        resumen: `HDV (${archivo}) con infracciones gravísimas registradas (${gravisimas}).`,
+        alertasCriticas: [`Historial vial crítico en HDV: ${gravisimas} infracción(es) gravísima(s).`],
         observaciones: []
       };
     }
@@ -416,11 +436,12 @@
    * 5. Síntesis y Resolución del Dictamen Pericial Final
    */
   function generarDictamen(entrada = {}) {
-    const config = resolverConfigPerfil(entrada.perfilCargo, entrada.cargo);
-    const bio = analizarBiometria(entrada.biometria);
-    const mods = analizarModulos(entrada.modulos, config.limites);
-    const test = analizarTestFactores(entrada.testFactores, config.limites.testMinGlobalPct);
-    const hdv = analizarHdv(entrada.hdv, config.requiereHdv);
+    const src = entrada && typeof entrada === "object" ? entrada : {};
+    const config = resolverConfigPerfil(src.perfilCargo, src.cargo);
+    const bio = analizarBiometria(src.biometria);
+    const mods = analizarModulos(src.modulos, config.limites);
+    const test = analizarTestFactores(src.testFactores, config.limites.testMinGlobalPct);
+    const hdv = analizarHdv(src.hdv, config.requiereHdv);
 
     const w = config.pesos;
     const pesoTotal = w.psicomotriz + w.cognitivoVigilancia + w.factoresHumanos + (hdv.aplica ? w.hdvHistorial : 0);

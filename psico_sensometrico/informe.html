@@ -1011,8 +1011,12 @@
         return String(val || "").replace(/[^0-9Kk]/g, "").toUpperCase();
       }
 
+      function esNumeroFinito(val) {
+        return typeof val === "number" && Number.isFinite(val);
+      }
+
       function normalizarPorcentaje(val) {
-        if (typeof val !== "number" || Number.isNaN(val)) return null;
+        if (!esNumeroFinito(val)) return null;
         if (val > 0 && val <= 1) return Math.round(val * 1000) / 10;
         return Math.round(val * 10) / 10;
       }
@@ -1362,7 +1366,6 @@
           if (!requiereHdv) return true;
           if (hdvPendParam === "1") return false;
           if (hdvPendParam === "0" || Boolean(hdvArchivoParam)) return true;
-          if (hdvEstadoParam && hdvEstadoParam !== "PENDIENTE_CARGA") return true;
           if (!hdvGuardado) return false;
           const tieneAdj = Array.isArray(hdvGuardado.adjuntos) && hdvGuardado.adjuntos.length > 0;
           const tieneArch = Boolean(hdvGuardado.archivoNombre);
@@ -1465,13 +1468,14 @@
           if (esModoInvite) {
             return { meses: 12, dias: 365, motivo: "Asignación automática (vista demo ejecutiva)" };
           }
-          if (!bateriaCompleta || tieneAlertasModulos || alertaTest || hdvObservada || (typeof pctRiesgoEvaluacion === "number" && pctRiesgoEvaluacion > UMBRAL_RIESGO_VIGENCIA) || planPrefiereSemestral()) {
+          const riesgoNum = esNumeroFinito(pctRiesgoEvaluacion) ? pctRiesgoEvaluacion : 0;
+          if (!bateriaCompleta || tieneAlertasModulos || alertaTest || hdvObservada || riesgoNum > UMBRAL_RIESGO_VIGENCIA || planPrefiereSemestral()) {
             let motivo = "Asignación automática semestral";
             if (!bateriaCompleta) motivo = "Asignación automática (6m): evaluación parcial o sin telemetría completa";
             else if (hdvObservada) motivo = "Asignación automática (6m): observaciones/antecedentes en Hoja de Vida (HDV)";
             else if (tieneAlertasModulos) motivo = "Asignación automática (6m): observaciones en módulos telemétricos";
             else if (alertaTest) motivo = "Asignación automática (6m): alerta o inconsistencia en test conductual";
-            else if (typeof pctRiesgoEvaluacion === "number" && pctRiesgoEvaluacion > UMBRAL_RIESGO_VIGENCIA) motivo = `Asignación automática (6m): índice de riesgo ${pctRiesgoEvaluacion}% (> ${UMBRAL_RIESGO_VIGENCIA}%)`;
+            else if (riesgoNum > UMBRAL_RIESGO_VIGENCIA) motivo = `Asignación automática (6m): índice de riesgo ${riesgoNum}% (> ${UMBRAL_RIESGO_VIGENCIA}%)`;
             else if (planPrefiereSemestral()) motivo = "Asignación automática (6m): política de plan semestral/básico";
             return { meses: 6, dias: 180, motivo };
           }
@@ -1500,6 +1504,7 @@
           const aliases = getAliasesModulo(modId);
           const sesionesNorm = sesionesCandidatas.map(normalizarSessionBase).filter(Boolean);
           const sessionNormActual = normalizarSessionBase(sessionId);
+          const tieneSesionDefinida = Boolean(sessionNormActual || sesionesNorm.length > 0);
           try {
             for (let i = 0; i < localStorage.length; i++) {
               const k = localStorage.key(i);
@@ -1510,11 +1515,19 @@
               const kNorm = normalizarSessionBase(k);
               const coincideSesion = sesionesNorm.some((s) => s && kNorm.includes(s))
                 || (sessionNormActual && kNorm.includes(sessionNormActual));
-              const coincideRut = cleanRut && limpiarRutFallback(k).includes(cleanRut);
-              if (!coincideSesion && !coincideRut) continue;
+              const coincideRutSinSesion = !tieneSesionDefinida && cleanRut && limpiarRutFallback(k).includes(cleanRut);
+              if (!coincideSesion && !coincideRutSinSesion) continue;
 
               const parsed = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(k)));
-              if (parsed) return parsed;
+              if (parsed) {
+                const regSes = String(parsed.sessionId || parsed.session || "").trim();
+                if (regSes && tieneSesionDefinida) {
+                  const regSesNorm = normalizarSessionBase(regSes);
+                  const okSes = sesionesCandidatas.includes(regSes) || regSes === sessionId || regSesNorm === sessionNormActual || sesionesNorm.includes(regSesNorm);
+                  if (!okSes) continue;
+                }
+                return parsed;
+              }
             }
           } catch (_e) {}
           return null;
@@ -1625,6 +1638,14 @@
             }
           }
 
+          if (informeCanonico && Array.isArray(informeCanonico.modulos)) {
+            const enInf = informeCanonico.modulos.some((m) => {
+              const nom = String(m?.nombre || m?.id || m?.modulo || "").toLowerCase();
+              return aliases.some((a) => nom.includes(a)) && (m.estado === "EJECUTADO" || m.estado === "OBSERVADO" || m.completado === true);
+            });
+            if (enInf) return true;
+          }
+
           return Boolean(modulosRemotos && modulosRemotos[modId]);
         }
 
@@ -1638,21 +1659,21 @@
         function extraerDualMetricas(d) {
           if (!d) return { rutaPct: 0, blancosPct: 0, audioMs: 0, falsas: 0, omisiones: 0, totalErrAudio: 0, distCm: null, okDual: true };
           const src = (d.resumen && typeof d.resumen === "object") ? { ...d.resumen, ...d } : d;
-          const rawRuta = typeof src.bimanual_tracking_pct === "number" ? src.bimanual_tracking_pct
-            : (typeof src.precisionRuta === "number" ? src.precisionRuta
-            : (typeof src.ruta_pct === "number" ? src.ruta_pct
-            : (typeof src.precisionGlobal === "number" ? src.precisionGlobal : 0)));
-          const rawBlancos = typeof src.target_click_pct === "number" ? src.target_click_pct
-            : (typeof src.aciertosBlancos === "number" ? src.aciertosBlancos
-            : (typeof src.blancos_pct === "number" ? src.blancos_pct
-            : (typeof src.precision === "number" ? src.precision : 0)));
+          const rawRuta = esNumeroFinito(src.bimanual_tracking_pct) ? src.bimanual_tracking_pct
+            : (esNumeroFinito(src.precisionRuta) ? src.precisionRuta
+            : (esNumeroFinito(src.ruta_pct) ? src.ruta_pct
+            : (esNumeroFinito(src.precisionGlobal) ? src.precisionGlobal : 0)));
+          const rawBlancos = esNumeroFinito(src.target_click_pct) ? src.target_click_pct
+            : (esNumeroFinito(src.aciertosBlancos) ? src.aciertosBlancos
+            : (esNumeroFinito(src.blancos_pct) ? src.blancos_pct
+            : (esNumeroFinito(src.precision) ? src.precision : 0)));
           const rutaPct = normalizarPorcentaje(rawRuta) ?? 0;
           const blancosPct = normalizarPorcentaje(rawBlancos) ?? 0;
           const audioMs = Number(src.audio_rt_neto_ms ?? src.tiempoReaccionAudio ?? src.tiempoReaccionMs ?? src.audioMs ?? 0) || 0;
           const falsas = Number(src.falsas_alarmas_audio ?? src.falsasAlarmas ?? 0) || 0;
           const omisiones = Number(src.omisiones_audio ?? src.omisiones ?? 0) || 0;
-          const totalErrAudio = typeof src.erroresAudio === "number" ? src.erroresAudio : (falsas + omisiones);
-          const distCm = typeof src.distanciaAvgCm === "number" ? src.distanciaAvgCm : null;
+          const totalErrAudio = esNumeroFinito(src.erroresAudio) ? src.erroresAudio : (falsas + omisiones);
+          const distCm = esNumeroFinito(src.distanciaAvgCm) ? src.distanciaAvgCm : null;
           const okDual = typeof src.go_no_go_flag === "boolean" ? src.go_no_go_flag : (typeof src.aprobado === "boolean" ? src.aprobado : true);
           return { rutaPct, blancosPct, audioMs, falsas, omisiones, totalErrAudio, distCm, okDual };
         }
@@ -1740,7 +1761,7 @@
 
         const calReact = reactData?.calibracionEquipo || null;
         const alertaLatenciaAlta = Boolean(calReact?.alertaLatenciaAlta || latenciaEquipoMs > 250);
-        const compensacionAplicada = Boolean(calReact?.compensacionAplicada || (typeof dualData?.latenciaCompensadaMs === "number" && dualData.latenciaCompensadaMs > 0));
+        const compensacionAplicada = Boolean(calReact?.compensacionAplicada || (esNumeroFinito(dualData?.latenciaCompensadaMs) && dualData.latenciaCompensadaMs > 0));
         document.getElementById("metaLatenciaEquipo").textContent = latenciaEquipoMs > 0
           ? `${latenciaEquipoMs} ms (${alertaLatenciaAlta ? "Observación hardware" : compensacionAplicada ? "Compensación activa" : "Sin descuento"})`
           : "No registrada";
@@ -1845,26 +1866,26 @@
         function tieneTelemetriaReal(d) {
           if (!d || typeof d !== "object" || d._desdeInformeCanonico) return false;
           return (
-            typeof d.promedioMs === "number" ||
-            typeof d.promedioTiempo === "number" ||
-            typeof d.latenciaPromedioMs === "number" ||
-            typeof d.promedioCompensadoMs === "number" ||
-            typeof d.precision === "number" ||
-            typeof d.efectividad === "number" ||
-            typeof d.porcentaje === "number" ||
-            typeof d.punteo_pct === "number" ||
-            typeof d.bimanual_tracking_pct === "number" ||
-            typeof d.precisionRuta === "number" ||
-            typeof d.audio_rt_neto_ms === "number" ||
-            typeof d.tiempoReaccionAudio === "number" ||
-            typeof d.toques === "number" ||
-            typeof d.contactos === "number" ||
-            typeof d.roces === "number" ||
-            typeof d.anticipaciones === "number" ||
-            typeof d.errores === "number" ||
-            typeof d.lapsos === "number" ||
-            typeof d.puntaje === "number" ||
-            typeof d.score === "number" ||
+            esNumeroFinito(d.promedioMs) ||
+            esNumeroFinito(d.promedioTiempo) ||
+            esNumeroFinito(d.latenciaPromedioMs) ||
+            esNumeroFinito(d.promedioCompensadoMs) ||
+            esNumeroFinito(d.precision) ||
+            esNumeroFinito(d.efectividad) ||
+            esNumeroFinito(d.porcentaje) ||
+            esNumeroFinito(d.punteo_pct) ||
+            esNumeroFinito(d.bimanual_tracking_pct) ||
+            esNumeroFinito(d.precisionRuta) ||
+            esNumeroFinito(d.audio_rt_neto_ms) ||
+            esNumeroFinito(d.tiempoReaccionAudio) ||
+            esNumeroFinito(d.toques) ||
+            esNumeroFinito(d.contactos) ||
+            esNumeroFinito(d.roces) ||
+            esNumeroFinito(d.anticipaciones) ||
+            esNumeroFinito(d.errores) ||
+            esNumeroFinito(d.lapsos) ||
+            esNumeroFinito(d.puntaje) ||
+            esNumeroFinito(d.score) ||
             typeof d.dimensiones === "object" ||
             typeof d.subescalasRiesgo === "object" ||
             (d.resumen && typeof d.resumen === "object")
@@ -1886,19 +1907,19 @@
           }
 
           const antErrores = Number(data.anticipaciones ?? data.toques ?? data.contactos ?? data.roces ?? data.errores ?? data.lapsos ?? 0) || 0;
-          const rawPrec = typeof data.precision === "number" ? data.precision
-            : (typeof data.efectividad === "number" ? data.efectividad
-            : (typeof data.porcentaje === "number" ? data.porcentaje
-            : (typeof data.punteo_pct === "number" ? data.punteo_pct : null)));
+          const rawPrec = esNumeroFinito(data.precision) ? data.precision
+            : (esNumeroFinito(data.efectividad) ? data.efectividad
+            : (esNumeroFinito(data.porcentaje) ? data.porcentaje
+            : (esNumeroFinito(data.punteo_pct) ? data.punteo_pct : null)));
           const prec = normalizarPorcentaje(rawPrec);
           const promMs = data.promedioCompensadoMs ?? data.promedioMs ?? data.promedioTiempo ?? data.latenciaPromedioMs ?? null;
           const aprobadoFlag = typeof data.aprobado === "boolean" ? data.aprobado : true;
 
           let riesgo = 0;
-          if (typeof prec === "number") riesgo += Math.max(0, Math.min(20, Math.round((100 - prec) * 0.25)));
-          if (typeof promMs === "number" && promMs > 0) riesgo += Math.max(0, Math.min(12, Math.round((promMs - 280) / 35)));
+          if (esNumeroFinito(prec)) riesgo += Math.max(0, Math.min(20, Math.round((100 - prec) * 0.25)));
+          if (esNumeroFinito(promMs) && promMs > 0) riesgo += Math.max(0, Math.min(12, Math.round((promMs - 280) / 35)));
           riesgo += Math.min(15, antErrores * 3);
-          if (aprobadoFlag === false && (antErrores > 0 || (typeof prec === "number" && prec < 85))) riesgo += 6;
+          if (aprobadoFlag === false && (antErrores > 0 || (esNumeroFinito(prec) && prec < 85))) riesgo += 6;
 
           return Math.max(0, Math.min(25, riesgo));
         }
@@ -2013,36 +2034,36 @@
           const aprobadoFlag = typeof d.aprobado === "boolean" ? d.aprobado : null;
 
           const tieneMetricaCuantitativa = (
-            typeof promMs === "number" ||
-            typeof prec === "number" ||
-            typeof d.tiempo === "number" ||
-            typeof d.porcentajeAtrasoSeguidor === "number" ||
-            typeof d.toques === "number" ||
-            typeof d.contactos === "number" ||
-            typeof d.roces === "number" ||
-            typeof d.anticipaciones === "number" ||
-            typeof d.errores === "number" ||
-            typeof d.lapsos === "number"
+            esNumeroFinito(promMs) ||
+            esNumeroFinito(prec) ||
+            esNumeroFinito(d.tiempo) ||
+            esNumeroFinito(d.porcentajeAtrasoSeguidor) ||
+            esNumeroFinito(d.toques) ||
+            esNumeroFinito(d.contactos) ||
+            esNumeroFinito(d.roces) ||
+            esNumeroFinito(d.anticipaciones) ||
+            esNumeroFinito(d.errores) ||
+            esNumeroFinito(d.lapsos)
           );
 
           let principal = "Ejecutado";
-          if (typeof promMs === "number") {
-            if (d.calibracionEquipo?.compensacionAplicada && typeof crudoMs === "number" && typeof compMs === "number") {
+          if (esNumeroFinito(promMs)) {
+            if (d.calibracionEquipo?.compensacionAplicada && esNumeroFinito(crudoMs) && esNumeroFinito(compMs)) {
               principal = `${compMs} ms comp. (crudo ${crudoMs} ms)`;
             } else {
               principal = `${promMs} ms`;
             }
-          } else if (typeof prec === "number") {
+          } else if (esNumeroFinito(prec)) {
             principal = `${prec}%`;
-          } else if (typeof d.tiempo === "number") {
+          } else if (esNumeroFinito(d.tiempo)) {
             principal = `${d.tiempo} s`;
           }
 
           let estabilidad = "Registrado";
-          if (typeof sigma === "number" && typeof prec === "number") estabilidad = `σ ${sigma} ms · ${prec}%`;
-          else if (typeof sigma === "number") estabilidad = `Disp. σ: ${sigma} ms`;
-          else if (typeof prec === "number") estabilidad = `Precisión / Efect.: ${prec}%`;
-          else if (typeof d.porcentajeAtrasoSeguidor === "number") estabilidad = `Atraso aro: ${d.porcentajeAtrasoSeguidor}%`;
+          if (esNumeroFinito(sigma) && esNumeroFinito(prec)) estabilidad = `σ ${sigma} ms · ${prec}%`;
+          else if (esNumeroFinito(sigma)) estabilidad = `Disp. σ: ${sigma} ms`;
+          else if (esNumeroFinito(prec)) estabilidad = `Precisión / Efect.: ${prec}%`;
+          else if (esNumeroFinito(d.porcentajeAtrasoSeguidor)) estabilidad = `Atraso aro: ${d.porcentajeAtrasoSeguidor}%`;
 
           const aporteRiesgo = tieneMetricaCuantitativa ? calcularAporteRiesgoModulo(modId, d, true) : 0;
 
@@ -2050,16 +2071,16 @@
           if (tieneMetricaCuantitativa) {
             if (modId === "reactimetro") {
               alerta = Boolean(
-                (typeof antErrores === "number" && antErrores >= 2) ||
-                (typeof prec === "number" && prec < 80) ||
-                (typeof promMs === "number" && promMs > 850) ||
-                (aprobadoFlag === false && ((typeof antErrores === "number" && antErrores > 0) || (typeof prec === "number" && prec < 90)))
+                (esNumeroFinito(antErrores) && antErrores >= 2) ||
+                (esNumeroFinito(prec) && prec < 80) ||
+                (esNumeroFinito(promMs) && promMs > 850) ||
+                (aprobadoFlag === false && ((esNumeroFinito(antErrores) && antErrores > 0) || (esNumeroFinito(prec) && prec < 90)))
               );
             } else {
               alerta = Boolean(
-                (typeof antErrores === "number" && antErrores > 3) ||
-                (typeof prec === "number" && prec < 75) ||
-                (aprobadoFlag === false && ((typeof antErrores === "number" && antErrores > 0) || (typeof prec === "number" && prec < 85)))
+                (esNumeroFinito(antErrores) && antErrores > 3) ||
+                (esNumeroFinito(prec) && prec < 75) ||
+                (aprobadoFlag === false && ((esNumeroFinito(antErrores) && antErrores > 0) || (esNumeroFinito(prec) && prec < 85)))
               );
             }
           }
@@ -2077,8 +2098,8 @@
             aporteRiesgo,
             estadoBadge: alerta ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>',
             alerta,
-            promMs: typeof promMs === "number" ? promMs : null,
-            prec: typeof prec === "number" ? prec : null,
+            promMs: esNumeroFinito(promMs) ? promMs : null,
+            prec: esNumeroFinito(prec) ? prec : null,
             antErrores: Number(antErrores) || 0
           };
         }
@@ -2114,20 +2135,20 @@
           ? testData.trazabilidad
           : null;
 
-        const presionPct = typeof subescalasTest?.presionPct === "number"
+        const presionPct = esNumeroFinito(subescalasTest?.presionPct)
           ? Math.max(0, Math.min(100, Math.round(subescalasTest.presionPct)))
           : null;
-        const entornoPct = typeof subescalasTest?.entornoPct === "number"
+        const entornoPct = esNumeroFinito(subescalasTest?.entornoPct)
           ? Math.max(0, Math.min(100, Math.round(subescalasTest.entornoPct)))
           : null;
-        const fatigaPct = typeof subescalasTest?.fatigaPct === "number"
+        const fatigaPct = esNumeroFinito(subescalasTest?.fatigaPct)
           ? Math.max(0, Math.min(100, Math.round(subescalasTest.fatigaPct)))
           : null;
 
-        const subescalasValidas = [presionPct, entornoPct, fatigaPct].filter(n => typeof n === "number");
+        const subescalasValidas = [presionPct, entornoPct, fatigaPct].filter(esNumeroFinito);
         const riesgoBaseSubescalas = subescalasValidas.length > 0
           ? Math.round(subescalasValidas.reduce((a, b) => a + b, 0) / subescalasValidas.length)
-          : (typeof testData?.indicePropensionRiesgo === "number"
+          : (esNumeroFinito(testData?.indicePropensionRiesgo)
             ? Math.max(0, Math.min(100, Math.round(testData.indicePropensionRiesgo)))
             : null);
 
@@ -2135,21 +2156,21 @@
           if (!obj || typeof obj !== "object") return null;
           for (const k of keys) {
             const v = obj[k];
-            if (typeof v === "number") return Math.max(0, Math.min(100, Math.round(v)));
+            if (esNumeroFinito(v)) return Math.max(0, Math.min(100, Math.round(v)));
             if (v && typeof v === "object") {
               const inner = v.adecuacion ?? v.adecuacionPct ?? v.puntaje ?? v.score ?? v.valor;
-              if (typeof inner === "number") return Math.max(0, Math.min(100, Math.round(inner)));
+              if (esNumeroFinito(inner)) return Math.max(0, Math.min(100, Math.round(inner)));
             }
           }
           return null;
         }
 
         function calcularAdecuacionNuevaRegla(riesgoEjePct, fallbackAporteModulo = 0, scoreDirecto = null) {
-          if (typeof scoreDirecto === "number") return scoreDirecto;
-          if (typeof riesgoEjePct === "number") {
+          if (esNumeroFinito(scoreDirecto)) return scoreDirecto;
+          if (esNumeroFinito(riesgoEjePct)) {
             return Math.max(0, Math.min(100, 100 - Math.max(0, Math.min(100, Math.round(riesgoEjePct)))));
           }
-          if (typeof riesgoBaseSubescalas === "number") {
+          if (esNumeroFinito(riesgoBaseSubescalas)) {
             return Math.max(0, Math.min(100, 100 - riesgoBaseSubescalas));
           }
           if (dimsObj) {
@@ -2167,7 +2188,7 @@
 
         const d1Score = dimsObj ? calcularAdecuacionNuevaRegla(presionPct ?? riesgoBaseSubescalas, mReact.aporteRiesgo, dirD1) : null;
         const d2Score = dimsObj ? calcularAdecuacionNuevaRegla(
-          typeof presionPct === "number" && typeof entornoPct === "number"
+          esNumeroFinito(presionPct) && esNumeroFinito(entornoPct)
             ? Math.round((presionPct + entornoPct) / 2)
             : (presionPct ?? riesgoBaseSubescalas),
           Math.max(mPal.aporteRiesgo, mPunt.aporteRiesgo),
@@ -2176,23 +2197,23 @@
         const d3Score = dimsObj ? calcularAdecuacionNuevaRegla(fatigaPct ?? riesgoBaseSubescalas, mVig.aporteRiesgo, dirD3) : null;
         const d4Score = dimsObj ? calcularAdecuacionNuevaRegla(entornoPct ?? riesgoBaseSubescalas, mDual.aporteRiesgo, dirD4) : null;
         const roScore = dimsObj ? calcularAdecuacionNuevaRegla(
-          typeof entornoPct === "number" && typeof presionPct === "number"
+          esNumeroFinito(entornoPct) && esNumeroFinito(presionPct)
             ? Math.round((entornoPct * 0.65) + (presionPct * 0.35))
             : (entornoPct ?? riesgoBaseSubescalas),
           modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0),
           dirRo
         ) : null;
         const vcScore = dimsObj
-          ? (typeof dirVc === "number" ? dirVc : (testData?.inconsistenciaAlerta ? 35 : Math.max(55, Math.min(100, 100 - (riesgoBaseSubescalas ?? 15)))))
+          ? (esNumeroFinito(dirVc) ? dirVc : (testData?.inconsistenciaAlerta ? 35 : Math.max(55, Math.min(100, 100 - (riesgoBaseSubescalas ?? 15)))))
           : null;
 
-        const d3Efectivo = typeof d3Score === "number"
+        const d3Efectivo = esNumeroFinito(d3Score)
           ? d3Score
           : (mVig.completado && mVig.tieneDatosReales ? Math.max(20, Math.min(100, 100 - mVig.aporteRiesgo * 2 - mVig.antErrores * 5)) : null);
-        const d4Efectivo = typeof d4Score === "number"
+        const d4Efectivo = esNumeroFinito(d4Score)
           ? d4Score
           : (mDual.completado && mDual.tieneDatosReales ? Math.max(20, Math.min(100, 100 - mDual.aporteRiesgo * 2 - mDual.antErrores * 5)) : null);
-        const roEfectivo = typeof roScore === "number"
+        const roEfectivo = esNumeroFinito(roScore)
           ? roScore
           : (modulosConsideradosCalculo.some(m => m.completado && m.tieneDatosReales)
             ? Math.max(25, Math.min(100, 100 - modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0)))
@@ -2203,14 +2224,14 @@
           const listaDimsDisplay = [
             { titulo: "D1 · Autocontrol y Ritmo", sc: d1Score, fuente: dimsObj ? "Test (Regla unificada)" : "Sin test", esRiesgoDirecto: false },
             { titulo: "D2 · Reacción ante Errores", sc: d2Score, fuente: dimsObj ? "Test (Regla unificada)" : "Sin test", esRiesgoDirecto: false },
-            { titulo: "D3 · Fatiga y Atención", sc: d3Efectivo, fuente: typeof d3Score === "number" ? "Test (Regla unificada)" : (mVig.tieneDatosReales ? "PVT" : "Sin dato"), esRiesgoDirecto: false },
-            { titulo: "D4 · Reglas y Consistencia", sc: d4Efectivo, fuente: typeof d4Score === "number" ? "Test (Regla unificada)" : (mDual.tieneDatosReales ? "Carga Dual" : "Sin dato"), esRiesgoDirecto: false }
+            { titulo: "D3 · Fatiga y Atención", sc: d3Efectivo, fuente: esNumeroFinito(d3Score) ? "Test (Regla unificada)" : (mVig.tieneDatosReales ? "PVT" : "Sin dato"), esRiesgoDirecto: false },
+            { titulo: "D4 · Reglas y Consistencia", sc: d4Efectivo, fuente: esNumeroFinito(d4Score) ? "Test (Regla unificada)" : (mDual.tieneDatosReales ? "Carga Dual" : "Sin dato"), esRiesgoDirecto: false }
           ];
           if (roEfectivo !== null) {
             listaDimsDisplay.push({
               titulo: `RO · Normas y Cargo (${etiquetaPerfilCargo(perfilCargoDetectado)})`,
               sc: roEfectivo,
-              fuente: typeof roScore === "number" ? "Test RO (Regla unificada)" : "Telemetría",
+              fuente: esNumeroFinito(roScore) ? "Test RO (Regla unificada)" : "Telemetría",
               esRiesgoDirecto: false
             });
           }
@@ -2218,13 +2239,13 @@
             listaDimsDisplay.push({ titulo: "VC · Validez de Respuesta", sc: vcScore, fuente: "Test (Regla unificada)", esRiesgoDirecto: false });
           }
           if (subescalasTest) {
-            if (typeof presionPct === "number") {
+            if (esNumeroFinito(presionPct)) {
               listaDimsDisplay.push({ titulo: "Subescala · Presión / Ritmo", sc: presionPct, fuente: "Riesgo test", esRiesgoDirecto: true });
             }
-            if (typeof entornoPct === "number") {
+            if (esNumeroFinito(entornoPct)) {
               listaDimsDisplay.push({ titulo: "Subescala · Entorno / Normas", sc: entornoPct, fuente: "Riesgo test", esRiesgoDirecto: true });
             }
-            if (typeof fatigaPct === "number") {
+            if (esNumeroFinito(fatigaPct)) {
               listaDimsDisplay.push({ titulo: "Subescala · Fatiga / Sueño", sc: fatigaPct, fuente: "Riesgo test", esRiesgoDirecto: true });
             }
           }
@@ -2269,7 +2290,7 @@
 
         const modulosCompletadosCount = modulosRequeridosPerfil.filter(m => m.completado).length;
         const totalModulosCount = Math.max(1, modulosRequeridosPerfil.length);
-        const testConDatosReales = Boolean(dimsObj || typeof riesgoBaseSubescalas === "number");
+        const testConDatosReales = Boolean(dimsObj || esNumeroFinito(riesgoBaseSubescalas) || esNumeroFinito(testData?.riesgoOperacionalPct) || esNumeroFinito(testData?.indiceRiesgoPct) || esNumeroFinito(testData?.scoreGlobal));
         const testMarcado = testConDatosReales || estaMarcadoEnSesion("test_factores");
         const pasosTotales = totalModulosCount + 1;
         const pasosCompletos = modulosCompletadosCount + (testMarcado ? 1 : 0);
@@ -2280,8 +2301,8 @@
 
         const baseModulosPct = modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0);
         const aporteModulosPonderado = Math.round(baseModulosPct * 0.45);
-        const scoresBaseTest = [d1Score, d2Score, d3Score, d4Score].filter((v) => typeof v === "number");
-        const desvPromedioTestPct = typeof riesgoBaseSubescalas === "number"
+        const scoresBaseTest = [d1Score, d2Score, d3Score, d4Score].filter(esNumeroFinito);
+        const desvPromedioTestPct = esNumeroFinito(riesgoBaseSubescalas)
           ? riesgoBaseSubescalas
           : (scoresBaseTest.length > 0
             ? Math.round(scoresBaseTest.reduce((acc, sc) => acc + (100 - sc), 0) / scoresBaseTest.length)
@@ -2297,8 +2318,8 @@
           ? Math.max(0, Math.min(100, aporteModulosPonderado + testRiesgoPct + bioRiesgoPct + latenciaRiesgoPct + hdvRiesgoPct))
           : null;
 
-        const pctRiesgoEvaluacion = typeof riesgoCalculado === "number" ? riesgoCalculado : null;
-        const indiceAptitudEvaluacion = typeof pctRiesgoEvaluacion === "number" ? (100 - pctRiesgoEvaluacion) : null;
+        const pctRiesgoEvaluacion = esNumeroFinito(riesgoCalculado) ? riesgoCalculado : null;
+        const indiceAptitudEvaluacion = esNumeroFinito(pctRiesgoEvaluacion) ? (100 - pctRiesgoEvaluacion) : null;
 
         document.getElementById("boxFormulaAuditoria").innerHTML = hayAlgunaEjecucion
           ? `<strong>Fórmula Unificada del Dictamen:</strong> ` +
@@ -2313,7 +2334,7 @@
           : `<strong>Sin evaluación ejecutada:</strong> los porcentajes y valores auditados se calculan una vez que se rinden los módulos requeridos para el cargo y se completa el proceso.`;
 
         function fmtPct(v) {
-          return typeof v === "number" ? `${v}%` : "--";
+          return esNumeroFinito(v) ? `${v}%` : "--";
         }
 
         function construirMatrizTriangulacion() {
@@ -2321,9 +2342,9 @@
 
           let d1Tag = '<span class="badge pend">PENDIENTE</span>';
           let d1Dictamen = "Sin datos suficientes para contrastar autocontrol y reacción.";
-          if (typeof d1Score === "number" || mReact.completado) {
+          if (esNumeroFinito(d1Score) || mReact.completado) {
             const d1Alto = (d1Score ?? 65) >= 65;
-            const reactMal = mReact.completado && mReact.tieneDatosReales && (mReact.alerta || mReact.antErrores >= 2 || (typeof mReact.promMs === "number" && mReact.promMs > 850));
+            const reactMal = mReact.completado && mReact.tieneDatosReales && (mReact.alerta || mReact.antErrores >= 2 || (esNumeroFinito(mReact.promMs) && mReact.promMs > 850));
             if (d1Alto && reactMal) {
               d1Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
               d1Dictamen = `Declara adecuación en autocontrol (${fmtPct(d1Score)}), pero en Reactímetro registra ${mReact.principal} con ${mReact.antErrores} anticipaciones/errores; posible sobreestimación o premura.`;
@@ -2342,7 +2363,7 @@
             d1Dictamen = "Reactímetro no se pide para el cargo y no interviene en el dictamen.";
           }
           filas.push({
-            eje: `<strong>D1 · Autocontrol</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación test: ${typeof d1Score === "number" ? d1Score + "%" : "N/R"}</span>`,
+            eje: `<strong>D1 · Autocontrol</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación test: ${esNumeroFinito(d1Score) ? d1Score + "%" : "N/R"}</span>`,
             evidencia: mReact.completado
               ? `${mReact.nombre}: ${mReact.principal} · Err: ${mReact.errores}`
               : (mReact.noAplicaPerfil ? "No se pide para el cargo" : `${mReact.nombre}: Pendiente`),
@@ -2354,9 +2375,9 @@
           let d2Dictamen = "Sin datos suficientes para contrastar tolerancia al error y motricidad fina.";
           const motrizActiva = [mPal, mPunt].filter(m => m.correspondePerfil || m.completado);
           const motrizConDatos = motrizActiva.some(m => m.completado);
-          if (typeof d2Score === "number" || motrizConDatos) {
+          if (esNumeroFinito(d2Score) || motrizConDatos) {
             const d2Alto = (d2Score ?? 65) >= 65;
-            const motrizMal = (mPal.completado && mPal.tieneDatosReales && (mPal.alerta || mPal.antErrores > 2)) || (mPunt.completado && mPunt.tieneDatosReales && (mPunt.alerta || (typeof mPunt.prec === "number" && mPunt.prec < 80)));
+            const motrizMal = (mPal.completado && mPal.tieneDatosReales && (mPal.alerta || mPal.antErrores > 2)) || (mPunt.completado && mPunt.tieneDatosReales && (mPunt.alerta || (esNumeroFinito(mPunt.prec) && mPunt.prec < 80)));
             if (d2Alto && motrizMal) {
               d2Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
               d2Dictamen = `Declara adecuada tolerancia al error (${fmtPct(d2Score)}), pero los módulos motrices activos muestran desajuste tras estímulo/exigencia.`;
@@ -2379,7 +2400,7 @@
             mPunt.completado ? `Punteo: ${mPunt.principal} (${mPunt.errores} err)` : (mPunt.noAplicaPerfil ? "Punteo: No se pide" : "Punteo: Pend.")
           ].join(" · ");
           filas.push({
-            eje: `<strong>D2 · Manejo de Errores</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación test: ${typeof d2Score === "number" ? d2Score + "%" : "N/R"}</span>`,
+            eje: `<strong>D2 · Manejo de Errores</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación test: ${esNumeroFinito(d2Score) ? d2Score + "%" : "N/R"}</span>`,
             evidencia: evD2,
             tag: d2Tag,
             dictamen: d2Dictamen
@@ -2387,9 +2408,9 @@
 
           let d3Tag = '<span class="badge pend">PENDIENTE</span>';
           let d3Dictamen = "Sin datos suficientes para contrastar fatiga declarada, PVT y validación de sesión.";
-          if (typeof d3Efectivo === "number" || mVig.completado || hayAlgunaEjecucion) {
+          if (esNumeroFinito(d3Efectivo) || mVig.completado || hayAlgunaEjecucion) {
             const d3Alto = (d3Efectivo ?? 65) >= 65;
-            const fatigaReal = (mVig.completado && mVig.tieneDatosReales && (mVig.alerta || mVig.antErrores > 1 || (typeof mVig.promMs === "number" && mVig.promMs > 650))) || (hayAlgunaEjecucion && !biometriaIntegra);
+            const fatigaReal = (mVig.completado && mVig.tieneDatosReales && (mVig.alerta || mVig.antErrores > 1 || (esNumeroFinito(mVig.promMs) && mVig.promMs > 650))) || (hayAlgunaEjecucion && !biometriaIntegra);
             if (d3Alto && fatigaReal) {
               d3Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
               d3Dictamen = `Reporte de fatiga/vigilia favorable (${fmtPct(d3Efectivo)}), pero PVT (${mVig.principal}, lapsos ${mVig.errores}) o registro biométrico pendiente indican observación.`;
@@ -2405,7 +2426,7 @@
             }
           }
           filas.push({
-            eje: `<strong>D3 · Fatiga y Vigilia</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación: ${typeof d3Efectivo === "number" ? d3Efectivo + "%" : "N/R"}</span>`,
+            eje: `<strong>D3 · Fatiga y Vigilia</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación: ${esNumeroFinito(d3Efectivo) ? d3Efectivo + "%" : "N/R"}</span>`,
             evidencia: `PVT: ${mVig.completado ? mVig.principal + " (" + mVig.errores + ")" : (mVig.noAplicaPerfil ? "No se pide" : "Pend.")} · Bio/Sesión: ${biometriaIntegra ? "Cumplido" : "Pend."}`,
             tag: d3Tag,
             dictamen: d3Dictamen
@@ -2413,7 +2434,7 @@
 
           let d4Tag = '<span class="badge pend">PENDIENTE</span>';
           let d4Dictamen = "Sin datos suficientes para contrastar apego normativo, carga dual y HDV.";
-          if (typeof d4Efectivo === "number" || mDual.completado || hdvAnalisis.aplica) {
+          if (esNumeroFinito(d4Efectivo) || mDual.completado || hdvAnalisis.aplica) {
             const d4Alto = (d4Efectivo ?? 65) >= 65;
             const normaObservada = (mDual.completado && mDual.tieneDatosReales && mDual.alerta) || hdvAnalisis.observacion || hdvAnalisis.alertaCritica;
             if (d4Alto && normaObservada) {
@@ -2431,7 +2452,7 @@
             }
           }
           filas.push({
-            eje: `<strong>D4 + RO · Normas y Cargo</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">D4: ${typeof d4Efectivo === "number" ? d4Efectivo + "%" : "N/R"}${typeof roEfectivo === "number" ? " · RO: " + roEfectivo + "%" : ""}</span>`,
+            eje: `<strong>D4 + RO · Normas y Cargo</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">D4: ${esNumeroFinito(d4Efectivo) ? d4Efectivo + "%" : "N/R"}${esNumeroFinito(roEfectivo) ? " · RO: " + roEfectivo + "%" : ""}</span>`,
             evidencia: `Dual: ${mDual.completado ? mDual.principal : (mDual.noAplicaPerfil ? "No se pide" : "Pend.")} · HDV: ${hdvAnalisis.resumenCorto}`,
             tag: d4Tag,
             dictamen: d4Dictamen
@@ -2494,8 +2515,8 @@
           ? "BLOQUEADO · HDV PENDIENTE"
           : `COBERTURA: ${pctCobertura}% (${pasosCompletos}/${pasosTotales}) · ${bioEtiquetaPill}`;
 
-        document.getElementById("kpiPctRiesgo").textContent = (!informeFinalizadoYListo || typeof pctRiesgoEvaluacion !== "number") ? "--%" : `${pctRiesgoEvaluacion}%`;
-        document.getElementById("kpiIndiceAptitud").textContent = (!informeFinalizadoYListo || typeof indiceAptitudEvaluacion !== "number") ? "--%" : `${indiceAptitudEvaluacion}%`;
+        document.getElementById("kpiPctRiesgo").textContent = (!informeFinalizadoYListo || !esNumeroFinito(pctRiesgoEvaluacion)) ? "--%" : `${pctRiesgoEvaluacion}%`;
+        document.getElementById("kpiIndiceAptitud").textContent = (!informeFinalizadoYListo || !esNumeroFinito(indiceAptitudEvaluacion)) ? "--%" : `${indiceAptitudEvaluacion}%`;
         document.getElementById("kpiPctCobertura").textContent = `${pctCobertura}%`;
         document.getElementById("kpiVigencia").textContent = !informeFinalizadoYListo
           ? (hdvPendienteBloqueo ? "PENDIENTE HDV" : "PENDIENTE")
@@ -2607,7 +2628,7 @@
           <div class="sintesis-card">
             <span>1. Perfil Conductual (Test)</span>
             <p>${dimsObj
-              ? `Adecuación D1 ${d1Score ?? "--"}% · D2 ${d2Score ?? "--"}% · D3 ${d3Score ?? "--"}% · D4 ${d4Score ?? "--"}% (Riesgo/Desvío base ${desvPromedioTestPct}%)${typeof roScore === "number" ? " · RO " + roScore + "%" : ""}${alertaTest ? " · Alerta VC" : " · VC OK"}.`
+              ? `Adecuación D1 ${d1Score ?? "--"}% · D2 ${d2Score ?? "--"}% · D3 ${d3Score ?? "--"}% · D4 ${d4Score ?? "--"}% (Riesgo/Desvío base ${desvPromedioTestPct}%)${esNumeroFinito(roScore) ? " · RO " + roScore + "%" : ""}${alertaTest ? " · Alerta VC" : " · VC OK"}.`
               : (testMarcado ? "Test completado en sesión." : "Sin desglose conductual capturado en esta sesión.")}${trazaTest?.duracionSeg ? ` Duración: ${trazaTest.duracionSeg}s · Cambios: ${trazaTest.totalModificaciones ?? 0}.` : ""}</p>
           </div>
           <div class="sintesis-card">
@@ -2839,17 +2860,17 @@
               && !alertaTest
               && !hdvObservada
               && (pctRiesgoEvaluacion ?? 100) <= UMBRAL_RIESGO_VIGENCIA;
-            const toquesPalancas = typeof palData?.toques === "number"
+            const toquesPalancas = esNumeroFinito(palData?.toques)
               ? palData.toques
-              : (typeof palData?.contactos === "number"
+              : (esNumeroFinito(palData?.contactos)
                 ? palData.contactos
-                : (typeof palData?.roces === "number" ? palData.roces : null));
+                : (esNumeroFinito(palData?.roces) ? palData.roces : null));
             const punteoValor = normalizarPorcentaje(
-              typeof puntData?.punteo_pct === "number"
+              esNumeroFinito(puntData?.punteo_pct)
                 ? puntData.punteo_pct
-                : (typeof puntData?.efectividad === "number"
+                : (esNumeroFinito(puntData?.efectividad)
                   ? puntData.efectividad
-                  : (typeof puntData?.precision === "number" ? puntData.precision : null))
+                  : (esNumeroFinito(puntData?.precision) ? puntData.precision : null))
             );
 
             if (forzarRemoto && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
@@ -2977,8 +2998,10 @@
             localStorage.setItem(claveEnvioFirme, "true");
             localStorage.setItem(claveEnvioFolio, "true");
 
-            const resCorreo = (SyncCore && typeof SyncCore.enviarCorreoPsico === "function")
-              ? await SyncCore.enviarCorreoPsico({
+            let resCorreo = { ok: false };
+            try {
+              if (SyncCore && typeof SyncCore.enviarCorreoPsico === "function") {
+                resCorreo = await SyncCore.enviarCorreoPsico({
                   tipo: "psico_dictamen_apr",
                   to: correoEncargado,
                   nombreTrabajador: nombre,
@@ -3004,10 +3027,11 @@
                   urlValidacion: qrUrl,
                   subject: asuntoPsico,
                   text: cuerpoPsico
-                })
-              : { ok: false };
-
-            window.__SMK_ENVIO_CORREO_EN_CURSO__[lockKey] = false;
+                });
+              }
+            } finally {
+              window.__SMK_ENVIO_CORREO_EN_CURSO__[lockKey] = false;
+            }
 
             if (resCorreo && resCorreo.ok) {
               syncEl.innerHTML = `${estadoBase} · Enviado a ${correoEncargado} · <a href="${urlInformeDirecto}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:700;">Link Informe</a>`;
@@ -3138,6 +3162,10 @@
         if (!paramsVolver.get("cargo") && estadoActualInforme.cargo) paramsVolver.set("cargo", estadoActualInforme.cargo);
         if (!paramsVolver.get("perfilCargo") && estadoActualInforme.perfilCargoDetectado) paramsVolver.set("perfilCargo", estadoActualInforme.perfilCargoDetectado);
         if (!paramsVolver.get("empresa") && estadoActualInforme.empresa) paramsVolver.set("empresa", estadoActualInforme.empresa);
+        if (planParam && !paramsVolver.get("plan")) paramsVolver.set("plan", planParam);
+        if (ordenParam && !paramsVolver.get("orden")) paramsVolver.set("orden", ordenParam);
+        if (blocksParam && !paramsVolver.get("blocks")) paramsVolver.set("blocks", blocksParam);
+        if (maxModParam && !paramsVolver.get("max_mod")) paramsVolver.set("max_mod", maxModParam);
         if (estadoActualInforme.correoEncargado && !paramsVolver.get("correo_apr")) paramsVolver.set("correo_apr", estadoActualInforme.correoEncargado);
         if (esModoInvite && !paramsVolver.get("mode")) paramsVolver.set("mode", "invite");
         if (inviteIdParam && !paramsVolver.get("invite_id")) paramsVolver.set("invite_id", inviteIdParam);

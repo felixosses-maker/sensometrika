@@ -692,6 +692,10 @@
         return String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
       }
 
+      function esNumeroValido(v) {
+        return typeof v === "number" && Number.isFinite(v);
+      }
+
       function resolverClaveBateria(perfilRaw, cargoRaw) {
         const texto = `${String(perfilRaw || "")} ${String(cargoRaw || "")}`.toLowerCase();
         if (texto.includes("bus") || texto.includes("interurbano")) return "bus_interurbano";
@@ -743,10 +747,13 @@
       const blocksEfectivos = blocksParam || (usrPsicoCoincide ? (usrPsico.blocks || "") : "") || "";
       const maxModEfectivo = maxModParam || (usrPsicoCoincide ? (usrPsico.max_mod || "") : "") || "";
 
-      const sessionId = sessionUrl
+      const rawSessionId = sessionUrl
         || inviteIdParam
         || (usrPsicoCoincide && usrPsico.session ? usrPsico.session : "")
         || `SESION_PSICO_${rutKey}_${sanitizarParteClave([modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos].filter(Boolean).join("_") || "UNICA")}`;
+      const sessionId = SyncCore && typeof SyncCore.normalizarSessionId === "function"
+        ? SyncCore.normalizarSessionId(rawSessionId, rutKey)
+        : rawSessionId;
 
       const planScope = sanitizarParteClave(
         [modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo]
@@ -757,6 +764,7 @@
 
       const sesionesEstricas = Array.from(new Set([
         sessionId,
+        rawSessionId,
         sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_")
       ].filter(Boolean)));
 
@@ -812,11 +820,12 @@
         const idScoped = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_identidad`));
         const reg = idScoped || idSesion;
 
-        const verifEnReg = Boolean(reg && (reg.verificado === true || reg.registroCompletado === true));
+        const verifEnReg = Boolean(reg && (reg.verificado === true || reg.registroCompletado === true) && !reg.bloqueado);
         const usrValido = Boolean(
           usrPsico
+          && !usrPsico.bloqueado
           && (usrPsico.verificado === true || usrPsico.registroCompletado === true)
-          && usrPsico.session === sessionId
+          && sesionesEstricas.includes(String(usrPsico.session || "").trim())
           && (!cleanRut || !normalizarRut(usrPsico.rut || "") || normalizarRut(usrPsico.rut || "") === cleanRut)
         );
 
@@ -879,43 +888,43 @@
         if (modId === "test_factores") {
           return Boolean(
             (inner.dimensiones && typeof inner.dimensiones === "object" && Object.keys(inner.dimensiones).length > 0) ||
-            typeof inner.riesgoOperacionalPct === "number" ||
-            typeof inner.indiceRiesgoPct === "number" ||
-            typeof inner.scoreGlobal === "number"
+            esNumeroValido(inner.riesgoOperacionalPct) ||
+            esNumeroValido(inner.indiceRiesgoPct) ||
+            esNumeroValido(inner.scoreGlobal)
           );
         }
 
         if (modId === "carga_dual") {
           return Boolean(
-            typeof inner.bimanual_tracking_pct === "number" ||
-            typeof inner.precisionRuta === "number" ||
-            typeof inner.ruta_pct === "number" ||
-            typeof inner.target_click_pct === "number" ||
-            typeof inner.aciertosBlancos === "number" ||
-            typeof inner.audio_rt_neto_ms === "number" ||
-            typeof inner.tiempoReaccionAudio === "number" ||
-            typeof inner.precision === "number" ||
-            typeof inner.efectividad === "number"
+            esNumeroValido(inner.bimanual_tracking_pct) ||
+            esNumeroValido(inner.precisionRuta) ||
+            esNumeroValido(inner.ruta_pct) ||
+            esNumeroValido(inner.target_click_pct) ||
+            esNumeroValido(inner.aciertosBlancos) ||
+            esNumeroValido(inner.audio_rt_neto_ms) ||
+            esNumeroValido(inner.tiempoReaccionAudio) ||
+            esNumeroValido(inner.precision) ||
+            esNumeroValido(inner.efectividad)
           );
         }
 
         return Boolean(
-          typeof inner.promedioMs === "number" ||
-          typeof inner.promedioTiempo === "number" ||
-          typeof inner.latenciaPromedioMs === "number" ||
-          typeof inner.promedioCompensadoMs === "number" ||
-          typeof inner.precision === "number" ||
-          typeof inner.efectividad === "number" ||
-          typeof inner.porcentaje === "number" ||
-          typeof inner.punteo_pct === "number" ||
-          typeof inner.tiempo === "number" ||
-          typeof inner.porcentajeAtrasoSeguidor === "number" ||
-          typeof inner.toques === "number" ||
-          typeof inner.contactos === "number" ||
-          typeof inner.roces === "number" ||
-          typeof inner.anticipaciones === "number" ||
-          typeof inner.errores === "number" ||
-          typeof inner.lapsos === "number"
+          esNumeroValido(inner.promedioMs) ||
+          esNumeroValido(inner.promedioTiempo) ||
+          esNumeroValido(inner.latenciaPromedioMs) ||
+          esNumeroValido(inner.promedioCompensadoMs) ||
+          esNumeroValido(inner.precision) ||
+          esNumeroValido(inner.efectividad) ||
+          esNumeroValido(inner.porcentaje) ||
+          esNumeroValido(inner.punteo_pct) ||
+          esNumeroValido(inner.tiempo) ||
+          esNumeroValido(inner.porcentajeAtrasoSeguidor) ||
+          esNumeroValido(inner.toques) ||
+          esNumeroValido(inner.contactos) ||
+          esNumeroValido(inner.roces) ||
+          esNumeroValido(inner.anticipaciones) ||
+          esNumeroValido(inner.errores) ||
+          esNumeroValido(inner.lapsos)
         );
       }
 
@@ -948,10 +957,10 @@
               if (tieneTelemetriaRealObjeto(modId, c2) && perteneceASesionActiva(c2)) return true;
 
               const c3 = parseJsonSafe(localStorage.getItem(`sensometrika_psico_${cid}_${rKey}_${scKey}`));
-              if (tieneTelemetriaRealObjeto(modId, c3)) return true;
+              if (tieneTelemetriaRealObjeto(modId, c3) && (!c3.sessionId && !c3.session || perteneceASesionActiva(c3))) return true;
 
               const c4 = parseJsonSafe(localStorage.getItem(`sensometrika_${cid}_${rKey}_${scKey}`));
-              if (tieneTelemetriaRealObjeto(modId, c4)) return true;
+              if (tieneTelemetriaRealObjeto(modId, c4) && (!c4.sessionId && !c4.session || perteneceASesionActiva(c4))) return true;
             }
           }
         }
@@ -1043,12 +1052,13 @@
         }
 
         let stream = null;
+        let tempVideo = null;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
             audio: false
           });
-          const tempVideo = document.createElement("video");
+          tempVideo = document.createElement("video");
           tempVideo.muted = true;
           tempVideo.playsInline = true;
           tempVideo.srcObject = stream;
@@ -1077,8 +1087,14 @@
         } catch (_err) {
           return null;
         } finally {
+          if (tempVideo) {
+            try { tempVideo.pause(); } catch (_e) {}
+            tempVideo.srcObject = null;
+          }
           if (stream && typeof stream.getTracks === "function") {
-            stream.getTracks().forEach((track) => track.stop());
+            stream.getTracks().forEach((track) => {
+              try { track.stop(); } catch (_e) {}
+            });
           }
         }
       }
@@ -1186,7 +1202,7 @@
         if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
           SyncCore.guardarHdvConsolidado(fallbackRut, sessionId, hdvEstadoObj, runScope);
         }
-        if (usrPsico && usrPsico.session === sessionId && normalizarRut(usrPsico.rut || "") === cleanRut) {
+        if (usrPsico && sesionesEstricas.includes(String(usrPsico.session || "").trim()) && normalizarRut(usrPsico.rut || "") === cleanRut) {
           usrPsico.hdv = hdvEstadoObj;
           usrPsico.hdvPendiente = !tieneRespaldoHdvValido();
           usrPsico.informeHabilitado = tieneRespaldoHdvValido();
@@ -1385,6 +1401,7 @@
       const estadoEnvioEl = document.getElementById("estadoEnvioInforme");
       const keyAutoEnvio = `smk_psico_auto_envio_apr_${runScope}`;
       const keyIntentoEnvio = `smk_psico_intento_envio_apr_${runScope}`;
+      const keyFolioSesion = `smk_psico_folio_${runScope}`;
       const boxHdvMenu = document.getElementById("boxHdvMenu");
       const lblHdvMenuTitulo = document.getElementById("lblHdvMenuTitulo");
       const lblHdvMenuTexto = document.getElementById("lblHdvMenuTexto");
@@ -1499,10 +1516,25 @@
         return `resultado_trabajador.html${q ? `?${q}` : ""}`;
       }
 
+      function obtenerOFijarFolioSesion() {
+        const previoCanon = (SyncCore && typeof SyncCore.leerInformeCanonico === "function")
+          ? SyncCore.leerInformeCanonico({ sessionId, rut: cleanRut })
+          : null;
+        if (previoCanon && previoCanon.folio) {
+          try { localStorage.setItem(keyFolioSesion, previoCanon.folio); } catch (_e) {}
+          return previoCanon.folio;
+        }
+        const folioGuardado = localStorage.getItem(keyFolioSesion);
+        if (folioGuardado) return folioGuardado;
+        const nuevoFolio = `SMK-B2B-${Date.now()}`;
+        try { localStorage.setItem(keyFolioSesion, nuevoFolio); } catch (_e) {}
+        return nuevoFolio;
+      }
+
       function sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs) {
         if (!todosConTelemetriaActual || !tieneRespaldoHdvValido()) return;
 
-        const folioGenerado = `SMK-B2B-${Date.now()}`;
+        const folioGenerado = obtenerOFijarFolioSesion();
         const urlValidacion = SyncCore && typeof SyncCore.construirUrlValidacion === "function"
           ? SyncCore.construirUrlValidacion({ folio: folioGenerado, sessionId, rut: fallbackRut })
           : `../validar.html?folio=${encodeURIComponent(folioGenerado)}&session=${encodeURIComponent(sessionId)}&rut=${encodeURIComponent(fallbackRut)}`;

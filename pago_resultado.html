@@ -232,6 +232,11 @@
   </main>
 
   <script>
+    function generarSessionIdPsico() {
+      const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+      return `SESION_PSICO_${Date.now()}_${rand}`;
+    }
+
     function enviarTelemetriaPago(moduleCode, metrics = {}, isValid = true) {
       if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
         let empresaCtx = "PAGO_PORTAL";
@@ -373,6 +378,7 @@
       cargosLote
     }) {
       const loteId = String(codigoCompra || ordenId || `SENSE-B2B-${Date.now()}`).trim();
+      const sidLote = String(sessionPsico || '').trim();
       const cargosNormalizados = normalizarCargosConCupos(cargosLote, cuposLote, planPsico);
       const sumaCargos = cargosNormalizados.reduce((acc, c) => acc + (Number(c.comprados) || 0), 0);
       const cuposFinalLote = Number(cuposLote) > 0 ? Number(cuposLote) : sumaCargos;
@@ -380,6 +386,7 @@
       const lotesPrevios = Array.isArray(consolaPrev.comprasLotes) ? [...consolaPrev.comprasLotes] : [];
       const nuevoLote = {
         codigoCompra: loteId,
+        sessionId: sidLote,
         ordenId,
         paymentId,
         plan: planPsico,
@@ -389,7 +396,11 @@
       };
 
       const idxExistente = lotesPrevios.findIndex(
-        (l) => l && (String(l.codigoCompra || '').trim() === loteId || (ordenId && String(l.ordenId || '').trim() === String(ordenId).trim()))
+        (l) => l && (
+          (sidLote && String(l.sessionId || '').trim() === sidLote) ||
+          String(l.codigoCompra || '').trim() === loteId ||
+          (ordenId && String(l.ordenId || '').trim() === String(ordenId).trim())
+        )
       );
 
       if (idxExistente >= 0) {
@@ -441,7 +452,7 @@
         codigoEmpresa: loteId,
         ordenId,
         paymentIdMP: paymentId,
-        sessionId: sessionPsico || consolaPrev.sessionId || '',
+        sessionId: sidLote || consolaPrev.sessionId || '',
         tipoDocumento: tipoDoc,
         validado: true
       };
@@ -764,8 +775,7 @@
         sesionPrev.sessionId ||
         ordenPsicoPrev.sessionId ||
         metaPedido.session ||
-        consolaPsicoPrev.sessionId ||
-        '';
+        generarSessionIdPsico();
 
       const codigoPsico =
         codigoCompraParam ||
@@ -823,6 +833,7 @@
           status,
           orden_id: ordenId,
           codigo_compra: codigoPsico,
+          session_id: sessionPsico,
           payment_id: paymentId,
           segmento: esRiesgoOperacional ? "riesgo_operacional" : (esPsicoSensometrico ? "psicosensometrico" : (segParam || (esFlujoB2C ? "b2c" : "b2b")))
         }, true);
@@ -840,6 +851,7 @@
           status: status || "rejected_or_cancelled",
           orden_id: ordenId,
           codigo_compra: codigoPsico,
+          session_id: sessionPsico,
           payment_id: paymentId,
           demo_pago: esDemoPago
         }, false);
@@ -871,6 +883,7 @@
       sesionPendiente.pagoAprobado = true;
       sesionPendiente.ordenId = ordenId;
       sesionPendiente.codigoCompra = codigoPsico;
+      sesionPendiente.sessionId = esPsicoSensometrico ? sessionPsico : (sesionPendiente.sessionId || '');
       sesionPendiente.paymentIdMP = paymentId;
       sesionPendiente.fechaPago = new Date().toISOString();
 
@@ -892,9 +905,8 @@
       if (esPsicoSensometrico) {
         localStorage.removeItem('sensometrika_b2c_mode');
         localStorage.setItem('smk_psico_consola_habilitada', 'true');
-        if (sessionPsico) {
-          localStorage.setItem(`smk_psico_consola_habilitada_${sessionPsico}`, 'true');
-        }
+        localStorage.setItem(`smk_psico_consola_habilitada_${sessionPsico}`, 'true');
+        localStorage.setItem('sensometrika_session_activa', sessionPsico);
 
         const consolaConsolidada = consolidarConsolaPsicoConLote({
           consolaPrev: consolaPsicoPrev,
@@ -936,6 +948,7 @@
 
         localStorage.setItem('smk_psico_orden_pendiente', JSON.stringify(ordenPsicoValidada));
         localStorage.setItem('smk_psico_consola_empresa', JSON.stringify(consolaConsolidada));
+        localStorage.setItem(`smk_psico_consola_empresa_${sessionPsico}`, JSON.stringify(consolaConsolidada));
 
         btnContinuar.href = urlConsolaPsico;
         btnContinuar.innerText = 'Ingresar a Consola Empresa →';
@@ -950,6 +963,7 @@
           company_id: empresaPsico,
           orden_id: ordenId,
           codigo_compra: codigoPsico,
+          session_id: sessionPsico,
           payment_id: paymentId,
           plan: nombrePlanMostrado,
           cupos: consolaConsolidada.cuposTotal,
@@ -958,7 +972,7 @@
           demo_pago: esDemoPago
         }, true);
 
-        const flagCorreoPsico = `sensometrika_mail_psico_sent_${codigoPsico}`;
+        const flagCorreoPsico = `sensometrika_mail_psico_sent_${sessionPsico}_${codigoPsico}`;
         if (!localStorage.getItem(flagCorreoPsico)) {
           localStorage.setItem(flagCorreoPsico, '1');
           const destinoPsico = correoPsico || 'contacto@sensometrika.com';
@@ -978,6 +992,7 @@
               codigo: codigoPsico,
               codigoEmpresa: codigoPsico,
               codigoCompra: codigoPsico,
+              sessionId: sessionPsico,
               paymentId,
               tipoDocumento: tipoDoc,
               enlace: urlConsolaPsicoOficial,

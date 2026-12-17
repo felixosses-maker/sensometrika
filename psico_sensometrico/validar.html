@@ -345,6 +345,15 @@
         return String(r).replace(/[^0-9Kk]/g, "").toUpperCase();
       }
 
+      function normalizarSessionLocal(s, r = "") {
+        const val = String(s || "").trim();
+        if (!val) return "";
+        if (SyncCore && typeof SyncCore.normalizarSessionId === "function") {
+          return SyncCore.normalizarSessionId(val, limpiarRutLocal(r));
+        }
+        return val.replace(/^SESION_(?:B2B|PRO)_/, "SESION_PSICO_");
+      }
+
       function extraerParametrosDeTexto(textoCrudo) {
         const raw = String(textoCrudo || "").trim();
         let folio = "";
@@ -366,7 +375,7 @@
         } catch (_e) {}
 
         const matchFolio = raw.match(/SMK-[A-Za-z0-9_-]+/i);
-        const matchSession = raw.match(/SESION_(?:PSICO|B2B)_[A-Za-z0-9_-]+/i);
+        const matchSession = raw.match(/SESION_(?:PSICO|B2B|PRO)_[A-Za-z0-9_-]+/i);
         const matchRut = raw.match(/\b\d{1,2}\.?\d{3}\.?\d{3}-?[0-9Kk]\b/);
         const matchHash = raw.match(/SMK-INT-[A-Za-z0-9-]+/i);
 
@@ -380,6 +389,7 @@
 
       function leerDesdeLocalStorage({ folio, session, rut }) {
         const rutClean = limpiarRutLocal(rut);
+        const sesNorm = normalizarSessionLocal(session, rutClean);
         const candidatos = [];
 
         if (folio) {
@@ -398,10 +408,11 @@
 
         for (const item of candidatos) {
           if (!item || typeof item !== "object") continue;
+          const itemSesNorm = normalizarSessionLocal(item.sessionId || item.session, item.rut);
           const matchF = folio && String(item.folio || "").toUpperCase() === folio.toUpperCase();
-          const matchS = session && String(item.sessionId || item.session || "").toUpperCase() === session.toUpperCase();
+          const matchS = sesNorm && itemSesNorm && itemSesNorm.toUpperCase() === sesNorm.toUpperCase();
           const matchR = rutClean && limpiarRutLocal(item.rut) === rutClean;
-          if (matchF || (session && matchS) || (!folio && !session && matchR)) {
+          if (matchF || (sesNorm && matchS) || (!folio && !sesNorm && matchR)) {
             return { data: item, fuente: "Almacenamiento local del navegador" };
           }
         }
@@ -427,6 +438,7 @@
                   rut: row.rut,
                   empresa: row.empresa,
                   dictamen: row.dictamen,
+                  hashIntegridad: row.hash_integridad || row.integrity_hash || "",
                   estado: row.aprobado ? "APROBADO" : "OBSERVADO / REEVALUAR",
                   informeListo: true
                 },
@@ -444,12 +456,14 @@
 
           if (!evErr && Array.isArray(evRows)) {
             const rutClean = limpiarRutLocal(rut);
+            const sesNorm = normalizarSessionLocal(session, rutClean);
             const match = evRows.find((r) => {
               const m = r.metrics && typeof r.metrics === "object" ? r.metrics : {};
+              const rowSesNorm = normalizarSessionLocal(m.session_id || m.session, r.evaluated_rut);
               const fOk = folio && String(m.folio || "").toUpperCase() === folio.toUpperCase();
-              const sOk = session && String(m.session_id || "").toUpperCase() === session.toUpperCase();
+              const sOk = sesNorm && rowSesNorm && rowSesNorm.toUpperCase() === sesNorm.toUpperCase();
               const rOk = rutClean && limpiarRutLocal(r.evaluated_rut) === rutClean;
-              return fOk || sOk || (!folio && !session && rOk);
+              return fOk || sOk || (!folio && !sesNorm && rOk);
             });
             if (match) {
               const m = match.metrics && typeof match.metrics === "object" ? match.metrics : {};
@@ -548,8 +562,9 @@
           : "REGISTRO ENCONTRADO CON DIFERENCIA DE HASH";
         descEl.textContent = d.dictamen || "Registro localizado en el sistema de verificación Sensometrika.";
 
+        const sessionFinal = normalizarSessionLocal(d.sessionId || s, d.rut || r) || d.sessionId || s || "--";
         document.getElementById("vFolio").textContent = d.folio || f || "--";
-        document.getElementById("vSession").textContent = d.sessionId || s || "--";
+        document.getElementById("vSession").textContent = sessionFinal;
         document.getElementById("vEvaluado").textContent = `${d.nombre || "Evaluado"} · ${d.rut || r || "--"}`;
         document.getElementById("vEmpresa").textContent = d.empresa || "--";
         document.getElementById("vDictamen").textContent = d.dictamen || d.estado || "--";
@@ -560,7 +575,7 @@
 
         const urlInf = new URL("psicosensometrico/informe.html", window.location.href);
         urlInf.searchParams.set("folio", d.folio || f);
-        if (d.sessionId || s) urlInf.searchParams.set("session", d.sessionId || s);
+        if (sessionFinal && sessionFinal !== "--") urlInf.searchParams.set("session", sessionFinal);
         if (d.rut || r) urlInf.searchParams.set("rut", d.rut || r);
         urlInf.searchParams.set("cerrada", "1");
         urlInf.searchParams.set("postInforme", "1");
@@ -597,13 +612,23 @@
 
       let streamActiva = null;
       let timerScan = null;
-      btnCamara.addEventListener("click", async () => {
-        if (streamActiva) {
+
+      function detenerCamaraQr() {
+        if (timerScan) {
           clearInterval(timerScan);
+          timerScan = null;
+        }
+        if (streamActiva) {
           streamActiva.getTracks().forEach(t => t.stop());
           streamActiva = null;
-          videoQr.style.display = "none";
-          btnCamara.textContent = "📷 Escanear QR con Cámara";
+        }
+        videoQr.style.display = "none";
+        btnCamara.textContent = "📷 Escanear QR con Cámara";
+      }
+
+      btnCamara.addEventListener("click", async () => {
+        if (streamActiva) {
+          detenerCamaraQr();
           return;
         }
         if (!("BarcodeDetector" in window)) {
@@ -621,17 +646,23 @@
             try {
               const codes = await detector.detect(videoQr);
               if (codes && codes.length > 0 && codes[0].rawValue) {
-                clearInterval(timerScan);
-                streamActiva.getTracks().forEach(t => t.stop());
-                streamActiva = null;
-                videoQr.style.display = "none";
-                btnCamara.textContent = "📷 Escanear QR con Cámara";
-                aplicarTextoQrLeido(codes[0].rawValue);
+                const valorLeido = codes[0].rawValue;
+                detenerCamaraQr();
+                aplicarTextoQrLeido(valorLeido);
               }
             } catch (_e) {}
           }, 350);
         } catch (_err) {
+          detenerCamaraQr();
           lecturaQrEl.textContent = "No fue posible acceder a la cámara.";
+        }
+      });
+
+      window.addEventListener("pagehide", detenerCamaraQr);
+      window.addEventListener("beforeunload", detenerCamaraQr);
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden && streamActiva) {
+          detenerCamaraQr();
         }
       });
 

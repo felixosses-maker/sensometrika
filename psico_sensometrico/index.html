@@ -757,14 +757,19 @@
   <script>
     const ENDPOINT_MP = '/api/crear-orden-mp';
     const ENDPOINT_CORREO = '/api/enviar-correo';
-    // Opcional: si necesitas un enlace directo de respaldo a Mercado Pago cuando /api/crear-orden-mp no responda, indícalo aquí:
     const URL_MERCADOPAGO_FALLBACK = '';
     const STORAGE_KEY_CUPOS = 'smk_psico_cupos_seleccionados';
     const VALOR_UNITARIO_NETO = 21990;
     const MINIMO_BOLSA = 10;
     let tipoDocumentoSII = 'FACTURA';
     let indiceRutaLogo = 0;
+    let envioOrdenEnCurso = false;
     const RUTAS_LOGO = ['./sensometrika.jpg', '../sensometrika.jpg', '../../sensometrika.jpg'];
+
+    function generarSessionIdUnica() {
+      const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+      return `SESION_PSICO_${Date.now()}_${rand}`;
+    }
 
     function formatearRutChileno(valor) {
       const limpio = String(valor || '').replace(/[^0-9kK]/g, '').toUpperCase().slice(0, 9);
@@ -1051,7 +1056,7 @@
       document.getElementById('valTotalConIva').textContent = `${formatCLP(totalConIva)} CLP`;
 
       const btn = document.getElementById('btnContinuarPago');
-      if (btn && !btn.disabled) {
+      if (btn && !btn.disabled && !envioOrdenEnCurso) {
         btn.textContent = `💳 Ir a Pagar en Mercado Pago (${formatCLP(totalConIva)} IVA Inc.) →`;
       }
     }
@@ -1125,6 +1130,7 @@
             encargado: ordenInfo.encargadoApr,
             cupos: ordenInfo.totalEvaluaciones,
             codigo: ordenInfo.codigoEmpresa,
+            sessionId: ordenInfo.sessionId,
             enlace: urlConsola,
             subject: `Enlace Consola Empresa Habilitado · ${ordenInfo.razonSocial} (${ordenInfo.totalEvaluaciones} cupos)`
           })
@@ -1254,21 +1260,26 @@
         qp.get('collection_status') === 'approved';
 
       const ordenPendiente = JSON.parse(localStorage.getItem('smk_psico_orden_pendiente') || 'null');
-      const sidActual = qp.get('session') || (ordenPendiente && ordenPendiente.sessionId) || '';
+      const sidUrl = qp.get('session') || '';
+      const sidOrden = (ordenPendiente && ordenPendiente.sessionId) || '';
+      const sesionCoincide = !sidUrl || !sidOrden || sidUrl === sidOrden;
+      const sidActual = sidUrl || sidOrden || '';
+
       const habilitadaSesion = sidActual
         ? localStorage.getItem(`smk_psico_consola_habilitada_${sidActual}`) === 'true'
-        : localStorage.getItem('smk_psico_consola_habilitada') === 'true';
+        : false;
 
-      if (validadoQuery && ordenPendiente) {
+      if (validadoQuery && ordenPendiente && sesionCoincide) {
         ordenPendiente.validado = true;
         localStorage.setItem('smk_psico_orden_pendiente', JSON.stringify(ordenPendiente));
         activarConsolaTrasValidacion(ordenPendiente, true);
-      } else if (habilitadaSesion && ordenPendiente && ordenPendiente.validado) {
+      } else if (habilitadaSesion && ordenPendiente && ordenPendiente.validado && sesionCoincide) {
         activarConsolaTrasValidacion(ordenPendiente, false);
       }
     }
 
     async function continuarConBolsaPorCargo() {
+      if (envioOrdenEnCurso) return;
       ocultarAlerta();
       guardarCuposSeleccionados();
 
@@ -1315,7 +1326,7 @@
 
       const codigoEmpresa = `SENSE-B2B-${Math.floor(1000 + Math.random() * 9000)}`;
       const { sessionId: sessionUrl, reeval } = obtenerContextoUrl();
-      const sessionId = sessionUrl || `SESION_PSICO_${Date.now()}`;
+      const sessionId = sessionUrl || generarSessionIdUnica();
       const nombrePlan = `Evaluación Psicosensométrica por Perfil (${totalEvaluaciones} eval.)`;
 
       const datosTributarios = {
@@ -1466,6 +1477,7 @@
       }));
 
       const btn = document.getElementById('btnContinuarPago');
+      envioOrdenEnCurso = true;
       btn.disabled = true;
       btn.textContent = '⏳ ENVIANDO A MERCADO PAGO...';
 
@@ -1496,6 +1508,7 @@
         return;
       }
 
+      envioOrdenEnCurso = false;
       btn.disabled = false;
       btn.textContent = `💳 Ir a Pagar en Mercado Pago (${formatCLP(totalConIva)} IVA Inc.) →`;
       mostrarAlerta(

@@ -8,6 +8,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
   <script src="../../supabase-telemetry.js" defer></script>
+  <script src="../psico-sync-core.js"></script>
   <style>
     :root {
       --bg-color: #060b13;
@@ -495,6 +496,7 @@
 
   <script>
     (function () {
+      const SyncCore = window.SmkPsicoSync || null;
       const logoEl = document.getElementById("logoPalancas");
       const candidatosLogo = [
         "../sensometrika.jpg",
@@ -537,19 +539,24 @@
         const rut = urlParams.get("rut") || usrPsico.rut || localStorage.getItem("sensometrika_rut") || "S/RUT";
         const nombre = urlParams.get("nombre") || usrPsico.nombre || localStorage.getItem("sensometrika_nombre") || "Evaluado";
         const empresa = urlParams.get("empresa") || usrPsico.empresa || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
-        const cleanRut = rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT";
+        const cleanRut = SyncCore && typeof SyncCore.limpiarRut === "function"
+          ? (SyncCore.limpiarRut(rut) || "SRUT")
+          : (rut.replace(/[^0-9Kk]/g, "").toUpperCase() || "SRUT");
 
         const planParam = (urlParams.get("plan") || usrPsico.plan || "").trim();
         const ordenParam = (urlParams.get("orden") || usrPsico.orden || "").trim();
         const blocksParam = (urlParams.get("blocks") || usrPsico.blocks || "").trim();
         const maxModParam = (urlParams.get("max_mod") || usrPsico.max_mod || "").trim();
 
-        const sessionId =
+        const rawSession =
           urlParams.get("session") ||
           usrPsico.session ||
           localStorage.getItem("smk_psicosensometrico_session_activa") ||
           localStorage.getItem("sensometrika_session_activa") ||
           `SESION_PSICO_${cleanRut}`;
+        const sessionId = SyncCore && typeof SyncCore.normalizarSessionId === "function"
+          ? SyncCore.normalizarSessionId(rawSession, cleanRut)
+          : rawSession;
 
         const planScope = sanitizarParteClave(
           [modeEfectivo, planParam, ordenParam, blocksParam, maxModParam].filter(Boolean).join("_") || "DEFAULT"
@@ -873,6 +880,16 @@
         hist.push(payloadMenu);
         localStorage.setItem("sensometrika_historial_palancas", JSON.stringify(hist));
 
+        if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function" && !esFlujoDemo) {
+          SyncCore.guardarEstadoConsolidado({
+            rut,
+            sessionId,
+            runScope,
+            estado: "EN_EJECUCION",
+            modulosEjecutados: [{ id: "palancas", completado: true, timestamp: payloadMenu.fecha }]
+          });
+        }
+
         await enviarTelemetriaSupabase("PALANCAS_BIMANUAL_RONDA", {
           simulacion: payloadModulo.simulacion,
           contactos: payloadModulo.contactos,
@@ -930,6 +947,13 @@
 
       const teclas = { arriba: false, abajo: false, izq: false, der: false };
 
+      function limpiarTeclasDireccion() {
+        teclas.arriba = false;
+        teclas.abajo = false;
+        teclas.izq = false;
+        teclas.der = false;
+      }
+
       let pista = {
         nombre: "Ruta #1",
         puntos: [],
@@ -963,7 +987,7 @@
         pausadoPorDistancia = true;
         clearInterval(intervaloSeg);
         cancelAnimationFrame(rafId);
-        teclas.arriba = teclas.abajo = teclas.izq = teclas.der = false;
+        limpiarTeclasDireccion();
         enviarTelemetriaSupabase("PALANCAS_PAUSA_DISTANCIA", {
           rostro_detectado: rostroDetectado,
           tiempo_restante_s: tiempoRestante,
@@ -1401,11 +1425,19 @@
         if (["ArrowRight", "d", "D"].includes(e.key)) teclas.der = false;
       });
 
-      window.addEventListener("beforeunload", () => {
+      window.addEventListener("blur", limpiarTeclasDireccion);
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) limpiarTeclasDireccion();
+      });
+
+      function limpiarSalidaPalancas() {
         clearInterval(intervaloSeg);
         cancelAnimationFrame(rafId);
         detenerCamara();
-      });
+      }
+
+      window.addEventListener("beforeunload", limpiarSalidaPalancas);
+      window.addEventListener("pagehide", limpiarSalidaPalancas);
 
       configurarRonda();
       if (!sesionCerradaPorInforme && simConsumidas < maxSimulaciones) {

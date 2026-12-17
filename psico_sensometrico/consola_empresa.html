@@ -920,35 +920,46 @@
       }
 
       function buscarInformeLocalPorSesion(sId, folioCand, cRut) {
+        const sidLimpio = String(sId || "").trim();
         if (SyncCore && typeof SyncCore.leerInformeCanonico === "function") {
-          const canon = SyncCore.leerInformeCanonico({ sessionId: sId, folio: folioCand, rut: cRut });
-          if (canon) return canon;
+          const canon = SyncCore.leerInformeCanonico({ sessionId: sidLimpio, folio: folioCand, rut: cRut });
+          if (canon) {
+            const sidCanon = String(canon.sessionId || canon.session || "").trim();
+            if (!sidLimpio || (sidCanon && sesionCoincide(sidCanon, sidLimpio, cRut))) {
+              return canon;
+            }
+          }
         }
 
         const ultimoInf = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
-        if (
-          ultimoInf &&
-          (
-            (sId && sesionCoincide(ultimoInf.sessionId || ultimoInf.session, sId, cRut)) ||
-            (folioCand && ultimoInf.folio === folioCand) ||
-            (cRut && limpiarRut(ultimoInf.rut) === cRut && !sId)
-          )
-        ) {
-          return ultimoInf;
+        if (ultimoInf) {
+          const sidUlt = String(ultimoInf.sessionId || ultimoInf.session || "").trim();
+          const matchPorSesion = Boolean(sidLimpio && sidUlt && sesionCoincide(sidUlt, sidLimpio, cRut));
+          const matchPorFolioSinSes = Boolean(!sidLimpio && folioCand && ultimoInf.folio === folioCand);
+          if (matchPorSesion || matchPorFolioSinSes) {
+            return ultimoInf;
+          }
         }
 
         if (folioCand) {
           const porFolio = parseSafe(localStorage.getItem(`smk_psico_informe_${folioCand}`), null);
-          if (porFolio) return porFolio;
+          if (porFolio) {
+            const sidFolio = String(porFolio.sessionId || porFolio.session || "").trim();
+            if (!sidLimpio || (sidFolio && sesionCoincide(sidFolio, sidLimpio, cRut))) {
+              return porFolio;
+            }
+          }
         }
 
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (!k || k.indexOf("smk_psico_informe_") !== 0) continue;
-          const obj = parseSafe(localStorage.getItem(k), null);
-          if (!obj) continue;
-          if ((sId && sesionCoincide(obj.sessionId || obj.session, sId, cRut)) || (folioCand && obj.folio === folioCand)) {
-            return obj;
+        if (sidLimpio) {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (!k || k.indexOf("smk_psico_informe_") !== 0) continue;
+            const obj = parseSafe(localStorage.getItem(k), null);
+            if (!obj) continue;
+            if (sesionCoincide(obj.sessionId || obj.session, sidLimpio, cRut)) {
+              return obj;
+            }
           }
         }
         return null;
@@ -973,7 +984,14 @@
           });
 
           if (sesAnt) {
-            prefijos.push(`smk_psico_${sesAnt}_`, `smk_psico_sesion_${sesAnt}`, `smk_psico_enviado_${sesAnt}`);
+            prefijos.push(
+              `smk_psico_${sesAnt}_`,
+              `smk_psico_sesion_${sesAnt}`,
+              `smk_psico_enviado_${sesAnt}`,
+              `smk_psico_resultados_${sesAnt}`,
+              `smk_psico_dashboard_resumen_${sesAnt}`,
+              `smk_psico_informe_${sesAnt}`
+            );
           }
 
           Object.keys(localStorage).forEach(function (clave) {
@@ -984,9 +1002,6 @@
               localStorage.removeItem(clave);
             }
           });
-
-          localStorage.removeItem("smk_psico_modulos_rendidos");
-          localStorage.removeItem("smk_psico_ultimo_informe");
         }
 
         function prepararTokenNuevo(rutLimpio) {
@@ -996,7 +1011,6 @@
           const sesionPrevia =
             localStorage.getItem(`sensometrika_psico_active_session_${rutLimpio}`) ||
             localStorage.getItem(`sensometrika_active_session_${rutLimpio}`) ||
-            localStorage.getItem("smk_psico_session") ||
             "";
 
           purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia);
@@ -1009,7 +1023,6 @@
           localStorage.setItem(`smk_psico_ultimo_eval_${rutLimpio}`, token);
           localStorage.setItem(`sensometrika_psico_active_session_${rutLimpio}`, sessionId);
           localStorage.setItem(`sensometrika_active_session_${rutLimpio}`, sessionId);
-          localStorage.setItem("smk_psico_session", sessionId);
 
           return { token: token, sessionId: sessionId };
         }
@@ -1083,7 +1096,9 @@
       }
 
       function construirEstadoConsolidadoPsico() {
-        const guardada = parseSafe(localStorage.getItem(STORAGE_EMPRESA_PSICO), null);
+        const sidUrl = obtenerParamSeguro("session");
+        const porSesionGuardada = sidUrl ? parseSafe(localStorage.getItem(`${STORAGE_EMPRESA_PSICO}_${sidUrl}`), null) : null;
+        const guardada = porSesionGuardada || parseSafe(localStorage.getItem(STORAGE_EMPRESA_PSICO), null);
         const ordenPend = parseSafe(localStorage.getItem("smk_psico_orden_pendiente"), null);
         const empBase = parseSafe(localStorage.getItem("sensometrika_datos_empresa"), {});
 
@@ -1188,6 +1203,7 @@
           });
         });
 
+        const sessionFinal = sidUrl || fuentePrincipal.sessionId || `SESION_PSICO_${Date.now()}`;
         const estadoLimpio = {
           empresa: empresa,
           razonSocial: empresa,
@@ -1198,10 +1214,11 @@
           cargos: cargosConsolidados.length > 0 ? cargosConsolidados : cargosBase,
           comprasLotes: lotes,
           codigo: obtenerParamSeguro("token") || fuentePrincipal.codigo || fuentePrincipal.codigoEmpresa || (lotes[0] && lotes[0].codigoCompra) || "COMPRA_PSICO_ACTIVA",
-          sessionId: obtenerParamSeguro("session") || fuentePrincipal.sessionId || `SESION_PSICO_${Date.now()}`
+          sessionId: sessionFinal
         };
 
         localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(estadoLimpio));
+        localStorage.setItem(`${STORAGE_EMPRESA_PSICO}_${sessionFinal}`, JSON.stringify(estadoLimpio));
         return estadoLimpio;
       }
 
@@ -1546,7 +1563,10 @@
 
         const infLista = parseSafe(localStorage.getItem("smk_psico_informes_empresa"), []);
         const infRegLista = (variantesSesion.length > 0 && Array.isArray(infLista))
-          ? infLista.find(function (x) { return x && variantesSesion.some(function (sk) { return sesionCoincide(x.sessionId || x.session, sk, cRut); }); })
+          ? infLista.find(function (x) {
+              const sidX = String((x && (x.sessionId || x.session)) || "").trim();
+              return Boolean(sidX && variantesSesion.some(function (sk) { return sesionCoincide(sidX, sk, cRut); }));
+            })
           : null;
         const infLocalCanonico = buscarInformeLocalPorSesion(sId, item.ultimoFolio, cRut);
         const infReg = Object.assign({}, infLocalCanonico || {}, infRegLista || {});
@@ -1640,7 +1660,7 @@
             )
           : null;
 
-        const folio = (modulosCount > 0 || informeListo)
+        const folio = informeListo
           ? (
               (infLocalCanonico && infLocalCanonico.folio) ||
               (infReg && infReg.folio) ||
@@ -1650,7 +1670,7 @@
             )
           : null;
 
-        const indicePct = modulosCount > 0
+        const indicePct = informeListo
           ? (
               (infLocalCanonico && typeof infLocalCanonico.aptitudPct === "number")
                 ? infLocalCanonico.aptitudPct
@@ -1818,11 +1838,16 @@
               const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
               const rTok = String(m.token_trabajador || m.token || "").trim();
 
-              const matchSes = Boolean(sId && rSes && sesionCoincide(rSes, sId, cRut));
-              const matchTok = Boolean(tok && rTok && rTok === tok);
-              const matchRutSinSes = Boolean(cRut && fRut === cRut && !rSes && !rTok);
-
-              return matchSes || matchTok || matchRutSinSes;
+              if (sId && rSes) {
+                return sesionCoincide(rSes, sId, cRut);
+              }
+              if (tok && rTok) {
+                return rTok === tok;
+              }
+              if (!sId && !tok && !rSes && !rTok && cRut && fRut === cRut) {
+                return true;
+              }
+              return false;
             });
 
             if (coinciden.length > 0) {
@@ -2101,8 +2126,8 @@
           const det = obtenerDetalleProgresoTrabajadorPsico(item);
           item.estado = det.estado;
           item.informeListo = det.informeListo;
-          if (det.folio) item.ultimoFolio = det.folio;
-          if (det.dictamen) item.ultimoDictamen = det.dictamen;
+          if (det.informeListo && det.folio) item.ultimoFolio = det.folio;
+          if (det.informeListo && det.dictamen) item.ultimoDictamen = det.dictamen;
           detallesPorToken[item.token] = det;
 
           if (det.estado === "EJECUTADO" && det.informeListo) {
@@ -2211,9 +2236,9 @@
 
           const progresoHtml = `
             <div class="resumen-progreso">
-              <span>Módulos: <strong>${det.modulosCount}</strong>${typeof det.indicePct === "number" ? " · Aptitud: <strong>" + det.indicePct + "%</strong>" : ""}</span>
-              ${det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
-              ${det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.informeListo ? "Informe disponible" : "Sin evaluación iniciada") + "</span>"}
+              <span>Módulos: <strong>${det.modulosCount}</strong>${det.informeListo && typeof det.indicePct === "number" ? " · Aptitud: <strong>" + det.indicePct + "%</strong>" : ""}</span>
+              ${det.informeListo && det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
+              ${det.informeListo && det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.modulosCount > 0 ? "En curso" : "Sin evaluación iniciada") + "</span>"}
               ${alertaTexto}
             </div>
           `;
