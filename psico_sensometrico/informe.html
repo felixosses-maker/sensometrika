@@ -1956,8 +1956,6 @@
         ? testData.trazabilidad
         : null;
 
-      // Nueva regla unificada: el riesgo base del test sale de subescalasRiesgo / indicePropensionRiesgo,
-      // y Adecuación = 100 - Riesgo% (evitando contradicciones entre subescalas bajas y adecuaciones críticas).
       const presionPct = typeof subescalasTest?.presionPct === "number"
         ? Math.max(0, Math.min(100, Math.round(subescalasTest.presionPct)))
         : null;
@@ -2588,16 +2586,28 @@
           : "HUELLA DE INTEGRIDAD: NO EMITIDO (SIN TELEMETRÍA / EVALUACIÓN INCOMPLETA)")
         : `HUELLA DE INTEGRIDAD: ${hashHex}`;
 
-      const qrUrl = (SyncCore && typeof SyncCore.construirUrlValidacion === "function")
-        ? SyncCore.construirUrlValidacion({ folio, sessionId, rut })
-        : (() => {
-            const u = new URL("../validar.html", window.location.href);
-            u.search = "";
-            u.searchParams.set("folio", folio);
-            u.searchParams.set("session", sessionId);
-            if (cleanRut) u.searchParams.set("rut", rut);
-            return u.toString();
-          })();
+      const qrUrl = (() => {
+        const baseUrl = (SyncCore && typeof SyncCore.construirUrlValidacion === "function")
+          ? SyncCore.construirUrlValidacion({ folio, sessionId, rut })
+          : (() => {
+              const u = new URL("../validar.html", window.location.href);
+              u.search = "";
+              u.searchParams.set("folio", folio);
+              u.searchParams.set("session", sessionId);
+              if (cleanRut) u.searchParams.set("rut", rut);
+              return u.toString();
+            })();
+        try {
+          const uFinal = new URL(baseUrl, window.location.href);
+          if (folio && !uFinal.searchParams.get("folio")) uFinal.searchParams.set("folio", folio);
+          if (sessionId && !uFinal.searchParams.get("session")) uFinal.searchParams.set("session", sessionId);
+          if (cleanRut && !uFinal.searchParams.get("rut")) uFinal.searchParams.set("rut", rut);
+          if (hashHex) uFinal.searchParams.set("hash", hashHex);
+          return uFinal.toString();
+        } catch (_e) {
+          return baseUrl;
+        }
+      })();
 
       const urlInformeDirecto = (() => {
         const u = new URL("informe.html", window.location.href);
@@ -2826,26 +2836,33 @@
               return;
             }
 
+            const resumenCorreoBloque =
+              `========================================\n` +
+              `RESUMEN EJECUTIVO (LISTO PARA REENVIAR)\n` +
+              `========================================\n` +
+              `• Trabajador / RUT: ${nombre} (${rut})\n` +
+              `• Cargo / Perfil: ${cargo} (${etiquetaPerfilCargo(perfilCargoDetectado)})\n` +
+              `• Empresa / Mandante: ${empresa}\n` +
+              `• Folio / Sesión: ${folio} | ${sessionId}\n` +
+              `• Dictamen: ${estadoResumenCorto} — ${dictamenTexto}\n` +
+              `• Riesgo / Desviación: ${pctRiesgoEvaluacion}% | Aptitud Operativa: ${indiceAptitudEvaluacion}% | Cobertura: ${pctCobertura}%\n` +
+              `• Vigencia: ${vigenciaMeses} meses (${fechasVig.dias} días) — Válido hasta ${fechasVig.fechaVencimientoStr}\n` +
+              `• Sesión y Biometría: ${sesionValidada ? "Validada" : "Pendiente"} | ${biometriaIntegra ? "Biometría cumplida" : "Biometría pendiente"} | HDV: ${hdvAnalisis.resumenCorto}\n` +
+              `• Síntesis: ${resumenEjecutivoTexto}\n` +
+              `• Integridad (Hash): ${hashHex}\n` +
+              `• Enlace Informe: ${urlInformeDirecto}\n` +
+              `• Validación QR: ${qrUrl}\n` +
+              `========================================`;
+
             const claveEnvio = `smk_psico_enviado_correo_${folio}`;
-            const asuntoPsico = `Informe Psicosensométrico ${folio} · ${nombre} (${empresa})`;
+            const asuntoPsico = `[${estadoResumenCorto}] Informe Psicosensométrico ${folio} · ${nombre} (${rut})`;
             const cuerpoPsico =
               `SENSOMETRIKA — Informe Pericial Psicosensométrico\n\n` +
               `Estimado/a Encargado/a,\n\n` +
-              `Se ha generado el Informe Pericial Psicosensométrico:\n` +
-              `- Evaluado: ${nombre}\n` +
-              `- RUT: ${rut}\n` +
-              `- Cargo / Perfil: ${cargo} (${etiquetaPerfilCargo(perfilCargoDetectado)})\n` +
-              `- Empresa: ${empresa}\n` +
-              `- Folio / Sesión: ${folio} / ${sessionId}\n` +
-              `- Sesión validada: ${sesionValidada ? "Sí" : "Pendiente"} · Registro biométrico: ${biometriaIntegra ? "Cumplido" : "Pendiente"}\n` +
-              `- HDV: ${hdvAnalisis.resumenCorto}\n` +
-              `- Vigencia automática: ${vigenciaMeses} meses (${fechasVig.dias} días) · Vence: ${fechasVig.fechaVencimientoStr}\n` +
-              `- Riesgo / Desviación: ${pctRiesgoEvaluacion}% · Aptitud: ${indiceAptitudEvaluacion}% · Cobertura: ${pctCobertura}%\n` +
-              `- Dictamen: ${dictamenTexto}\n` +
-              `- Resumen ejecutivo: ${resumenEjecutivoTexto}\n` +
-              `- Hash: ${hashHex}\n` +
-              `- Enlace informe: ${urlInformeDirecto}\n` +
-              `- Validación QR: ${qrUrl}\n\nSENSOMETRIKA`;
+              `Se ha generado el Informe Pericial Psicosensométrico del trabajador. A continuación se adjunta el resumen ejecutivo listo para lectura rápida o reenvío:\n\n` +
+              `${resumenCorreoBloque}\n\n` +
+              `Nota preventiva: este reporte es de carácter preventivo y de control operacional; no reemplaza evaluación médica ocupacional ni certificación de autoridad.\n\n` +
+              `SENSOMETRIKA`;
 
             const mailtoUrl = `mailto:${encodeURIComponent(correoEncargado)}?subject=${encodeURIComponent(asuntoPsico)}&body=${encodeURIComponent(cuerpoPsico)}`;
 
@@ -2861,14 +2878,20 @@
                   nombreTrabajador: nombre,
                   rutTrabajador: rut,
                   cargo,
+                  perfilCargo: perfilCargoDetectado,
                   empresa,
                   sessionId,
                   folio,
+                  estadoResumen: estadoResumenCorto,
                   dictamen: dictamenTexto,
                   resumenEjecutivo: resumenEjecutivoTexto,
+                  resumenEjecutivoCorreo: resumenCorreoBloque,
                   pctAptitudFinal: indiceAptitudEvaluacion,
                   pctRiesgoFinal: pctRiesgoEvaluacion,
+                  pctCobertura,
+                  vigenciaMeses,
                   fechaVencimiento: fechasVig.fechaVencimientoStr,
+                  hashIntegridad: hashHex,
                   enlace: urlInformeDirecto,
                   linkInforme: urlInformeDirecto,
                   enlaceInforme: urlInformeDirecto,
