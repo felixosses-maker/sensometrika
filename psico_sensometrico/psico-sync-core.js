@@ -75,6 +75,18 @@
     return s;
   }
 
+  function variantesSessionId(rawSession, rut) {
+    const base = normalizarSessionId(rawSession, rut);
+    const original = String(rawSession || "").trim();
+    const set = new Set([base, original].filter(Boolean));
+    if (base.startsWith("SESION_PSICO_")) {
+      const sufijo = base.slice("SESION_PSICO_".length);
+      set.add(`SESION_B2B_${sufijo}`);
+      set.add(`SESION_PRO_${sufijo}`);
+    }
+    return Array.from(set);
+  }
+
   function claveEstadoTrabajador(rut, sessionId, runScope = "") {
     const cRut = limpiarRut(rut) || "SINRUT";
     const sId = normalizarSessionId(sessionId, cRut);
@@ -462,8 +474,10 @@
     }
 
     if (sId) {
-      const porSesion = parseJsonSafe(localStorage.getItem(claveCanonSesion(sId)), null);
-      if (porSesion && typeof porSesion === "object") return { ...porSesion };
+      for (const vSid of variantesSessionId(sId, cRut)) {
+        const porSesion = parseJsonSafe(localStorage.getItem(claveCanonSesion(vSid)), null);
+        if (porSesion && typeof porSesion === "object") return { ...porSesion };
+      }
     }
 
     const ultimo = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.ULTIMO_INFORME), null);
@@ -482,8 +496,8 @@
   function obtenerClienteSupabase() {
     if (!window.supabase || typeof window.supabase.createClient !== "function") return null;
     const cfg = window.SMK_SUPABASE_CONFIG || window.__SMK_SUPABASE__ || null;
-    const url = cfg?.url || window.SUPABASE_URL || "";
-    const key = cfg?.anonKey || cfg?.key || window.SUPABASE_ANON_KEY || "";
+    const url = cfg?.url || window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ || "";
+    const key = cfg?.anonKey || cfg?.key || window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ || "";
     if (!url || !key) return null;
     if (!window.__smkPsicoSbClient) {
       window.__smkPsicoSbClient = window.supabase.createClient(url, key);
@@ -527,30 +541,53 @@
 
   async function consultarInformeRemoto({ sessionId = "", folio = "", rut = "" } = {}) {
     const sb = obtenerClienteSupabase();
+    const cRut = limpiarRut(rut);
     const folioLimpio = String(folio || "").trim();
-    const sId = sessionId ? normalizarSessionId(sessionId, limpiarRut(rut)) : "";
-    if (!sb || (!folioLimpio && !sId)) return null;
+    const variantes = sessionId ? variantesSessionId(sessionId, cRut) : [];
+    if (!sb || (!folioLimpio && !variantes.length && !cRut)) return null;
 
     try {
-      let query = sb.from("certificados_folios").select("payload_json, folio, session_id").limit(1);
+      let rows = [];
       if (folioLimpio) {
-        query = query.eq("folio", folioLimpio);
-      } else {
-        query = query.eq("session_id", sId).order("updated_at", { ascending: false });
+        const { data, error } = await sb
+          .from("certificados_folios")
+          .select("payload_json, folio, session_id")
+          .eq("folio", folioLimpio)
+          .limit(1);
+        if (!error && Array.isArray(data)) rows = data;
       }
-      const { data, error } = await query;
-      if (error || !Array.isArray(data) || !data.length) return null;
-      const row = data[0];
-      const canon = row.payload_json && typeof row.payload_json === "object"
-        ? {
-            ...row.payload_json,
-            folio: row.payload_json.folio || row.folio,
-            sessionId: row.payload_json.sessionId || row.session_id
-          }
-        : null;
-      if (canon) {
-        guardarInformeCanonico(canon);
+
+      if (!rows.length && variantes.length) {
+        const { data, error } = await sb
+          .from("certificados_folios")
+          .select("payload_json, folio, session_id")
+          .in("session_id", variantes)
+          .order("updated_at", { ascending: false })
+          .limit(1);
+        if (!error && Array.isArray(data)) rows = data;
       }
+
+      if (!rows.length && cRut) {
+        const { data, error } = await sb
+          .from("certificados_folios")
+          .select("payload_json, folio, session_id")
+          .eq("rut_limpio", cRut)
+          .order("updated_at", { ascending: false })
+          .limit(1);
+        if (!error && Array.isArray(data)) rows = data;
+      }
+
+      if (!rows.length) return null;
+      const row = rows[0];
+      const rawPayload = parseJsonSafe(row.payload_json, null);
+      if (!rawPayload || typeof rawPayload !== "object") return null;
+
+      const canon = {
+        ...rawPayload,
+        folio: rawPayload.folio || row.folio,
+        sessionId: rawPayload.sessionId || row.session_id
+      };
+      guardarInformeCanonico(canon);
       return canon;
     } catch (_e) {
       return null;
@@ -659,6 +696,7 @@
     limpiarRut,
     formatearRutChileno,
     normalizarSessionId,
+    variantesSessionId,
     claveEstadoTrabajador,
     claveHdvTrabajador,
     claveInformeFolio,
