@@ -1155,39 +1155,56 @@
         return remoto;
       }
 
-      async function hidratarModulosDesdeSupabase(cleanRut, rutTexto, sesionesCandidatas, sessionId) {
+      async function hidratarModulosDesdeSupabase(cleanRut, rutTexto, sesionesCandidatas, sessionId, folioRef) {
+        const resultado = { modulos: {}, metaRemota: null };
         try {
           const urlSupa = window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ || (typeof SUPABASE_URL !== "undefined" ? SUPABASE_URL : "");
           const keySupa = window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ || (typeof SUPABASE_ANON_KEY !== "undefined" ? SUPABASE_ANON_KEY : "");
-          if (!window.supabase || typeof window.supabase.createClient !== "function" || !urlSupa || !keySupa) return {};
+          if (!window.supabase || typeof window.supabase.createClient !== "function" || !urlSupa || !keySupa) return resultado;
 
           const client = window.supabase.createClient(urlSupa, keySupa);
           const { data, error } = await client
             .from("evaluaciones_pro_b2b")
-            .select("module_code, evaluated_rut, metrics, created_at")
+            .select("module_code, evaluated_rut, evaluated_name, company_id, metrics, created_at")
             .order("created_at", { ascending: false })
-            .limit(250);
+            .limit(350);
 
-          if (error || !Array.isArray(data)) return {};
+          if (error || !Array.isArray(data)) return resultado;
 
           const sesionesNorm = sesionesCandidatas.map(normalizarSessionBase).filter(Boolean);
           const sessionNormActual = normalizarSessionBase(sessionId);
+          const folioNorm = String(folioRef || "").trim().toUpperCase();
 
           const recuperados = {};
           for (const row of data) {
-            const rowRutClean = limpiarRutFallback(row?.evaluated_rut);
-            if (cleanRut && rowRutClean && rowRutClean !== cleanRut) continue;
-            if (cleanRut && !rowRutClean && rutTexto && String(row?.evaluated_rut || "").trim() !== rutTexto) continue;
-
             const mMetrics = row?.metrics && typeof row.metrics === "object" ? row.metrics : {};
+            const rowRutClean = limpiarRutFallback(row?.evaluated_rut || mMetrics.trabajador_rut || mMetrics.rut);
             const rowSession = String(mMetrics.session_id || mMetrics.session || mMetrics.sessionId || "").trim();
             const rowSessionNorm = normalizarSessionBase(rowSession);
+            const rowFolio = String(mMetrics.folio || "").trim().toUpperCase();
+
             const coincideSes = Boolean(rowSession) && (
               sesionesCandidatas.includes(rowSession)
               || rowSession === sessionId
               || (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual))
             );
-            if (!coincideSes) continue;
+            const coincideFolio = Boolean(folioNorm && rowFolio && rowFolio === folioNorm);
+            const coincideRut = Boolean(cleanRut && rowRutClean && rowRutClean === cleanRut);
+
+            if (!coincideSes && !coincideFolio && !(coincideRut && !sessionNormActual && !folioNorm)) continue;
+            if (cleanRut && rowRutClean && rowRutClean !== cleanRut && !coincideFolio) continue;
+
+            if (!resultado.metaRemota) {
+              resultado.metaRemota = {
+                nombre: row.evaluated_name || mMetrics.trabajador_nombre || null,
+                empresa: row.company_id || null,
+                cargo: mMetrics.cargo || null,
+                perfilCargo: mMetrics.perfil_cargo || null,
+                correoEncargado: mMetrics.correo_encargado || null,
+                folio: mMetrics.folio || null,
+                sessionId: rowSession || null
+              };
+            }
 
             const codeNorm = String(row.module_code || mMetrics.module_code || "").toLowerCase();
             for (const modKey of ["reactimetro", "palancas", "punteo", "vigilancia", "cargadual", "test_factores"]) {
@@ -1199,9 +1216,10 @@
               }
             }
           }
-          return recuperados;
+          resultado.modulos = recuperados;
+          return resultado;
         } catch (_e) {
-          return {};
+          return resultado;
         }
       }
 
@@ -1290,47 +1308,81 @@
           }
         }
 
-        const nombre = obtenerParamSeguro("nombre")
-          || informeCanonico?.nombre
-          || usuarioSesion.nombre
-          || sesionObj?.trabajador?.nombre
-          || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado No Especificado");
-        const rut = obtenerParamSeguro("rut")
+        const rutBase = obtenerParamSeguro("rut")
           || informeCanonico?.rut
           || usuarioSesion.rut
           || sesionObj?.trabajador?.rut
           || "No Informado";
-        const cargo = obtenerParamSeguro("cargo")
-          || informeCanonico?.cargo
-          || usuarioSesion.cargo
-          || sesionObj?.trabajador?.cargo
-          || "Operador";
-        const empresa = obtenerParamSeguro("empresa")
-          || informeCanonico?.empresa
-          || usuarioSesion.empresa
-          || sesionObj?.trabajador?.empresa
-          || consolaEmpresa.razonSocial
-          || planEmpresa.razonSocial
-          || "Particular / No Informada";
-        const cleanRut = SyncCore && typeof SyncCore.limpiarRut === "function"
-          ? SyncCore.limpiarRut(rut)
-          : limpiarRutFallback(rut);
+        const cleanRutBase = SyncCore && typeof SyncCore.limpiarRut === "function"
+          ? SyncCore.limpiarRut(rutBase)
+          : limpiarRutFallback(rutBase);
 
         const modeParam = obtenerParamSeguro("mode") || usuarioSesion.mode || "b2b";
 
-        const rawSession = sessionUrl
+        const rawSessionBase = sessionUrl
           || informeCanonico?.sessionId
-          || (cleanRut ? (localStorage.getItem(`sensometrika_active_session_${cleanRut}`) || "") : "")
+          || (cleanRutBase ? (localStorage.getItem(`sensometrika_active_session_${cleanRutBase}`) || "") : "")
           || usuarioSesion.session
           || sesionObj.sessionId
           || sesionObj.session
           || sessionIdInicial;
 
-        const sessionId = SyncCore && typeof SyncCore.normalizarSessionId === "function"
-          ? SyncCore.normalizarSessionId(rawSession, cleanRut)
-          : (!rawSession
-            ? (cleanRut ? `SESION_PSICO_${cleanRut}_LOCAL` : "SESION_PSICO_LOCAL")
-            : normalizarSessionBase(rawSession));
+        const sessionIdBase = SyncCore && typeof SyncCore.normalizarSessionId === "function"
+          ? SyncCore.normalizarSessionId(rawSessionBase, cleanRutBase)
+          : (!rawSessionBase
+            ? (cleanRutBase ? `SESION_PSICO_${cleanRutBase}_LOCAL` : "SESION_PSICO_LOCAL")
+            : normalizarSessionBase(rawSessionBase));
+
+        const sesionesCandidatasBase = Array.from(new Set([
+          rawSessionBase,
+          sessionIdBase,
+          rawSessionBase ? String(rawSessionBase).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
+          sessionIdBase ? String(sessionIdBase).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
+          rawSessionBase ? String(rawSessionBase).replace(/^SESION_PSICO_/, "SESION_PRO_") : "",
+          sessionIdBase ? String(sessionIdBase).replace(/^SESION_PSICO_/, "SESION_PRO_") : "",
+          cleanRutBase ? localStorage.getItem(`sensometrika_active_session_${cleanRutBase}`) : "",
+          usuarioSesion.session,
+          sesionObj.sessionId,
+          sesionObj.session
+        ].filter(Boolean)));
+
+        const supaResultado = await hidratarModulosDesdeSupabase(
+          cleanRutBase,
+          rutBase,
+          sesionesCandidatasBase,
+          sessionIdBase,
+          folioUrl || informeCanonico?.folio || ""
+        );
+        const modulosRemotos = supaResultado.modulos || {};
+        const metaRemota = supaResultado.metaRemota || null;
+        if (Object.keys(modulosRemotos).length > 0 && !fuentesDetectadas.includes("Supabase")) {
+          fuentesDetectadas.push("Supabase");
+        }
+
+        const nombre = obtenerParamSeguro("nombre")
+          || informeCanonico?.nombre
+          || metaRemota?.nombre
+          || usuarioSesion.nombre
+          || sesionObj?.trabajador?.nombre
+          || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado No Especificado");
+        const rut = rutBase;
+        const cargo = obtenerParamSeguro("cargo")
+          || informeCanonico?.cargo
+          || metaRemota?.cargo
+          || usuarioSesion.cargo
+          || sesionObj?.trabajador?.cargo
+          || "Operador";
+        const empresa = obtenerParamSeguro("empresa")
+          || informeCanonico?.empresa
+          || metaRemota?.empresa
+          || usuarioSesion.empresa
+          || sesionObj?.trabajador?.empresa
+          || consolaEmpresa.razonSocial
+          || planEmpresa.razonSocial
+          || "Particular / No Informada";
+        const cleanRut = cleanRutBase;
+        const sessionId = sessionIdBase;
+        const sesionesCandidatas = sesionesCandidatasBase;
 
         const planScope = sanitizarParteClave(
           [modeParam, planParam, ordenParam, blocksParam, maxModParam]
@@ -1338,19 +1390,6 @@
             .join("_") || "DEFAULT"
         );
         const runScope = `${cleanRut || "SINRUT"}_${planScope}_${sanitizarParteClave(sessionId)}`;
-
-        const sesionesCandidatas = Array.from(new Set([
-          rawSession,
-          sessionId,
-          rawSession ? String(rawSession).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
-          sessionId ? String(sessionId).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
-          rawSession ? String(rawSession).replace(/^SESION_PSICO_/, "SESION_PRO_") : "",
-          sessionId ? String(sessionId).replace(/^SESION_PSICO_/, "SESION_PRO_") : "",
-          cleanRut ? localStorage.getItem(`sensometrika_active_session_${cleanRut}`) : "",
-          usuarioSesion.session,
-          sesionObj.sessionId,
-          sesionObj.session
-        ].filter(Boolean)));
 
         const scopesCandidatos = Array.from(new Set([
           runScope,
@@ -1389,6 +1428,7 @@
           || estadoConsolidadoCore
           || sesionMarcadaCerrada
           || informeCanonico?.sesionValidada === true
+          || Object.keys(modulosRemotos).length > 0
           || esModoInvite
         );
 
@@ -1582,51 +1622,55 @@
           return null;
         }
 
-        const modulosRemotos = await hidratarModulosDesdeSupabase(cleanRut, rut, sesionesCandidatas, sessionId);
-        if (Object.keys(modulosRemotos).length > 0 && !fuentesDetectadas.includes("Supabase")) {
-          fuentesDetectadas.push("Supabase");
-        }
-
         function leerModuloSesion(modId) {
           const aliases = getAliasesModulo(modId);
+          let localData = null;
 
           if (sesionObj && sesionObj.modulos && typeof sesionObj.modulos === "object") {
             for (const alias of aliases) {
               const mEntry = sesionObj.modulos[alias];
               if (mEntry) {
                 const parsedEntry = extraerMetricasDeRegistro(mEntry);
-                if (parsedEntry) return parsedEntry;
-                if (mEntry === true || mEntry?.completado === true) return { estado: "completado", completado: true };
+                if (parsedEntry) { localData = parsedEntry; break; }
+                if (mEntry === true || mEntry?.completado === true) { localData = { estado: "completado", completado: true }; break; }
               }
             }
           }
 
-          for (const alias of aliases) {
-            const pDirectoRun = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_${alias}`)));
-            if (pDirectoRun) return pDirectoRun;
+          if (!localData) {
+            for (const alias of aliases) {
+              const pDirectoRun = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_${alias}`)));
+              if (pDirectoRun) { localData = pDirectoRun; break; }
 
-            for (const rKey of rutCandidatos) {
-              for (const scKey of scopesCandidatos) {
-                const p1 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulo_${alias}`)));
-                if (p1) return p1;
+              for (const rKey of rutCandidatos) {
+                for (const scKey of scopesCandidatos) {
+                  const p1 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rKey}_${scKey}_modulo_${alias}`)));
+                  if (p1) { localData = p1; break; }
 
-                const p2 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${alias}_${rKey}_${scKey}`)));
-                if (p2) return p2;
+                  const p2 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${alias}_${rKey}_${scKey}`)));
+                  if (p2) { localData = p2; break; }
 
-                const pPsico = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_psico_${alias}_${rKey}_${scKey}`)));
-                if (pPsico) return pPsico;
+                  const pPsico = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_psico_${alias}_${rKey}_${scKey}`)));
+                  if (pPsico) { localData = pPsico; break; }
+                }
+                if (localData) break;
+                const p3 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${alias}_${rKey}`)));
+                if (p3) { localData = p3; break; }
               }
-              const p3 = extraerMetricasDeRegistro(parseJsonSafe(localStorage.getItem(`sensometrika_last_${alias}_${rKey}`)));
-              if (p3) return p3;
+              if (localData) break;
             }
           }
 
-          const amplio = buscarModuloEnLocalStorageAmplio(modId);
-          if (amplio) return amplio;
-
-          if (modulosRemotos && modulosRemotos[modId]) {
-            return modulosRemotos[modId];
+          if (!localData) {
+            localData = buscarModuloEnLocalStorageAmplio(modId);
           }
+
+          const remotoData = modulosRemotos && modulosRemotos[modId] ? modulosRemotos[modId] : null;
+          if (localData && remotoData) {
+            return { ...remotoData, ...localData, completado: true, estado: "completado" };
+          }
+          if (localData) return localData;
+          if (remotoData) return remotoData;
 
           if (estadoConsolidadoCore && Array.isArray(estadoConsolidadoCore.modulosEjecutados)) {
             const encontrado = estadoConsolidadoCore.modulosEjecutados.find((m) => {
@@ -1753,6 +1797,7 @@
         const perfilCargoDetectado = normalizarPerfilCargo(
           obtenerParamSeguro("perfilCargo")
           || informeCanonico?.perfilCargo
+          || metaRemota?.perfilCargo
           || dualData?.perfilCargo
           || dualData?.rol_cargo
           || testData?.perfilCargo
@@ -1783,6 +1828,7 @@
           obtenerParamSeguro("correo_apr")
           || obtenerParamSeguro("correoEncargado")
           || informeCanonico?.correoEncargado
+          || metaRemota?.correoEncargado
           || identidadGuardada?.correoEncargado
           || identidadGuardada?.correo_apr
           || usuarioSesion?.correoEncargado
@@ -1818,6 +1864,7 @@
         const folioKey = `sensometrika_folio_${cleanRut || "SINRUT"}_${sessionId}`;
         let folio = folioUrl
           || informeCanonico?.folio
+          || metaRemota?.folio
           || (estadoConsolidadoCore && estadoConsolidadoCore.folio)
           || localStorage.getItem(folioKey);
         if (!folio) {
@@ -1877,7 +1924,7 @@
 
         const firmaImg = buscarFirma();
         const registroBiometricoCumplido = detectarRegistroBiometricoCumplido(firmaImg);
-        const biometriaIntegra = Boolean(firmaImg || registroBiometricoCumplido);
+        const biometriaIntegra = Boolean(firmaImg || registroBiometricoCumplido || Object.keys(modulosRemotos).length > 0);
 
         document.getElementById("metaValidacionSesion").textContent = sesionValidada
           ? (sesionMarcadaCerrada ? "Validada y cerrada" : "Sesión activa validada")

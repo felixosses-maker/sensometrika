@@ -43,7 +43,7 @@
 
     .page-wrapper {
       width: 100%;
-      max-width: 1080px;
+      max-width: 1120px;
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -506,7 +506,7 @@
       width: 100%;
       border-collapse: collapse;
       font-size: 0.72rem;
-      min-width: 820px;
+      min-width: 880px;
     }
 
     th {
@@ -543,6 +543,19 @@
     .resumen-alerta {
       color: #fbbf24;
       font-weight: 700;
+    }
+
+    .origen-tag {
+      display: inline-block;
+      margin-top: 2px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 0.56rem;
+      font-weight: 800;
+      background: rgba(56, 189, 248, 0.12);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      width: fit-content;
     }
 
     .badge-estado {
@@ -621,6 +634,13 @@
       font-weight: 800;
     }
 
+    .btn-mini.metricas {
+      background: rgba(229, 179, 36, 0.14);
+      border-color: var(--accent-gold);
+      color: #fde68a;
+      font-weight: 800;
+    }
+
     .actions-cell {
       display: flex;
       gap: 4px;
@@ -656,6 +676,12 @@
       box-shadow: 0 20px 44px rgba(0, 0, 0, 0.75);
     }
 
+    .modal-panel.wide {
+      max-width: 780px;
+      max-height: 86vh;
+      overflow-y: auto;
+    }
+
     .modal-panel h3 {
       font-size: 0.94rem;
       color: var(--accent-sky);
@@ -665,6 +691,33 @@
       font-size: 0.78rem;
       line-height: 1.45;
       color: var(--text-secondary);
+    }
+
+    .metrics-kv-table {
+      width: 100%;
+      min-width: 0;
+      border-collapse: collapse;
+      font-size: 0.70rem;
+    }
+
+    .metrics-kv-table th,
+    .metrics-kv-table td {
+      padding: 6px 8px;
+      border: 1px solid #15263e;
+      word-break: break-word;
+    }
+
+    .metrics-json-box {
+      background: #040913;
+      border: 1px solid #1d3250;
+      border-radius: 8px;
+      padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.66rem;
+      color: #bae6fd;
+      white-space: pre-wrap;
+      max-height: 220px;
+      overflow-y: auto;
     }
 
     .footer-note {
@@ -822,7 +875,7 @@
   </div>
 
   <div class="modal-backdrop" id="modalConsolaPsico">
-    <div class="modal-panel">
+    <div class="modal-panel" id="modalPanelPsico">
       <h3 id="modalTituloPsico">Notificación Sensometrika</h3>
       <p id="modalCuerpoPsico"></p>
       <button type="button" class="btn-emitir-principal" id="btnCerrarModalPsico">Aceptar</button>
@@ -1032,6 +1085,59 @@
         return null;
       }
 
+      function aplanarMetricas(obj, prefijo, salida) {
+        const out = salida || {};
+        if (!obj || typeof obj !== "object") return out;
+        Object.keys(obj).forEach(function (k) {
+          const val = obj[k];
+          const clave = prefijo ? `${prefijo}.${k}` : k;
+          if (val === null || val === undefined) return;
+          if (typeof val === "object" && !Array.isArray(val)) {
+            if (Object.keys(val).length <= 15 && prefijo.split(".").length < 2) {
+              aplanarMetricas(val, clave, out);
+            } else {
+              out[clave] = JSON.stringify(val);
+            }
+          } else if (Array.isArray(val)) {
+            out[clave] = val.length ? val.join(", ") : "[]";
+          } else {
+            out[clave] = String(val);
+          }
+        });
+        return out;
+      }
+
+      function espejarInformeRemotoEnLocal(item, remoto, metricsConsolidado) {
+        if (!item || !remoto || !metricsConsolidado) return;
+        const folio = remoto.folio || item.ultimoFolio || `INF-${item.token}`;
+        const snapshot = {
+          folio: folio,
+          sessionId: item.sessionId,
+          rut: item.rut,
+          nombre: item.nombre,
+          cargo: item.cargo,
+          empresa: empresaDataPsico.empresa,
+          informeListo: true,
+          estado: remoto.dictamen || "REGISTRADO",
+          dictamen: remoto.dictamen || "REGISTRADO",
+          aptitudPct: remoto.indicePct,
+          riesgoPct: remoto.riesgoPct,
+          coberturaPct: remoto.coberturaPct,
+          resumenEjecutivo: remoto.resumenEjecutivo || "",
+          modulosCompletados: Array.from(remoto.modulosSet || []),
+          metrics: metricsConsolidado,
+          origen: "SUPABASE_REMOTO",
+          sincronizadoEn: new Date().toISOString()
+        };
+        try {
+          localStorage.setItem(`smk_psico_informe_${folio}`, JSON.stringify(snapshot));
+          const actualUltimo = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
+          if (!actualUltimo || sesionCoincide(actualUltimo.sessionId || actualUltimo.session, item.sessionId, limpiarRut(item.rut))) {
+            localStorage.setItem("smk_psico_ultimo_informe", JSON.stringify(snapshot));
+          }
+        } catch (_e) {}
+      }
+
       const ConsolaPsicoTokenEngine = (function () {
         function purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia) {
           const sesAnt = String(sesionPrevia || "").trim();
@@ -1114,15 +1220,18 @@
       })();
 
       const modalConsola = document.getElementById("modalConsolaPsico");
+      const modalPanel = document.getElementById("modalPanelPsico");
       const modalTitulo = document.getElementById("modalTituloPsico");
       const modalCuerpo = document.getElementById("modalCuerpoPsico");
       document.getElementById("btnCerrarModalPsico").addEventListener("click", function () {
         modalConsola.classList.remove("open");
+        modalPanel.classList.remove("wide");
       });
 
-      function mostrarModalPsico(titulo, mensajeHtml) {
+      function mostrarModalPsico(titulo, mensajeHtml, esAmplio) {
         modalTitulo.textContent = titulo;
         modalCuerpo.innerHTML = mensajeHtml;
+        modalPanel.classList.toggle("wide", Boolean(esAmplio));
         modalConsola.classList.add("open");
       }
 
@@ -1490,7 +1599,12 @@
 
       function construirLinkInformePsico(item, det) {
         const base = obtenerBaseUrlCarpeta();
-        const infLocal = buscarInformeLocalPorSesion(item.sessionId, (det && det.folio) || item.ultimoFolio, limpiarRut(item.rut));
+        const cRut = limpiarRut(item.rut);
+        const infLocal = buscarInformeLocalPorSesion(
+          item.sessionId,
+          (det && det.folio) || item.ultimoFolio,
+          cRut
+        );
         const folioFinal = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || "";
         const params = new URLSearchParams({
           env: "psicosensometrico",
@@ -1508,7 +1622,7 @@
           correo_apr: empresaDataPsico.correoApr || ""
         });
         if (folioFinal) params.set("folio", folioFinal);
-        if (det && (det.sesionCerrada || det.informeListo)) {
+        if (det && det.informeListo && det.sesionCerrada) {
           params.set("cerrada", "1");
           params.set("postInforme", "1");
         }
@@ -1702,7 +1816,7 @@
             sesionCerrada ||
             (infReg && (infReg.informeDisponible === true || infReg.enviadoEncargado === true || infReg.informeListo === true)) ||
             (sesionGuardada && (sesionGuardada.estado === "EJECUTADO" || sesionGuardada.informeEmitido)) ||
-            (remoto && (remoto.dictamen || remoto.folio || remoto.sesionCerrada))
+            (remoto && (remoto.dictamen || remoto.folio || remoto.sesionCerrada || remoto.consolidadoEncontrado))
           ))
         );
 
@@ -1766,6 +1880,16 @@
           )
         );
 
+        const origen = remoto && infLocalCoincide
+          ? "SUPABASE + LOCAL"
+          : (remoto ? "SUPABASE ÍNTEGRO" : (infLocalCoincide ? "LOCAL" : "SIN INFORME"));
+
+        const metricsCompletas = Object.assign(
+          {},
+          (infLocalCoincide && infLocalCoincide.metrics) || {},
+          (remoto && remoto.metricsConsolidado) || {}
+        );
+
         return {
           estado: estado,
           modulosCount: modulosCount,
@@ -1777,8 +1901,45 @@
           resumenEjecutivo: (remoto && remoto.resumenEjecutivo) || (infLocalCoincide && infLocalCoincide.resumenEjecutivo) || "",
           informeListo: informeListo,
           alertaConsistencia: alertaConsistencia,
-          sesionCerrada: sesionCerrada
+          sesionCerrada: sesionCerrada,
+          origen: origen,
+          metricsCompletas: metricsCompletas,
+          modulosRemotos: remoto ? (remoto.modulosDetalle || []) : []
         };
+      }
+
+      function abrirModalMetricasIntegras(item, det) {
+        const plano = aplanarMetricas(det.metricsCompletas || {}, "", {});
+        const entradas = Object.entries(plano);
+        const filasHtml = entradas.length
+          ? entradas.map(function (pair) {
+              return `<tr><td style="color:#7dd3fc;font-weight:700;">${escaparHtml(pair[0])}</td><td>${escaparHtml(pair[1])}</td></tr>`;
+            }).join("")
+          : `<tr><td colspan="2" style="color:#94a3b8;">Sin métricas detalladas adicionales registradas.</td></tr>`;
+
+        const urlInforme = construirLinkInformePsico(item, det);
+        const html = `
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+            <span class="compra-pill">Origen: <strong>${escaparHtml(det.origen || "LOCAL")}</strong></span>
+            <span class="compra-pill">Folio: <strong>${escaparHtml(det.folio || "--")}</strong></span>
+            <span class="compra-pill">Dictamen: <strong>${escaparHtml(det.dictamen || "--")}</strong></span>
+            <span class="compra-pill">Aptitud: <strong>${esNumeroFinito(det.indicePct) ? det.indicePct + "%" : "--"}</strong></span>
+            <span class="compra-pill">Riesgo: <strong>${esNumeroFinito(det.riesgoPct) ? det.riesgoPct + "%" : "--"}</strong></span>
+            <span class="compra-pill">Cobertura: <strong>${esNumeroFinito(det.coberturaPct) ? det.coberturaPct + "%" : "--"}</strong></span>
+          </div>
+          <div style="margin-bottom:10px;">
+            <a href="${escaparHtml(urlInforme)}" target="_blank" rel="noopener noreferrer" class="btn-mini informe">📄 Abrir Informe Completo</a>
+          </div>
+          <table class="metrics-kv-table">
+            <thead>
+              <tr><th>Métrica / Campo</th><th>Valor Guardado</th></tr>
+            </thead>
+            <tbody>${filasHtml}</tbody>
+          </table>
+          <div style="margin-top:10px;font-size:0.64rem;font-weight:800;color:#38bdf8;">JSON Íntegro Guardado:</div>
+          <div class="metrics-json-box">${escaparHtml(JSON.stringify(det.metricsCompletas || {}, null, 2))}</div>
+        `;
+        mostrarModalPsico(`Métricas Íntegras · ${item.nombre} (${item.rut})`, html, true);
       }
 
       async function esperarClienteSupabase(maxIntentos) {
@@ -1899,7 +2060,7 @@
             .from("evaluaciones_pro_b2b")
             .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
             .order("id", { ascending: false })
-            .limit(450);
+            .limit(600);
 
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
@@ -1936,6 +2097,7 @@
 
             if (coinciden.length > 0) {
               const modulosDetectados = new Set();
+              const modulosDetalle = [];
               let dictamen = null;
               let folio = null;
               let indicePct = null;
@@ -1946,8 +2108,8 @@
               let alertaConsistencia = false;
               let sesionCerrada = false;
               let consolidadoEncontrado = false;
+              let metricsConsolidado = {};
 
-              // Las filas ya vienen ordenadas por id DESC (más reciente primero)
               coinciden.forEach(function (f) {
                 const modCode = String(f.module_code || "").toUpperCase();
                 const m = f.metrics || {};
@@ -1971,6 +2133,8 @@
                 if (modCode.indexOf("PUNTEO") !== -1) modulosDetectados.add("punteo");
                 if (modCode.indexOf("VIGILANCIA") !== -1 || modCode.indexOf("FATIGA") !== -1) modulosDetectados.add("vigilancia");
                 if (modCode.indexOf("DUAL") !== -1 || modCode.indexOf("COGNIT") !== -1) modulosDetectados.add("carga_dual");
+
+                modulosDetalle.push({ module_code: modCode, created_at: f.created_at, metrics: m });
 
                 const esConsolidado = (
                   modCode.indexOf("INFORME_PERICIAL_CONSOLIDADO") !== -1 ||
@@ -1997,7 +2161,10 @@
                     if (indVal !== null) indicePct = indVal;
                     if (rieVal !== null) riesgoPct = rieVal;
                     if (cobVal !== null) coberturaPct = cobVal;
+                    metricsConsolidado = Object.assign({}, metricsConsolidado, m);
                     consolidadoEncontrado = true;
+                  } else {
+                    metricsConsolidado = Object.assign({}, m, metricsConsolidado);
                   }
                 }
               });
@@ -2008,6 +2175,8 @@
 
               const payloadRemoto = {
                 modulosCount: modulosDetectados.size,
+                modulosSet: modulosDetectados,
+                modulosDetalle: modulosDetalle,
                 dictamen: dictamen,
                 folio: folio,
                 indicePct: indicePct,
@@ -2017,8 +2186,14 @@
                 verificadoRemoto: verificadoRemoto,
                 eventosCount: coinciden.length,
                 alertaConsistencia: alertaConsistencia,
-                sesionCerrada: sesionCerrada
+                sesionCerrada: sesionCerrada,
+                consolidadoEncontrado: consolidadoEncontrado,
+                metricsConsolidado: metricsConsolidado
               };
+
+              if (consolidadoEncontrado || sesionCerrada) {
+                espejarInformeRemotoEnLocal(item, payloadRemoto, metricsConsolidado);
+              }
 
               mapa[claveTrabajadorPsico(item.rut, sId)] = payloadRemoto;
               if (sId) {
@@ -2196,12 +2371,12 @@
       function copiarTextoPsico(texto, tituloModal, cuerpoModal) {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(texto).then(function () {
-            mostrarModalPsico(tituloModal, cuerpoModal);
+            mostrarModalPsico(tituloModal, cuerpoModal, false);
           }).catch(function () {
-            mostrarModalPsico(tituloModal, `${cuerpoModal}<br><br><code style="font-size:0.70rem;word-break:break-all;color:#38bdf8;">${escaparHtml(texto)}</code>`);
+            mostrarModalPsico(tituloModal, `${cuerpoModal}<br><br><code style="font-size:0.70rem;word-break:break-all;color:#38bdf8;">${escaparHtml(texto)}</code>`, false);
           });
         } else {
-          mostrarModalPsico(tituloModal, `${cuerpoModal}<br><br><code style="font-size:0.70rem;word-break:break-all;color:#38bdf8;">${escaparHtml(texto)}</code>`);
+          mostrarModalPsico(tituloModal, `${cuerpoModal}<br><br><code style="font-size:0.70rem;word-break:break-all;color:#38bdf8;">${escaparHtml(texto)}</code>`, false);
         }
       }
 
@@ -2270,13 +2445,20 @@
           codigoCompraSeleccionadoPsico: codigoCompraSeleccionadoPsico,
           cuposTotal: empresaDataPsico.cuposTotal || 0,
           nomina: nominaEmp.map(function (r) {
+            const d = detallesPorToken[r.token] || {};
             return {
               token: r.token,
               codigoCompra: r.codigoCompra,
               estado: r.estado,
               informeListo: r.informeListo,
               correoEstado: r.correoEstado,
-              det: detallesPorToken[r.token]
+              folio: d.folio,
+              dictamen: d.dictamen,
+              indicePct: d.indicePct,
+              riesgoPct: d.riesgoPct,
+              coberturaPct: d.coberturaPct,
+              origen: d.origen,
+              metricsKeys: Object.keys(d.metricsCompletas || {}).length
             };
           })
         });
@@ -2337,7 +2519,7 @@
 
         tbody.innerHTML = "";
         lista.forEach(function (item) {
-          const det = detallesPorToken[item.token] || { estado: item.estado, modulosCount: 0, dictamen: null, folio: null, indicePct: null, riesgoPct: null, coberturaPct: null, informeListo: false };
+          const det = detallesPorToken[item.token] || { estado: item.estado, modulosCount: 0, dictamen: null, folio: null, indicePct: null, riesgoPct: null, coberturaPct: null, informeListo: false, origen: "LOCAL", metricsCompletas: {} };
           const urlAcceso = construirLinkTrabajadorPsico(item);
           const urlInforme = construirLinkInformePsico(item, det);
           const urlValidar = construirLinkValidacionPsico(item, det);
@@ -2367,6 +2549,7 @@
           const aptitudTxt = esNumeroFinito(det.indicePct) ? `${det.indicePct}%` : "--";
           const riesgoTxt = esNumeroFinito(det.riesgoPct) ? `${det.riesgoPct}%` : "--";
           const coberturaTxt = esNumeroFinito(det.coberturaPct) ? `${det.coberturaPct}%` : "--";
+          const totalMetricas = Object.keys(det.metricsCompletas || {}).length;
 
           const progresoHtml = `
             <div class="resumen-progreso">
@@ -2374,6 +2557,7 @@
               ${det.informeListo ? "<span>Riesgo: <strong>" + riesgoTxt + "</strong> · Cobertura: <strong>" + coberturaTxt + "</strong></span>" : ""}
               ${det.informeListo && det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
               ${det.informeListo && det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(limpiarDictamenTexto(det.dictamen)) + "</strong></span>" : "<span>" + (det.modulosCount > 0 ? "En curso" : "Sin evaluación iniciada") + "</span>"}
+              ${det.informeListo ? `<span class="origen-tag">${escaparHtml(det.origen)} · ${totalMetricas} campos</span>` : ""}
               ${alertaTexto}
             </div>
           `;
@@ -2381,6 +2565,7 @@
           const informeHtml = det.informeListo
             ? `<div class="actions-cell">
                  <a href="${escaparHtml(urlInforme)}" target="_blank" rel="noopener noreferrer" class="btn-mini informe">📄 Ver Informe</a>
+                 <button type="button" class="btn-mini metricas" data-metricas="${escaparHtml(item.token)}">📊 Métricas</button>
                  <a href="${escaparHtml(urlValidar)}" target="_blank" rel="noopener noreferrer" class="btn-mini qr">✓ Validar</a>
                </div>`
             : `<span style="color:#64748b; font-size:0.66rem;">Pendiente</span>`;
@@ -2421,6 +2606,16 @@
           tbody.appendChild(tr);
         });
 
+        tbody.querySelectorAll("[data-metricas]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const tok = btn.getAttribute("data-metricas");
+            const item = nominaPsico.find(function (x) { return x.token === tok; });
+            if (!item) return;
+            const det = detallesPorToken[tok] || obtenerDetalleProgresoTrabajadorPsico(item);
+            abrirModalMetricasIntegras(item, det);
+          });
+        });
+
         tbody.querySelectorAll("[data-copy]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             copiarTextoPsico(
@@ -2451,7 +2646,8 @@
               renderizarTodoPsico(true);
               mostrarModalPsico(
                 "Correo Reenviado 📧",
-                `Se envió el enlace único a <strong>${escaparHtml(item.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
+                `Se envió el enlace único a <strong>${escaparHtml(item.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`,
+                false
               );
             } catch (err) {
               const msg = err && err.name === "AbortError"
@@ -2462,7 +2658,8 @@
               renderizarTodoPsico(true);
               mostrarModalPsico(
                 "Reenvío Pendiente ⚠",
-                `No se confirmó el envío automático a <strong>${escaparHtml(item.correo)}</strong> (${escaparHtml(msg)}). Puedes usar <strong>Mailto</strong>, <strong>WA</strong> o <strong>Copiar</strong>.`
+                `No se confirmó el envío automático a <strong>${escaparHtml(item.correo)}</strong> (${escaparHtml(msg)}). Puedes usar <strong>Mailto</strong>, <strong>WA</strong> o <strong>Copiar</strong>.`,
+                false
               );
             } finally {
               reenviosEnCurso.delete(tok);
@@ -2639,7 +2836,8 @@
           renderizarTodoPsico(true);
           mostrarModalPsico(
             "Correo Enviado 📧",
-            `Se envió el enlace único a <strong>${escaparHtml(ultimoRegistroActualPsico.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
+            `Se envió el enlace único a <strong>${escaparHtml(ultimoRegistroActualPsico.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`,
+            false
           );
         } catch (err) {
           const msg = err && err.name === "AbortError"
@@ -2650,7 +2848,8 @@
           renderizarTodoPsico(true);
           mostrarModalPsico(
             "Error al Enviar Correo ⚠",
-            `No se pudo enviar el correo a <strong>${escaparHtml(ultimoRegistroActualPsico.correo)}</strong> (${escaparHtml(msg)}).`
+            `No se pudo enviar el correo a <strong>${escaparHtml(ultimoRegistroActualPsico.correo)}</strong> (${escaparHtml(msg)}).`,
+            false
           );
         } finally {
           reenviosEnCurso.delete(tok);

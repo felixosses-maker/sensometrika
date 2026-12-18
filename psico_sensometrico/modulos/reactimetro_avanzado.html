@@ -330,6 +330,7 @@
       flex-direction: column;
       align-items: center;
       gap: 2px;
+      touch-action: none;
     }
 
     .btn-control small {
@@ -721,6 +722,7 @@
       let camaraLista = false;
       let mpCamera = null;
       let streamActivo = null;
+      let mediaPipeIniciado = false;
 
       let pausadoPorDistancia = false;
       let pausaInicioMs = 0;
@@ -766,6 +768,7 @@
       function detenerCamara() {
         if (mpCamera && typeof mpCamera.stop === 'function') {
           try { mpCamera.stop(); } catch (_e) {}
+          mpCamera = null;
         }
         if (videoEl && videoEl.srcObject) {
           try { videoEl.srcObject.getTracks().forEach((t) => t.stop()); } catch (_e) {}
@@ -775,6 +778,17 @@
           try { streamActivo.getTracks().forEach((t) => t.stop()); } catch (_e) {}
           streamActivo = null;
         }
+        camaraLista = false;
+      }
+
+      function setMotivoBloqueo(mensaje, valorCm) {
+        if (!lblMotivoBloqueo) return;
+        lblMotivoBloqueo.textContent = '';
+        lblMotivoBloqueo.append(mensaje, document.createElement('br'), 'Actual: ');
+        const b = document.createElement('b');
+        b.style.color = '#ef4444';
+        b.textContent = valorCm;
+        lblMotivoBloqueo.appendChild(b);
       }
 
       function actualizarDistanciaUI(motivoSinRostro) {
@@ -793,9 +807,10 @@
           }
           if (camPipBox) camPipBox.classList.add('fuera-rango');
           if (camPipTag) camPipTag.textContent = 'Sin rostro';
-          if (lblMotivoBloqueo) {
-            lblMotivoBloqueo.innerHTML = `${motivoSinRostro || 'Rostro no detectado frente a la cámara.'}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:#ef4444;">-- cm</b>`;
-          }
+          setMotivoBloqueo(
+            `${motivoSinRostro || 'Rostro no detectado frente a la cámara.'} Mantenga el dispositivo entre 45 y 65 cm.`,
+            '-- cm'
+          );
           if (boxBlockDistancia) boxBlockDistancia.classList.add('visible');
           if (btnStart) btnStart.disabled = true;
           pausarPorBloqueo();
@@ -817,9 +832,10 @@
           if (mDist) mDist.style.color = '#ef4444';
           if (camPipBox) camPipBox.classList.add('fuera-rango');
           if (camPipTag) camPipTag.textContent = 'Fuera';
-          if (lblMotivoBloqueo) {
-            lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:#ef4444;">${distanciaMedidaCm} cm</b>`;
-          }
+          setMotivoBloqueo(
+            'Mantenga el dispositivo a una distancia de 45 a 65 cm.',
+            `${distanciaMedidaCm} cm`
+          );
           if (boxBlockDistancia) boxBlockDistancia.classList.add('visible');
           if (btnStart) btnStart.disabled = true;
           if (evaluacionEnCurso) {
@@ -829,9 +845,8 @@
         }
       }
 
-      let mediaPipeIniciado = false;
       function iniciarMediaPipe() {
-        if (mediaPipeIniciado) return;
+        if (mediaPipeIniciado || sesionCerradaPorInforme) return;
         mediaPipeIniciado = true;
         try {
           if (!videoEl || typeof FaceMesh === 'undefined' || typeof Camera === 'undefined') {
@@ -859,10 +874,8 @@
             }
 
             const l = results.multiFaceLandmarks[0];
-            const dx = l[33].x - l[263].x;
-            const dy = l[33].y - l[263].y;
-            const distNorm = Math.max(0.01, Math.hypot(dx, dy));
-            const rawCm = Math.round(9.5 / distNorm);
+            const distNorm = Math.max(0.01, Math.hypot(l[33].x - l[263].x, l[33].y - l[263].y));
+            const rawCm = Math.max(25, Math.min(150, Math.round(9.5 / distNorm)));
 
             rostroDetectado = true;
             distanciaMedidaCm = Math.round(rawCm * 0.5 + distanciaMedidaCm * 0.5);
@@ -870,7 +883,11 @@
           });
 
           mpCamera = new Camera(videoEl, {
-            onFrame: async () => { await fm.send({ image: videoEl }); },
+            onFrame: async () => {
+              if (videoEl.readyState >= 2) {
+                await fm.send({ image: videoEl });
+              }
+            },
             width: 320,
             height: 240
           });
@@ -940,12 +957,16 @@
         return `../menu_b2b.html?${paramsPsico.toString()}`;
       }
 
-      function volverMenu() {
+      function limpiarSalidaReactimetroPro() {
         evaluacionEnCurso = false;
         limpiarTimers();
         apagarLuces();
         setAvanzarEstado(false);
         detenerCamara();
+      }
+
+      function volverMenu() {
+        limpiarSalidaReactimetroPro();
         window.location.href = resolverDestinoRetorno();
       }
 
@@ -1044,7 +1065,8 @@
 
       function reanudarPorBloqueo() {
         if (!evaluacionEnCurso || !pausadoPorDistancia) return;
-        const deltaPausa = Math.max(0, performance.now() - pausaInicioMs);
+        const ahora = performance.now();
+        const deltaPausa = Math.max(0, ahora - pausaInicioMs);
         pausadoPorDistancia = false;
 
         if (estadoLuz === 'ROJO' && tiempoAparicionRojoMs > 0) {
@@ -1341,6 +1363,7 @@
           totalRojos,
           totalAmarillos,
           distanciaCm: distanciaMedidaCm,
+          normaDistanciaCm: '45-65',
           efectividad,
           aprobado,
           dictamen: aprobado ? 'APROBADO' : 'OBSERVADO',
@@ -1535,12 +1558,6 @@
         modal.addEventListener('click', (e) => {
           if (e.target === modal) cerrarModalSistema(true);
         });
-      }
-
-      function limpiarSalidaReactimetroPro() {
-        evaluacionEnCurso = false;
-        limpiarTimers();
-        detenerCamara();
       }
 
       window.addEventListener('beforeunload', limpiarSalidaReactimetroPro);

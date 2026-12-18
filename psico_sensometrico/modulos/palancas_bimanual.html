@@ -333,7 +333,7 @@
       height: 44px;
       font-size: 1.08rem;
       cursor: pointer;
-      touch-action: manipulation;
+      touch-action: none;
     }
 
     .btn-dir:active:not(:disabled) {
@@ -453,15 +453,15 @@
         <div class="mando-card">
           <span>Mano Izquierda (Eje X)</span>
           <div class="mando-btns">
-            <button type="button" class="btn-dir" id="btnIzq">◄</button>
-            <button type="button" class="btn-dir" id="btnDer">►</button>
+            <button type="button" class="btn-dir" id="btnIzq" aria-label="Mover izquierda">◄</button>
+            <button type="button" class="btn-dir" id="btnDer" aria-label="Mover derecha">►</button>
           </div>
         </div>
         <div class="mando-card">
           <span>Mano Derecha (Eje Y)</span>
           <div class="mando-btns">
-            <button type="button" class="btn-dir" id="btnArriba">▲</button>
-            <button type="button" class="btn-dir" id="btnAbajo">▼</button>
+            <button type="button" class="btn-dir" id="btnArriba" aria-label="Mover arriba">▲</button>
+            <button type="button" class="btn-dir" id="btnAbajo" aria-label="Mover abajo">▼</button>
           </div>
         </div>
       </div>
@@ -577,39 +577,13 @@
       function construirUrlMenu() {
         const base = isB2C ? "../menu_B2C.html" : "../menu_b2b.html";
         const params = new URLSearchParams(window.location.search);
-        if (!params.get("session")) {
-          params.set("session", sessionId);
-        }
-        if (sesionCerradaPorInforme) {
-          params.set("postInforme", "1");
-        }
+        if (!params.get("session")) params.set("session", sessionId);
+        if (sesionCerradaPorInforme) params.set("postInforme", "1");
         const qs = params.toString();
         return qs ? `${base}?${qs}` : base;
       }
 
       const rutaMenuDestino = construirUrlMenu();
-
-      async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
-        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
-            company_id: empresa,
-            evaluator_id: "MODULO_PALANCAS_BIMANUAL",
-            evaluated_rut: rut,
-            evaluated_name: nombre,
-            module_code: moduleCode,
-            modality_code: esFlujoDemo ? "DEMO" : (isB2C ? "B2C" : "B2B"),
-            metrics: {
-              session_id: sessionId,
-              run_scope: runScope,
-              distancia_cm: distanciaMedidaCm,
-              norma_distancia_cm: "45-65",
-              ...metrics
-            },
-            integrity_hash: "SHA256_PALANCAS_BIMANUAL_OK",
-            is_valid_test: isValid
-          });
-        }
-      }
 
       const videoEl = document.getElementById("webcamVideo");
       const camPipBox = document.getElementById("camPipBox");
@@ -625,12 +599,75 @@
       const btnIzq = document.getElementById("btnIzq");
       const btnDer = document.getElementById("btnDer");
 
-      let distanciaMedidaCm = 55;
-      let estaBloqueado = true;
-      let rostroDetectado = false;
-      let camaraLista = false;
-      let mpCamera = null;
-      let mediaPipeIniciado = false;
+      const canvas = document.getElementById("canvasPalancas");
+      const ctx = canvas.getContext("2d");
+      const LOGICAL_W = 460;
+      const LOGICAL_H = 236;
+
+      const badgeFase = document.getElementById("badgeFase");
+      const badgePatron = document.getElementById("badgePatron");
+      const mTiempo = document.getElementById("mTiempo");
+      const mContactos = document.getElementById("mContactos");
+      const mError = document.getElementById("mError");
+      const mRitmo = document.getElementById("mRitmo");
+
+      const maxSimulaciones = 1;
+      const keySimSesion = `simulaciones_palancas_${cleanRut}_${sessionId}`;
+
+      const state = {
+        distanciaMedidaCm: 55,
+        estaBloqueado: true,
+        rostroDetectado: false,
+        camaraLista: false,
+        mpCamera: null,
+        mediaPipeIniciado: false,
+        simConsumidas: sesionCerradaPorInforme
+          ? maxSimulaciones
+          : (parseInt(localStorage.getItem(keySimSesion), 10) || 0),
+        faseActual: "DEMO",
+        activo: false,
+        pausadoPorDistancia: false,
+        contadorSemilla: 1,
+        duracionRonda: 20,
+        tiempoRestante: 20,
+        contactos: 0,
+        tiempoErrorMs: 0,
+        enBorde: false,
+        ultimoTick: 0,
+        ultimoFrame: 0,
+        intervaloSeg: null,
+        rafId: null
+      };
+      state.faseActual = state.simConsumidas === 0 ? "DEMO" : "OFICIAL";
+
+      function configurarCanvasHiDPI() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(LOGICAL_W * dpr);
+        canvas.height = Math.round(LOGICAL_H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresa,
+            evaluator_id: "MODULO_PALANCAS_BIMANUAL",
+            evaluated_rut: rut,
+            evaluated_name: nombre,
+            module_code: moduleCode,
+            modality_code: esFlujoDemo ? "DEMO" : (isB2C ? "B2C" : "B2B"),
+            metrics: {
+              session_id: sessionId,
+              run_scope: runScope,
+              distancia_cm: state.distanciaMedidaCm,
+              norma_distancia_cm: "45-65",
+              ...metrics
+            },
+            integrity_hash: "SHA256_PALANCAS_BIMANUAL_OK",
+            is_valid_test: isValid
+          });
+        }
+      }
 
       function actualizarMandosUI(bloqueado) {
         [btnArriba, btnAbajo, btnIzq, btnDer].forEach((b) => {
@@ -639,20 +676,26 @@
       }
 
       function detenerCamara() {
-        if (mpCamera && typeof mpCamera.stop === "function") {
-          try { mpCamera.stop(); } catch (_e) {}
+        if (state.mpCamera && typeof state.mpCamera.stop === "function") {
+          try { state.mpCamera.stop(); } catch (_e) {}
+          state.mpCamera = null;
         }
         if (videoEl && videoEl.srcObject) {
           try { videoEl.srcObject.getTracks().forEach((t) => t.stop()); } catch (_e) {}
           videoEl.srcObject = null;
         }
+        state.camaraLista = false;
+      }
+
+      function limpiarSalidaPalancas() {
+        state.activo = false;
+        if (state.intervaloSeg) clearInterval(state.intervaloSeg);
+        if (state.rafId) cancelAnimationFrame(state.rafId);
+        detenerCamara();
       }
 
       function salirAlMenu() {
-        if (typeof activo !== "undefined") activo = false;
-        if (typeof intervaloSeg !== "undefined" && intervaloSeg) clearInterval(intervaloSeg);
-        if (typeof rafId !== "undefined" && rafId) cancelAnimationFrame(rafId);
-        detenerCamara();
+        limpiarSalidaPalancas();
         window.location.href = rutaMenuDestino;
       }
 
@@ -670,63 +713,76 @@
         btnVolverMenuAbajo.addEventListener("click", salirAlMenu);
       }
 
+      function setMotivoBloqueo(mensaje, valorCm) {
+        lblMotivoBloqueo.textContent = "";
+        lblMotivoBloqueo.append(mensaje, document.createElement("br"), "Actual: ");
+        const b = document.createElement("b");
+        b.style.color = "var(--rojo-error)";
+        b.textContent = valorCm;
+        lblMotivoBloqueo.appendChild(b);
+      }
+
       function actualizarDistanciaUI(motivoSinRostro) {
-        const rondaTerminada = sesionCerradaPorInforme || (typeof simConsumidas === "number" && typeof maxSimulaciones === "number" && simConsumidas >= maxSimulaciones);
+        const rondaTerminada = sesionCerradaPorInforme || state.simConsumidas >= maxSimulaciones;
         if (rondaTerminada) {
-          estaBloqueado = true;
+          state.estaBloqueado = true;
           boxBlockDistancia.classList.remove("visible");
           btnIniciar.disabled = true;
           actualizarMandosUI(true);
           return;
         }
 
-        if (!rostroDetectado) {
-          estaBloqueado = true;
+        if (!state.rostroDetectado) {
+          state.estaBloqueado = true;
           mDist.textContent = "-- cm";
           mDist.style.color = "var(--rojo-error)";
           camPipBox.classList.add("fuera-rango");
           camPipTag.textContent = "Sin rostro";
-          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:var(--rojo-error);">-- cm</b>`;
+          setMotivoBloqueo(
+            `${motivoSinRostro || "Rostro no detectado frente a la cámara."} Mantenga el dispositivo entre 45 y 65 cm.`,
+            "-- cm"
+          );
           boxBlockDistancia.classList.add("visible");
           btnIniciar.disabled = true;
           actualizarMandosUI(true);
-          if (typeof pausarPorBloqueo === "function") pausarPorBloqueo();
+          pausarPorBloqueo();
           return;
         }
 
-        mDist.textContent = `${distanciaMedidaCm} cm`;
-        if (distanciaMedidaCm >= 45 && distanciaMedidaCm <= 65) {
-          const estabaBloqueado = estaBloqueado;
-          estaBloqueado = false;
+        mDist.textContent = `${state.distanciaMedidaCm} cm`;
+        if (state.distanciaMedidaCm >= 45 && state.distanciaMedidaCm <= 65) {
+          const estabaBloqueado = state.estaBloqueado;
+          state.estaBloqueado = false;
           mDist.style.color = "var(--verde-ok)";
           camPipBox.classList.remove("fuera-rango");
           camPipTag.textContent = "Biometría";
           boxBlockDistancia.classList.remove("visible");
           btnIniciar.disabled = false;
           actualizarMandosUI(false);
-          if (estabaBloqueado && typeof reanudarPorBloqueo === "function") {
-            reanudarPorBloqueo();
-          }
+          if (estabaBloqueado) reanudarPorBloqueo();
         } else {
-          estaBloqueado = true;
+          state.estaBloqueado = true;
           mDist.style.color = "var(--rojo-error)";
           camPipBox.classList.add("fuera-rango");
           camPipTag.textContent = "Fuera";
-          lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--rojo-error);">${distanciaMedidaCm} cm</b>`;
+          setMotivoBloqueo(
+            "Mantenga el dispositivo a una distancia de 45 a 65 cm.",
+            `${state.distanciaMedidaCm} cm`
+          );
           boxBlockDistancia.classList.add("visible");
           btnIniciar.disabled = true;
           actualizarMandosUI(true);
-          textoEstado.textContent = `Fuera de distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
-          if (typeof pausarPorBloqueo === "function") pausarPorBloqueo();
+          textoEstado.textContent = `Fuera de distancia (${state.distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
+          pausarPorBloqueo();
         }
       }
 
       function iniciarMediaPipe() {
-        if (mediaPipeIniciado || sesionCerradaPorInforme) return;
-        mediaPipeIniciado = true;
+        if (state.mediaPipeIniciado || sesionCerradaPorInforme) return;
+        state.mediaPipeIniciado = true;
         try {
           if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
-            rostroDetectado = false;
+            state.rostroDetectado = false;
             actualizarDistanciaUI("Librería MediaPipe no disponible en este entorno.");
             return;
           }
@@ -744,37 +800,39 @@
 
           fm.onResults((results) => {
             if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
-              rostroDetectado = false;
+              state.rostroDetectado = false;
               actualizarDistanciaUI("Rostro no detectado en el encuadre.");
               return;
             }
 
             const l = results.multiFaceLandmarks[0];
-            const dx = l[33].x - l[263].x;
-            const dy = l[33].y - l[263].y;
-            const distNorm = Math.max(0.01, Math.hypot(dx, dy));
-            const rawCm = Math.round(9.5 / distNorm);
+            const distNorm = Math.max(0.01, Math.hypot(l[33].x - l[263].x, l[33].y - l[263].y));
+            const rawCm = Math.max(25, Math.min(150, Math.round(9.5 / distNorm)));
 
-            rostroDetectado = true;
-            distanciaMedidaCm = Math.round(rawCm * 0.5 + distanciaMedidaCm * 0.5);
+            state.rostroDetectado = true;
+            state.distanciaMedidaCm = Math.round(rawCm * 0.5 + state.distanciaMedidaCm * 0.5);
             actualizarDistanciaUI();
           });
 
-          mpCamera = new Camera(videoEl, {
-            onFrame: async () => { await fm.send({ image: videoEl }); },
+          state.mpCamera = new Camera(videoEl, {
+            onFrame: async () => {
+              if (videoEl.readyState >= 2) {
+                await fm.send({ image: videoEl });
+              }
+            },
             width: 320,
             height: 240
           });
 
-          mpCamera.start()
-            .then(() => { camaraLista = true; })
+          state.mpCamera.start()
+            .then(() => { state.camaraLista = true; })
             .catch(() => {
-              camaraLista = false;
-              rostroDetectado = false;
+              state.camaraLista = false;
+              state.rostroDetectado = false;
               actualizarDistanciaUI("Cámara sin permiso o no disponible.");
             });
         } catch (_e) {
-          rostroDetectado = false;
+          state.rostroDetectado = false;
           actualizarDistanciaUI("Error al inicializar telemetría facial.");
         }
       }
@@ -793,7 +851,7 @@
             timestamp: ts,
             modulo: claveModulo,
             sessionId,
-            distanciaCm: distanciaMedidaCm
+            distanciaCm: state.distanciaMedidaCm
           };
           localStorage.setItem(`sensometrika_cp_${claveModulo}_${cleanRut}_${sessionId}`, JSON.stringify(reg));
           return reg;
@@ -815,7 +873,7 @@
           efectividad: payloadModulo.efectividad,
           precisionPct: payloadModulo.efectividad,
           roces: payloadModulo.contactos,
-          distanciaCm: distanciaMedidaCm,
+          distanciaCm: state.distanciaMedidaCm,
           normaDistanciaCm: "45-65",
           biometria: payloadModulo.biometria,
           metricas: {
@@ -840,6 +898,7 @@
           runScope,
           precisionPct: payloadModulo.efectividad,
           roces: payloadModulo.contactos,
+          normaDistanciaCm: "45-65",
           estado: "completado",
           completado: true
         };
@@ -899,45 +958,14 @@
           efectividad: payloadModulo.efectividad,
           aprobado: payloadModulo.aprobado,
           circuito: payloadModulo.circuito,
-          rostro_detectado: rostroDetectado,
-          camara_activa: camaraLista
+          rostro_detectado: state.rostroDetectado,
+          camara_activa: state.camaraLista
         }, payloadModulo.aprobado);
       }
-
-      const canvas = document.getElementById("canvasPalancas");
-      const ctx = canvas.getContext("2d");
-
-      const badgeFase = document.getElementById("badgeFase");
-      const badgePatron = document.getElementById("badgePatron");
-
-      const mTiempo = document.getElementById("mTiempo");
-      const mContactos = document.getElementById("mContactos");
-      const mError = document.getElementById("mError");
-      const mRitmo = document.getElementById("mRitmo");
 
       const modalGuia = document.getElementById("modalGuia");
       document.getElementById("btnAbrirGuia").addEventListener("click", () => modalGuia.style.display = "flex");
       document.getElementById("btnCerrarGuia").addEventListener("click", () => modalGuia.style.display = "none");
-
-      const maxSimulaciones = 1;
-      const keySimSesion = `simulaciones_palancas_${cleanRut}_${sessionId}`;
-      let simConsumidas = sesionCerradaPorInforme
-        ? maxSimulaciones
-        : (parseInt(localStorage.getItem(keySimSesion), 10) || 0);
-      let faseActual = simConsumidas === 0 ? "DEMO" : "OFICIAL";
-      let activo = false;
-      let pausadoPorDistancia = false;
-      let contadorSemilla = 1;
-
-      let duracionRonda = 20;
-      let tiempoRestante = 20;
-      let contactos = 0;
-      let tiempoErrorMs = 0;
-      let enBorde = false;
-      let ultimoTick = 0;
-      let ultimoFrame = 0;
-      let intervaloSeg = null;
-      let rafId = null;
 
       const anchoCarril = 26;
       const radioPuntero = 5.5;
@@ -971,51 +999,51 @@
       };
 
       function iniciarIntervaloRonda() {
-        clearInterval(intervaloSeg);
-        intervaloSeg = setInterval(() => {
-          if (!activo || estaBloqueado || pausadoPorDistancia) return;
-          tiempoRestante--;
-          mTiempo.textContent = `${Math.max(0, tiempoRestante)} s`;
-          if (tiempoRestante <= 0) {
+        clearInterval(state.intervaloSeg);
+        state.intervaloSeg = setInterval(() => {
+          if (!state.activo || state.estaBloqueado || state.pausadoPorDistancia) return;
+          state.tiempoRestante--;
+          mTiempo.textContent = `${Math.max(0, state.tiempoRestante)} s`;
+          if (state.tiempoRestante <= 0) {
             terminarRonda(false);
           }
         }, 1000);
       }
 
       function pausarPorBloqueo() {
-        if (!activo || pausadoPorDistancia) return;
-        pausadoPorDistancia = true;
-        clearInterval(intervaloSeg);
-        cancelAnimationFrame(rafId);
+        if (!state.activo || state.pausadoPorDistancia) return;
+        state.pausadoPorDistancia = true;
+        clearInterval(state.intervaloSeg);
+        cancelAnimationFrame(state.rafId);
         limpiarTeclasDireccion();
         enviarTelemetriaSupabase("PALANCAS_PAUSA_DISTANCIA", {
-          rostro_detectado: rostroDetectado,
-          tiempo_restante_s: tiempoRestante,
-          contactos
+          rostro_detectado: state.rostroDetectado,
+          tiempo_restante_s: state.tiempoRestante,
+          contactos: state.contactos
         }, false);
       }
 
       function reanudarPorBloqueo() {
-        if (!activo || !pausadoPorDistancia) return;
-        pausadoPorDistancia = false;
-        ultimoFrame = performance.now();
-        ultimoTick = ultimoFrame;
-        textoEstado.textContent = `Distancia validada (${distanciaMedidaCm} cm). Continuando ronda...`;
+        if (!state.activo || !state.pausadoPorDistancia) return;
+        state.pausadoPorDistancia = false;
+        state.ultimoFrame = performance.now();
+        state.ultimoTick = state.ultimoFrame;
+        textoEstado.textContent = `Distancia validada (${state.distanciaMedidaCm} cm). Continuando ronda...`;
         enviarTelemetriaSupabase("PALANCAS_REANUDA_DISTANCIA", {
-          rostro_detectado: rostroDetectado,
-          tiempo_restante_s: tiempoRestante,
-          contactos
+          rostro_detectado: state.rostroDetectado,
+          tiempo_restante_s: state.tiempoRestante,
+          contactos: state.contactos
         }, true);
         iniciarIntervaloRonda();
-        cancelAnimationFrame(rafId);
+        cancelAnimationFrame(state.rafId);
         bucle();
       }
 
       function generarCircuitoAntiMemorizacion(esOficial) {
         const padX = 36;
         const padY = 34;
-        const w = canvas.width;
-        const h = canvas.height;
+        const w = LOGICAL_W;
+        const h = LOGICAL_H;
 
         const invertirSentido = Math.random() < 0.5;
         const nEscalones = esOficial ? (3 + Math.floor(Math.random() * 2)) : 3;
@@ -1056,9 +1084,9 @@
         const yMeta = (yAct > h / 2) ? (padY + 12) : (h - padY - 12);
         pts.push({ x: xAct, y: yMeta });
 
-        contadorSemilla++;
+        state.contadorSemilla++;
         pista = {
-          nombre: `${estilo} #${contadorSemilla}`,
+          nombre: `${estilo} #${state.contadorSemilla}`,
           puntos: pts,
           meta: { x: xAct, y: yMeta, r: 11 }
         };
@@ -1096,8 +1124,8 @@
       }
 
       function configurarRonda() {
-        if (simConsumidas >= maxSimulaciones || sesionCerradaPorInforme) {
-          estaBloqueado = true;
+        if (state.simConsumidas >= maxSimulaciones || sesionCerradaPorInforme) {
+          state.estaBloqueado = true;
           boxBlockDistancia.classList.remove("visible");
           btnIniciar.disabled = true;
           actualizarMandosUI(true);
@@ -1119,15 +1147,15 @@
 
         if (btnVolverMenuAbajo) btnVolverMenuAbajo.style.display = "none";
 
-        const esOficial = faseActual === "OFICIAL";
-        duracionRonda = esOficial ? 55 : 20;
-        tiempoRestante = duracionRonda;
-        contactos = 0;
-        tiempoErrorMs = 0;
-        enBorde = false;
-        pausadoPorDistancia = false;
+        const esOficial = state.faseActual === "OFICIAL";
+        state.duracionRonda = esOficial ? 55 : 20;
+        state.tiempoRestante = state.duracionRonda;
+        state.contactos = 0;
+        state.tiempoErrorMs = 0;
+        state.enBorde = false;
+        state.pausadoPorDistancia = false;
 
-        mTiempo.textContent = `${tiempoRestante} s`;
+        mTiempo.textContent = `${state.tiempoRestante} s`;
         mContactos.textContent = "0";
         mError.textContent = "0.0 s";
         mRitmo.textContent = "En ritmo";
@@ -1159,22 +1187,22 @@
         }
 
         btnIniciar.style.display = "block";
-        btnIniciar.disabled = estaBloqueado;
-        actualizarMandosUI(estaBloqueado);
+        btnIniciar.disabled = state.estaBloqueado;
+        actualizarMandosUI(state.estaBloqueado);
         dibujar();
       }
 
       btnIniciar.addEventListener("click", () => {
-        if (activo || estaBloqueado || simConsumidas >= maxSimulaciones || sesionCerradaPorInforme) return;
-        activo = true;
-        pausadoPorDistancia = false;
+        if (state.activo || state.estaBloqueado || state.simConsumidas >= maxSimulaciones || sesionCerradaPorInforme) return;
+        state.activo = true;
+        state.pausadoPorDistancia = false;
         btnIniciar.style.display = "none";
         if (btnVolverMenuAbajo) btnVolverMenuAbajo.style.display = "none";
-        ultimoFrame = performance.now();
-        ultimoTick = ultimoFrame;
+        state.ultimoFrame = performance.now();
+        state.ultimoTick = state.ultimoFrame;
 
         iniciarIntervaloRonda();
-        cancelAnimationFrame(rafId);
+        cancelAnimationFrame(state.rafId);
         bucle();
       });
 
@@ -1188,8 +1216,8 @@
       }
 
       function actualizarFisica(dtSeg, ahoraMs) {
-        if (estaBloqueado || pausadoPorDistancia) {
-          ultimoTick = ahoraMs;
+        if (state.estaBloqueado || state.pausadoPorDistancia) {
+          state.ultimoTick = ahoraMs;
           return;
         }
 
@@ -1198,8 +1226,8 @@
         if (teclas.izq) px -= velocidadPuntero;
         if (teclas.der) px += velocidadPuntero;
 
-        px = Math.max(radioPuntero + 2, Math.min(canvas.width - radioPuntero - 2, px));
-        py = Math.max(radioPuntero + 2, Math.min(canvas.height - radioPuntero - 2, py));
+        px = Math.max(radioPuntero + 2, Math.min(LOGICAL_W - radioPuntero - 2, px));
+        py = Math.max(radioPuntero + 2, Math.min(LOGICAL_H - radioPuntero - 2, py));
 
         seguidor.progreso = Math.min(1, seguidor.progreso + seguidor.velocidad * dtSeg);
         const posSeg = posicionPorProgreso(seguidor.progreso);
@@ -1233,18 +1261,18 @@
 
         const tocandoBorde = (minDist + radioPuntero) >= (anchoCarril / 2);
         if (tocandoBorde) {
-          if (!enBorde) {
-            enBorde = true;
-            contactos++;
-            mContactos.textContent = String(contactos);
+          if (!state.enBorde) {
+            state.enBorde = true;
+            state.contactos++;
+            mContactos.textContent = String(state.contactos);
             if ("vibrate" in navigator) navigator.vibrate(25);
           }
-          tiempoErrorMs += Math.max(0, ahoraMs - ultimoTick);
-          mError.textContent = `${(tiempoErrorMs / 1000).toFixed(1)} s`;
+          state.tiempoErrorMs += Math.max(0, ahoraMs - state.ultimoTick);
+          mError.textContent = `${(state.tiempoErrorMs / 1000).toFixed(1)} s`;
         } else {
-          enBorde = false;
+          state.enBorde = false;
         }
-        ultimoTick = ahoraMs;
+        state.ultimoTick = ahoraMs;
 
         if (Math.hypot(px - pista.meta.x, py - pista.meta.y) <= pista.meta.r + 2) {
           terminarRonda(true);
@@ -1252,40 +1280,40 @@
       }
 
       async function terminarRonda(llegoMeta) {
-        activo = false;
-        pausadoPorDistancia = false;
+        state.activo = false;
+        state.pausadoPorDistancia = false;
         seguidor.activo = false;
-        clearInterval(intervaloSeg);
-        cancelAnimationFrame(rafId);
+        clearInterval(state.intervaloSeg);
+        cancelAnimationFrame(state.rafId);
 
-        const segError = Number((tiempoErrorMs / 1000).toFixed(2));
+        const segError = Number((state.tiempoErrorMs / 1000).toFixed(2));
         const pctAtraso = seguidor.framesTotal > 0
           ? Math.round((seguidor.framesAtraso / seguidor.framesTotal) * 100)
           : 0;
 
-        const penalizacion = (contactos * 5) + Math.round(segError * 4) + Math.round(pctAtraso * 0.15);
+        const penalizacion = (state.contactos * 5) + Math.round(segError * 4) + Math.round(pctAtraso * 0.15);
         const efectividad = Math.max(10, Math.min(100, 100 - penalizacion));
 
-        if (faseActual === "DEMO") {
-          faseActual = "OFICIAL";
-          textoEstado.textContent = `Demo completada (${contactos} toques · ${pctAtraso}% tras aro). Lista la simulación oficial (1/1).`;
+        if (state.faseActual === "DEMO") {
+          state.faseActual = "OFICIAL";
+          textoEstado.textContent = `Demo completada (${state.contactos} toques · ${pctAtraso}% tras aro). Lista la simulación oficial (1/1).`;
           configurarRonda();
           return;
         }
 
-        simConsumidas = 1;
+        state.simConsumidas = 1;
         localStorage.setItem(keySimSesion, "1");
 
         const bioCapturada = capturarCheckpointBiometrico();
-        const aprobado = llegoMeta && contactos <= 3 && segError <= 2.5 && pctAtraso <= 45;
-        const tiempoEmpleado = Math.max(1, duracionRonda - Math.max(0, tiempoRestante));
+        const aprobado = llegoMeta && state.contactos <= 3 && segError <= 2.5 && pctAtraso <= 45;
+        const tiempoEmpleado = Math.max(1, state.duracionRonda - Math.max(0, state.tiempoRestante));
 
         const payload = {
           simulacion: 1,
           totalSimulaciones: 1,
-          toques: contactos,
-          contactos,
-          roces: contactos,
+          toques: state.contactos,
+          contactos: state.contactos,
+          roces: state.contactos,
           tiempo: tiempoEmpleado,
           tiempoError: segError,
           porcentajeAtrasoSeguidor: pctAtraso,
@@ -1294,10 +1322,10 @@
           porcentaje: efectividad,
           aprobado,
           circuito: pista.nombre,
-          distanciaCm: distanciaMedidaCm,
+          distanciaCm: state.distanciaMedidaCm,
           biometria: {
-            camaraActiva: camaraLista,
-            rostroDetectado,
+            camaraActiva: state.camaraLista,
+            rostroDetectado: state.rostroDetectado,
             checkpointCapturado: Boolean(bioCapturada),
             timestamp: bioCapturada ? bioCapturada.timestamp : null
           },
@@ -1307,30 +1335,30 @@
         await registrarTelemetriaEstandar(payload);
 
         textoEstado.textContent = aprobado
-          ? `Simulación oficial (1/1) aprobada (${efectividad}% · ${distanciaMedidaCm} cm).`
-          : `Simulación oficial (1/1) registrada (${efectividad}% · ${distanciaMedidaCm} cm).`;
+          ? `Simulación oficial (1/1) aprobada (${efectividad}% · ${state.distanciaMedidaCm} cm).`
+          : `Simulación oficial (1/1) registrada (${efectividad}% · ${state.distanciaMedidaCm} cm).`;
 
         configurarRonda();
       }
 
       function dibujar() {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
         ctx.fillStyle = "#050a12";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
         ctx.strokeStyle = "rgba(30, 41, 59, 0.35)";
         ctx.lineWidth = 0.6;
-        for (let x = 0; x < canvas.width; x += 28) {
-          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+        for (let x = 0; x < LOGICAL_W; x += 28) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, LOGICAL_H); ctx.stroke();
         }
-        for (let y = 0; y < canvas.height; y += 28) {
-          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+        for (let y = 0; y < LOGICAL_H; y += 28) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(LOGICAL_W, y); ctx.stroke();
         }
 
         const pts = pista.puntos;
         if (!pts.length) return;
 
-        ctx.strokeStyle = enBorde ? "#ef4444" : "#0284c7";
+        ctx.strokeStyle = state.enBorde ? "#ef4444" : "#0284c7";
         ctx.lineWidth = anchoCarril + 4;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
@@ -1355,7 +1383,7 @@
         ctx.stroke();
         ctx.setLineDash([]);
 
-        if (seguidor.activo && activo) {
+        if (seguidor.activo && state.activo) {
           ctx.save();
           ctx.beginPath();
           ctx.arc(seguidor.x, seguidor.y, 10.5, 0, Math.PI * 2);
@@ -1376,7 +1404,7 @@
 
         ctx.beginPath();
         ctx.arc(px, py, radioPuntero, 0, Math.PI * 2);
-        ctx.fillStyle = enBorde ? "#ef4444" : "#facc15";
+        ctx.fillStyle = state.enBorde ? "#ef4444" : "#facc15";
         ctx.fill();
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 2;
@@ -1384,18 +1412,18 @@
       }
 
       function bucle(now = performance.now()) {
-        if (!activo || estaBloqueado || pausadoPorDistancia) return;
-        const dtSeg = Math.min(0.05, Math.max(0.001, (now - ultimoFrame) / 1000));
-        ultimoFrame = now;
+        if (!state.activo || state.estaBloqueado || state.pausadoPorDistancia) return;
+        const dtSeg = Math.min(0.05, Math.max(0.001, (now - state.ultimoFrame) / 1000));
+        state.ultimoFrame = now;
         actualizarFisica(dtSeg, now);
         dibujar();
-        rafId = requestAnimationFrame(bucle);
+        state.rafId = requestAnimationFrame(bucle);
       }
 
       function enlazarBoton(el, dir) {
         const down = (e) => {
           e.preventDefault();
-          if (estaBloqueado || el.disabled) return;
+          if (state.estaBloqueado || el.disabled) return;
           teclas[dir] = true;
         };
         const up = (e) => { e.preventDefault(); teclas[dir] = false; };
@@ -1411,36 +1439,40 @@
       enlazarBoton(btnDer, "der");
 
       window.addEventListener("keydown", (e) => {
-        if (estaBloqueado) return;
-        if (["ArrowUp", "w", "W"].includes(e.key)) teclas.arriba = true;
-        if (["ArrowDown", "s", "S"].includes(e.key)) teclas.abajo = true;
-        if (["ArrowLeft", "a", "A"].includes(e.key)) teclas.izq = true;
-        if (["ArrowRight", "d", "D"].includes(e.key)) teclas.der = true;
+        if (state.estaBloqueado) return;
+        const k = e.key;
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(k) && state.activo) {
+          e.preventDefault();
+        }
+        if (k === "ArrowUp" || k === "w" || k === "W") teclas.arriba = true;
+        if (k === "ArrowDown" || k === "s" || k === "S") teclas.abajo = true;
+        if (k === "ArrowLeft" || k === "a" || k === "A") teclas.izq = true;
+        if (k === "ArrowRight" || k === "d" || k === "D") teclas.der = true;
       });
 
       window.addEventListener("keyup", (e) => {
-        if (["ArrowUp", "w", "W"].includes(e.key)) teclas.arriba = false;
-        if (["ArrowDown", "s", "S"].includes(e.key)) teclas.abajo = false;
-        if (["ArrowLeft", "a", "A"].includes(e.key)) teclas.izq = false;
-        if (["ArrowRight", "d", "D"].includes(e.key)) teclas.der = false;
+        const k = e.key;
+        if (k === "ArrowUp" || k === "w" || k === "W") teclas.arriba = false;
+        if (k === "ArrowDown" || k === "s" || k === "S") teclas.abajo = false;
+        if (k === "ArrowLeft" || k === "a" || k === "A") teclas.izq = false;
+        if (k === "ArrowRight" || k === "d" || k === "D") teclas.der = false;
       });
 
       window.addEventListener("blur", limpiarTeclasDireccion);
+      window.addEventListener("resize", () => {
+        configurarCanvasHiDPI();
+        dibujar();
+      });
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) limpiarTeclasDireccion();
       });
 
-      function limpiarSalidaPalancas() {
-        clearInterval(intervaloSeg);
-        cancelAnimationFrame(rafId);
-        detenerCamara();
-      }
-
       window.addEventListener("beforeunload", limpiarSalidaPalancas);
       window.addEventListener("pagehide", limpiarSalidaPalancas);
 
+      configurarCanvasHiDPI();
       configurarRonda();
-      if (!sesionCerradaPorInforme && simConsumidas < maxSimulaciones) {
+      if (!sesionCerradaPorInforme && state.simConsumidas < maxSimulaciones) {
         if (document.readyState === "loading") {
           document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
         } else {

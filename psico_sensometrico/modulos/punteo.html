@@ -144,7 +144,7 @@
       height: 100%;
       object-fit: cover;
       transform: scaleX(-1);
-      display: block;
+      display: none;
     }
 
     .cam-tag-header {
@@ -500,28 +500,6 @@
       const latenciaEquipoMs = obtenerLatenciaEquipo();
       const alertaLatenciaAlta = latenciaEquipoMs > LIMITE_COMPENSACION_MS;
 
-      async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
-        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
-            company_id: empresaParam,
-            evaluator_id: "MODULO_PUNTEO_VISOMOTRIZ",
-            evaluated_rut: rutParam || cleanRut,
-            evaluated_name: nombreParam,
-            module_code: moduleCode,
-            modality_code: "PSICOSENSOMETRICO_B2B",
-            metrics: {
-              session_id: sessionId,
-              run_scope: runScope,
-              distancia_cm: distanciaMedidaCm,
-              norma_distancia_cm: "45-65",
-              ...metrics
-            },
-            integrity_hash: "SHA256_PUNTEO_VISOMOTRIZ_OK",
-            is_valid_test: isValid
-          });
-        }
-      }
-
       function yaEjecutadoEnSesion() {
         if (sesionCerradaPorInforme) return true;
         try {
@@ -574,6 +552,8 @@
 
       const canvas = document.getElementById("punteoCanvas");
       const ctx = canvas.getContext("2d");
+      const LOGICAL_W = 460;
+      const LOGICAL_H = 250;
 
       const btnAccion = document.getElementById("btnAccion");
       const txtEstado = document.getElementById("txtEstado");
@@ -602,78 +582,148 @@
       const boxBlockDistancia = document.getElementById("boxBlockDistancia");
       const lblMotivoBloqueo = document.getElementById("lblMotivoBloqueo");
 
-      let distanciaMedidaCm = 55;
-      let estaBloqueado = true;
-      let rostroDetectado = false;
-      let camaraLista = false;
-      let mpCamera = null;
-      let mediaPipeIniciado = false;
-      let rafId = null;
+      const NUM_CARRILES = 4;
+      const ZONA_Y = LOGICAL_H - 50;
+      const ZONA_ALTO = 32;
+
+      const state = {
+        distanciaMedidaCm: 55,
+        estaBloqueado: true,
+        rostroDetectado: false,
+        camaraLista: false,
+        mpCamera: null,
+        mediaPipeIniciado: false,
+        rafId: null,
+        fase: yaEjecutadoEnSesion() ? "BLOQUEADO" : "DEMO",
+        corriendo: false,
+        pausadoPorDistancia: false,
+        pausaInicioMs: 0,
+        duracionMs: 10000,
+        inicioMs: 0,
+        ultimoFrameMs: 0,
+        ultimoSpawnMs: 0,
+        intervaloSpawnMs: 820,
+        ultimoToqueMs: 0,
+        ultimoCarrilSpawn: -1,
+        pulsoZonaMs: 0,
+        pulsoZonaColor: "rgba(234, 179, 8, 0.25)",
+        blancos: [],
+        aciertos: 0,
+        errores: 0,
+        omisiones: 0,
+        tiempoErrorMs: 0
+      };
+
+      function configurarCanvasHiDPI() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(LOGICAL_W * dpr);
+        canvas.height = Math.round(LOGICAL_H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresaParam,
+            evaluator_id: "MODULO_PUNTEO_VISOMOTRIZ",
+            evaluated_rut: rutParam || cleanRut,
+            evaluated_name: nombreParam,
+            module_code: moduleCode,
+            modality_code: "PSICOSENSOMETRICO_B2B",
+            metrics: {
+              session_id: sessionId,
+              run_scope: runScope,
+              distancia_cm: state.distanciaMedidaCm,
+              norma_distancia_cm: "45-65",
+              ...metrics
+            },
+            integrity_hash: "SHA256_PUNTEO_VISOMOTRIZ_OK",
+            is_valid_test: isValid
+          });
+        }
+      }
 
       function detenerCamara() {
-        if (mpCamera && typeof mpCamera.stop === "function") {
-          try { mpCamera.stop(); } catch (_e) {}
+        if (state.mpCamera && typeof state.mpCamera.stop === "function") {
+          try { state.mpCamera.stop(); } catch (_e) {}
+          state.mpCamera = null;
         }
         if (pipVideo && pipVideo.srcObject) {
           try { pipVideo.srcObject.getTracks().forEach(t => t.stop()); } catch (_e) {}
           pipVideo.srcObject = null;
         }
+        state.camaraLista = false;
+        pipVideo.style.display = "none";
+        pipFallback.style.display = "block";
+      }
+
+      function setMotivoBloqueo(mensaje, valorCm) {
+        lblMotivoBloqueo.textContent = "";
+        lblMotivoBloqueo.append(mensaje, document.createElement("br"), "Actual: ");
+        const b = document.createElement("b");
+        b.style.color = "var(--accent-red)";
+        b.textContent = valorCm;
+        lblMotivoBloqueo.appendChild(b);
       }
 
       function actualizarDistanciaUI(motivoSinRostro) {
-        if (typeof fase !== "undefined" && (fase === "BLOQUEADO" || fase === "COMPLETADO")) {
-          estaBloqueado = true;
+        if (state.fase === "BLOQUEADO" || state.fase === "COMPLETADO") {
+          state.estaBloqueado = true;
           boxBlockDistancia.classList.remove("visible");
           btnAccion.disabled = false;
           return;
         }
 
-        if (!rostroDetectado) {
-          estaBloqueado = true;
+        if (!state.rostroDetectado) {
+          state.estaBloqueado = true;
           mDist.textContent = "-- cm";
           mDist.style.color = "var(--accent-red)";
           camPipBox.classList.add("fuera-rango");
           camPipTag.textContent = "Sin rostro";
-          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Rostro no detectado frente a la cámara."}<br>Mantenga el dispositivo entre 45 y 65 cm. Actual: <b id="lblDistVal" style="color:var(--accent-red);">-- cm</b>`;
+          setMotivoBloqueo(
+            `${motivoSinRostro || "Rostro no detectado frente a la cámara."} Mantenga el dispositivo entre 45 y 65 cm.`,
+            "-- cm"
+          );
           boxBlockDistancia.classList.add("visible");
           btnAccion.disabled = true;
-          if (typeof pausarPorBloqueo === "function") pausarPorBloqueo();
+          pausarPorBloqueo();
           return;
         }
 
-        mDist.textContent = `${distanciaMedidaCm} cm`;
-        if (distanciaMedidaCm >= 45 && distanciaMedidaCm <= 65) {
-          const estabaBloqueado = estaBloqueado;
-          estaBloqueado = false;
+        mDist.textContent = `${state.distanciaMedidaCm} cm`;
+        if (state.distanciaMedidaCm >= 45 && state.distanciaMedidaCm <= 65) {
+          const estabaBloqueado = state.estaBloqueado;
+          state.estaBloqueado = false;
           mDist.style.color = "var(--accent-green)";
           camPipBox.classList.remove("fuera-rango");
           camPipTag.textContent = "Biometría";
           boxBlockDistancia.classList.remove("visible");
           btnAccion.disabled = false;
-          if (estabaBloqueado && typeof reanudarPorBloqueo === "function") {
-            reanudarPorBloqueo();
-          }
+          if (estabaBloqueado) reanudarPorBloqueo();
         } else {
-          estaBloqueado = true;
+          state.estaBloqueado = true;
           mDist.style.color = "var(--accent-red)";
           camPipBox.classList.add("fuera-rango");
           camPipTag.textContent = "Fuera";
-          lblMotivoBloqueo.innerHTML = `Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>Actual: <b id="lblDistVal" style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
+          setMotivoBloqueo(
+            "Mantenga el dispositivo a una distancia de 45 a 65 cm.",
+            `${state.distanciaMedidaCm} cm`
+          );
           boxBlockDistancia.classList.add("visible");
           btnAccion.disabled = true;
-          if (typeof corriendo !== "undefined" && corriendo) {
-            txtEstado.textContent = `Fuera de distancia (${distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
+          if (state.corriendo) {
+            txtEstado.textContent = `Fuera de distancia (${state.distanciaMedidaCm} cm). Ubícate entre 45 y 65 cm.`;
           }
-          if (typeof pausarPorBloqueo === "function") pausarPorBloqueo();
+          pausarPorBloqueo();
         }
       }
 
       function iniciarMediaPipe() {
-        if (mediaPipeIniciado) return;
-        mediaPipeIniciado = true;
+        if (state.mediaPipeIniciado || state.fase === "BLOQUEADO") return;
+        state.mediaPipeIniciado = true;
         try {
           if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
-            rostroDetectado = false;
+            state.rostroDetectado = false;
             actualizarDistanciaUI("Librería MediaPipe no disponible en este entorno.");
             return;
           }
@@ -691,43 +741,45 @@
 
           fm.onResults((results) => {
             if (!results.multiFaceLandmarks || !results.multiFaceLandmarks.length) {
-              rostroDetectado = false;
+              state.rostroDetectado = false;
               actualizarDistanciaUI("Rostro no detectado en el encuadre.");
               return;
             }
 
             const l = results.multiFaceLandmarks[0];
-            const dx = l[33].x - l[263].x;
-            const dy = l[33].y - l[263].y;
-            const distNorm = Math.max(0.01, Math.hypot(dx, dy));
-            const rawCm = Math.round(9.5 / distNorm);
+            const distNorm = Math.max(0.01, Math.hypot(l[33].x - l[263].x, l[33].y - l[263].y));
+            const rawCm = Math.max(25, Math.min(150, Math.round(9.5 / distNorm)));
 
-            rostroDetectado = true;
-            distanciaMedidaCm = Math.round(rawCm * 0.5 + distanciaMedidaCm * 0.5);
+            state.rostroDetectado = true;
+            state.distanciaMedidaCm = Math.round(rawCm * 0.5 + state.distanciaMedidaCm * 0.5);
             actualizarDistanciaUI();
           });
 
-          mpCamera = new Camera(pipVideo, {
-            onFrame: async () => { await fm.send({ image: pipVideo }); },
+          state.mpCamera = new Camera(pipVideo, {
+            onFrame: async () => {
+              if (pipVideo.readyState >= 2) {
+                await fm.send({ image: pipVideo });
+              }
+            },
             width: 320,
             height: 240
           });
 
-          mpCamera.start()
+          state.mpCamera.start()
             .then(() => {
-              camaraLista = true;
+              state.camaraLista = true;
               pipVideo.style.display = "block";
               pipFallback.style.display = "none";
             })
             .catch(() => {
-              camaraLista = false;
-              rostroDetectado = false;
+              state.camaraLista = false;
+              state.rostroDetectado = false;
               pipVideo.style.display = "none";
               pipFallback.style.display = "block";
               actualizarDistanciaUI("Cámara sin permiso o no disponible.");
             });
         } catch (_e) {
-          rostroDetectado = false;
+          state.rostroDetectado = false;
           actualizarDistanciaUI("Error al inicializar telemetría facial.");
         }
       }
@@ -741,7 +793,7 @@
           c.getContext("2d").drawImage(pipVideo, 0, 0, c.width, c.height);
           const dataUrl = c.toDataURL("image/jpeg", 0.72);
           const ts = new Date().toLocaleString("es-CL", { hour12: false });
-          const reg = { imagen: dataUrl, timestamp: ts, checkpoint: "cp2", sessionId, distanciaCm: distanciaMedidaCm };
+          const reg = { imagen: dataUrl, timestamp: ts, checkpoint: "cp2", sessionId, distanciaCm: state.distanciaMedidaCm };
           localStorage.setItem(`sensometrika_${claveModulo}_${cleanRut}_${sessionId}_cp2`, JSON.stringify(reg));
           const ses = JSON.parse(localStorage.getItem("sensometrika_psico_sesion") || "{}");
           ses.checkpoints = ses.checkpoints || {};
@@ -761,40 +813,23 @@
         return await capturarCp2Fallback();
       }
 
-      function volverMenuPsicosensometrico() {
-        corriendo = false;
-        if (rafId) cancelAnimationFrame(rafId);
+      function limpiarSalidaPunteo() {
+        state.corriendo = false;
+        if (state.rafId) {
+          cancelAnimationFrame(state.rafId);
+          state.rafId = null;
+        }
         detenerCamara();
+      }
+
+      function volverMenuPsicosensometrico() {
+        limpiarSalidaPunteo();
         window.location.href = construirUrlMenuPadre();
       }
 
       btnVolverMenuTop.addEventListener("click", volverMenuPsicosensometrico);
 
-      const NUM_CARRILES = 4;
-      const ZONA_Y = canvas.height - 50;
-      const ZONA_ALTO = 32;
-
-      let fase = yaEjecutadoEnSesion() ? "BLOQUEADO" : "DEMO";
-      let corriendo = false;
-      let pausadoPorDistancia = false;
-      let pausaInicioMs = 0;
-      let duracionMs = 10000;
-      let inicioMs = 0;
-      let ultimoFrameMs = 0;
-      let ultimoSpawnMs = 0;
-      let intervaloSpawnMs = 820;
-      let ultimoToqueMs = 0;
-      let ultimoCarrilSpawn = -1;
-      let pulsoZonaMs = 0;
-      let pulsoZonaColor = "rgba(234, 179, 8, 0.25)";
-
-      let blancos = [];
-      let aciertos = 0;
-      let errores = 0;
-      let omisiones = 0;
-      let tiempoErrorMs = 0;
-
-      if (fase === "BLOQUEADO") {
+      if (state.fase === "BLOQUEADO") {
         txtFase.textContent = sesionCerradaPorInforme
           ? "Sesión Cerrada 🔒"
           : "Módulo Ejecutado en Esta Sesión 🔒";
@@ -808,63 +843,63 @@
       }
 
       function pausarPorBloqueo() {
-        if (!corriendo || pausadoPorDistancia) return;
-        pausadoPorDistancia = true;
-        pausaInicioMs = performance.now();
-        pulsoZonaMs = 0;
-        if (rafId) cancelAnimationFrame(rafId);
+        if (!state.corriendo || state.pausadoPorDistancia) return;
+        state.pausadoPorDistancia = true;
+        state.pausaInicioMs = performance.now();
+        state.pulsoZonaMs = 0;
+        if (state.rafId) cancelAnimationFrame(state.rafId);
         enviarTelemetriaSupabase("PUNTEO_PAUSA_DISTANCIA", {
-          rostro_detectado: rostroDetectado,
-          aciertos,
-          errores: errores + omisiones
+          rostro_detectado: state.rostroDetectado,
+          aciertos: state.aciertos,
+          errores: state.errores + state.omisiones
         }, false);
       }
 
       function reanudarPorBloqueo() {
-        if (!corriendo || !pausadoPorDistancia) return;
+        if (!state.corriendo || !state.pausadoPorDistancia) return;
         const ahora = performance.now();
-        const deltaPausa = Math.max(0, ahora - pausaInicioMs);
-        inicioMs += deltaPausa;
-        ultimoFrameMs = ahora;
-        ultimoSpawnMs += deltaPausa;
-        if (pulsoZonaMs > 0) pulsoZonaMs += deltaPausa;
-        blancos.forEach(b => {
+        const deltaPausa = Math.max(0, ahora - state.pausaInicioMs);
+        state.inicioMs += deltaPausa;
+        state.ultimoFrameMs = ahora;
+        state.ultimoSpawnMs += deltaPausa;
+        if (state.pulsoZonaMs > 0) state.pulsoZonaMs += deltaPausa;
+        state.blancos.forEach(b => {
           if (b.tMarca > 0) b.tMarca += deltaPausa;
         });
-        pausadoPorDistancia = false;
-        txtEstado.textContent = `Distancia validada (${distanciaMedidaCm} cm). Continuando ronda...`;
+        state.pausadoPorDistancia = false;
+        txtEstado.textContent = `Distancia validada (${state.distanciaMedidaCm} cm). Continuando ronda...`;
         enviarTelemetriaSupabase("PUNTEO_REANUDA_DISTANCIA", {
-          rostro_detectado: rostroDetectado,
-          aciertos,
-          errores: errores + omisiones
+          rostro_detectado: state.rostroDetectado,
+          aciertos: state.aciertos,
+          errores: state.errores + state.omisiones
         }, true);
-        rafId = requestAnimationFrame(loop);
+        state.rafId = requestAnimationFrame(loop);
       }
 
       function posXCarril(idx) {
         const margen = 60;
-        const usable = canvas.width - margen * 2;
+        const usable = LOGICAL_W - margen * 2;
         return margen + (usable / (NUM_CARRILES - 1)) * idx;
       }
 
       function elegirCarrilAntiMemo() {
         const candidatos = [];
         for (let i = 0; i < NUM_CARRILES; i++) {
-          if (i !== ultimoCarrilSpawn) candidatos.push(i);
+          if (i !== state.ultimoCarrilSpawn) candidatos.push(i);
         }
         const elegido = candidatos[Math.floor(Math.random() * candidatos.length)];
-        ultimoCarrilSpawn = elegido;
+        state.ultimoCarrilSpawn = elegido;
         return elegido;
       }
 
       function actualizarMetricasUI(transcurridoMs) {
-        mTiempo.textContent = `${(Math.min(transcurridoMs, duracionMs) / 1000).toFixed(1)}s`;
-        mAciertos.textContent = String(aciertos);
-        const totalErrores = errores + omisiones;
+        mTiempo.textContent = `${(Math.min(transcurridoMs, state.duracionMs) / 1000).toFixed(1)}s`;
+        mAciertos.textContent = String(state.aciertos);
+        const totalErrores = state.errores + state.omisiones;
         mErrores.textContent = String(totalErrores);
-        mTerror.textContent = `${(tiempoErrorMs / 1000).toFixed(1)}s`;
-        const total = aciertos + totalErrores;
-        const pct = total > 0 ? Math.round((aciertos / total) * 100) : 100;
+        mTerror.textContent = `${(state.tiempoErrorMs / 1000).toFixed(1)}s`;
+        const total = state.aciertos + totalErrores;
+        const pct = total > 0 ? Math.round((state.aciertos / total) * 100) : 100;
         mPrecision.textContent = `${pct}%`;
       }
 
@@ -883,11 +918,11 @@
             aprobado: payload.aprobado,
             efectividad: payload.efectividad,
             precisionPct: payload.precision,
-            distanciaCm: distanciaMedidaCm,
+            distanciaCm: state.distanciaMedidaCm,
             normaDistanciaCm: "45-65",
             biometria: {
-              camaraActiva: camaraLista,
-              rostroDetectado,
+              camaraActiva: state.camaraLista,
+              rostroDetectado: state.rostroDetectado,
               checkpointCapturado: Boolean(bioReg),
               timestamp: bioReg ? bioReg.timestamp : null
             },
@@ -954,10 +989,10 @@
       function spawnBlanco() {
         const carril = elegirCarrilAntiMemo();
         const variacionVel = (Math.random() - 0.5) * 34;
-        const velBase = fase === "OFICIAL" ? 154 : 126;
+        const velBase = state.fase === "OFICIAL" ? 154 : 126;
         const velPxSeg = Math.max(112, (velBase + variacionVel) * 0.9);
 
-        blancos.push({
+        state.blancos.push({
           carril,
           x: posXCarril(carril),
           y: -16,
@@ -967,24 +1002,24 @@
           tMarca: 0
         });
 
-        intervaloSpawnMs = fase === "OFICIAL"
+        state.intervaloSpawnMs = state.fase === "OFICIAL"
           ? Math.floor(Math.random() * (940 - 600 + 1)) + 600
           : 820;
       }
 
       function registrarDisparo() {
-        if (fase === "COMPLETADO" || fase === "BLOQUEADO") {
+        if (state.fase === "COMPLETADO" || state.fase === "BLOQUEADO") {
           volverMenuPsicosensometrico();
           return;
         }
-        if (!corriendo || estaBloqueado || pausadoPorDistancia) return;
+        if (!state.corriendo || state.estaBloqueado || state.pausadoPorDistancia) return;
 
         const ahora = performance.now();
-        if (ahora - ultimoToqueMs < 130) return;
-        ultimoToqueMs = ahora;
+        if (ahora - state.ultimoToqueMs < 130) return;
+        state.ultimoToqueMs = ahora;
 
         const margenVertical = (ZONA_ALTO / 2) + 12;
-        const objetivoEnZona = blancos.find(b =>
+        const objetivoEnZona = state.blancos.find(b =>
           b.estado === "ACTIVO" &&
           Math.abs(b.y - ZONA_Y) <= margenVertical
         );
@@ -992,65 +1027,65 @@
         if (objetivoEnZona) {
           objetivoEnZona.estado = "ACIERTO";
           objetivoEnZona.tMarca = ahora;
-          aciertos++;
-          pulsoZonaMs = ahora;
-          pulsoZonaColor = "rgba(16, 185, 129, 0.28)";
+          state.aciertos++;
+          state.pulsoZonaMs = ahora;
+          state.pulsoZonaColor = "rgba(16, 185, 129, 0.28)";
           txtEstado.textContent = "Impacto en zona dorada ✓";
         } else {
-          errores++;
-          tiempoErrorMs += 180;
-          pulsoZonaMs = ahora;
-          pulsoZonaColor = "rgba(239, 68, 68, 0.24)";
+          state.errores++;
+          state.tiempoErrorMs += 180;
+          state.pulsoZonaMs = ahora;
+          state.pulsoZonaColor = "rgba(239, 68, 68, 0.24)";
           txtEstado.textContent = "Pulso fuera de ventana dorada";
         }
-        actualizarMetricasUI(ahora - inicioMs);
+        actualizarMetricasUI(ahora - state.inicioMs);
       }
 
       async function finalizarRonda() {
-        corriendo = false;
-        pausadoPorDistancia = false;
-        if (rafId) cancelAnimationFrame(rafId);
+        state.corriendo = false;
+        state.pausadoPorDistancia = false;
+        if (state.rafId) cancelAnimationFrame(state.rafId);
 
-        const totalErrores = errores + omisiones;
-        const total = aciertos + totalErrores;
-        const precision = total > 0 ? Math.round((aciertos / total) * 100) : 100;
-        const tErrorSeg = Number((tiempoErrorMs / 1000).toFixed(2));
+        const totalErrores = state.errores + state.omisiones;
+        const total = state.aciertos + totalErrores;
+        const precision = total > 0 ? Math.round((state.aciertos / total) * 100) : 100;
+        const tErrorSeg = Number((state.tiempoErrorMs / 1000).toFixed(2));
 
-        if (fase === "DEMO") {
-          fase = "OFICIAL";
-          duracionMs = 20000;
-          blancos = [];
-          aciertos = 0;
-          errores = 0;
-          omisiones = 0;
-          tiempoErrorMs = 0;
-          ultimoCarrilSpawn = -1;
+        if (state.fase === "DEMO") {
+          state.fase = "OFICIAL";
+          state.duracionMs = 20000;
+          state.blancos = [];
+          state.aciertos = 0;
+          state.errores = 0;
+          state.omisiones = 0;
+          state.tiempoErrorMs = 0;
+          state.ultimoCarrilSpawn = -1;
           actualizarMetricasUI(0);
           txtFase.textContent = "Fase 2: Simulación Oficial (20s)";
           dotFase.style.background = "#10b981";
           txtEstado.textContent = "Calibración lista. Pulsa para iniciar la evaluación oficial.";
           btnAccion.textContent = "▶ INICIAR SIMULACIÓN OFICIAL";
           btnAccion.className = "btn-main-action oficial";
-          btnAccion.disabled = estaBloqueado;
+          btnAccion.disabled = state.estaBloqueado;
           dibujarEscena(performance.now());
-        } else if (fase === "OFICIAL") {
-          fase = "COMPLETADO";
+        } else if (state.fase === "OFICIAL") {
+          state.fase = "COMPLETADO";
           const aprobado = precision >= 75 && totalErrores <= 5 && tErrorSeg <= 3.0;
           const bioReg = await ejecutarCapturaCp2();
           const payload = {
             modulo: "punteo",
             estado: "completado",
             timestamp: new Date().toISOString(),
-            duracionSeg: Number((duracionMs / 1000).toFixed(1)),
-            aciertos,
+            duracionSeg: Number((state.duracionMs / 1000).toFixed(1)),
+            aciertos: state.aciertos,
             errores: totalErrores,
-            omisiones,
-            tiempoErrorMs: Math.round(tiempoErrorMs),
+            omisiones: state.omisiones,
+            tiempoErrorMs: Math.round(state.tiempoErrorMs),
             tiempoErrorSeg: tErrorSeg,
             precision,
             precisionPct: precision,
             efectividad: precision,
-            distanciaCm: distanciaMedidaCm,
+            distanciaCm: state.distanciaMedidaCm,
             aprobado,
             dictamen: aprobado ? "APROBADO" : "OBSERVADO",
             calibracionEquipo: {
@@ -1067,7 +1102,7 @@
 
           txtFase.textContent = "Simulación Oficial Completada ✓";
           dotFase.style.background = "#38bdf8";
-          txtEstado.textContent = `Aciertos: ${aciertos} · Precisión: ${precision}% · ${distanciaMedidaCm} cm · CP2 guardado.`;
+          txtEstado.textContent = `Aciertos: ${state.aciertos} · Precisión: ${precision}% · ${state.distanciaMedidaCm} cm · CP2 guardado.`;
           btnAccion.textContent = `✓ EJECUTADO (${precision}% PREC.) · VOLVER AL MENÚ →`;
           btnAccion.className = "btn-main-action oficial";
           btnAccion.disabled = false;
@@ -1075,7 +1110,7 @@
       }
 
       function dibujarEscena(now) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
 
         for (let i = 0; i < NUM_CARRILES; i++) {
           const cx = posXCarril(i);
@@ -1084,24 +1119,24 @@
           ctx.setLineDash([5, 5]);
           ctx.beginPath();
           ctx.moveTo(cx, 12);
-          ctx.lineTo(cx, canvas.height - 16);
+          ctx.lineTo(cx, LOGICAL_H - 16);
           ctx.stroke();
           ctx.setLineDash([]);
         }
 
-        const pulsoActivo = pulsoZonaMs > 0 && (now - pulsoZonaMs) < 160;
-        ctx.fillStyle = pulsoActivo ? pulsoZonaColor : "rgba(234, 179, 8, 0.14)";
-        ctx.fillRect(18, ZONA_Y - ZONA_ALTO / 2, canvas.width - 36, ZONA_ALTO);
+        const pulsoActivo = state.pulsoZonaMs > 0 && (now - state.pulsoZonaMs) < 160;
+        ctx.fillStyle = pulsoActivo ? state.pulsoZonaColor : "rgba(234, 179, 8, 0.14)";
+        ctx.fillRect(18, ZONA_Y - ZONA_ALTO / 2, LOGICAL_W - 36, ZONA_ALTO);
         ctx.strokeStyle = "#eab308";
         ctx.lineWidth = 2;
-        ctx.strokeRect(18, ZONA_Y - ZONA_ALTO / 2, canvas.width - 36, ZONA_ALTO);
+        ctx.strokeRect(18, ZONA_Y - ZONA_ALTO / 2, LOGICAL_W - 36, ZONA_ALTO);
 
         ctx.fillStyle = "#fde047";
         ctx.font = "bold 10px sans-serif";
         ctx.textAlign = "right";
-        ctx.fillText("ZONA DE IMPACTO", canvas.width - 26, ZONA_Y - ZONA_ALTO / 2 - 5);
+        ctx.fillText("ZONA DE IMPACTO", LOGICAL_W - 26, ZONA_Y - ZONA_ALTO / 2 - 5);
 
-        blancos.forEach(b => {
+        state.blancos.forEach(b => {
           let fill = "#38bdf8";
           if (b.estado === "ACIERTO") fill = "#10b981";
           if (b.estado === "FALLO") fill = "#ef4444";
@@ -1115,78 +1150,78 @@
           ctx.stroke();
         });
 
-        if (!corriendo && fase !== "COMPLETADO" && fase !== "BLOQUEADO") {
+        if (!state.corriendo && state.fase !== "COMPLETADO" && state.fase !== "BLOQUEADO") {
           ctx.fillStyle = "rgba(148, 163, 184, 0.7)";
           ctx.font = "bold 12px sans-serif";
           ctx.textAlign = "center";
-          ctx.fillText("ESPERANDO INICIO DE RONDA", canvas.width / 2, 34);
+          ctx.fillText("ESPERANDO INICIO DE RONDA", LOGICAL_W / 2, 34);
         }
       }
 
       function loop(now) {
-        if (!corriendo || estaBloqueado || pausadoPorDistancia) return;
-        const dtMs = Math.min(60, now - ultimoFrameMs);
-        ultimoFrameMs = now;
-        const transcurrido = now - inicioMs;
+        if (!state.corriendo || state.estaBloqueado || state.pausadoPorDistancia) return;
+        const dtMs = Math.min(60, now - state.ultimoFrameMs);
+        state.ultimoFrameMs = now;
+        const transcurrido = now - state.inicioMs;
 
-        if (now - ultimoSpawnMs >= intervaloSpawnMs) {
+        if (now - state.ultimoSpawnMs >= state.intervaloSpawnMs) {
           spawnBlanco();
-          ultimoSpawnMs = now;
+          state.ultimoSpawnMs = now;
         }
 
-        blancos.forEach(b => {
+        state.blancos.forEach(b => {
           b.y += b.vy * (dtMs / 1000);
           if (b.estado === "ACTIVO" && b.y > ZONA_Y + ZONA_ALTO * 0.75) {
             b.estado = "FALLO";
             b.tMarca = now;
-            omisiones++;
-            tiempoErrorMs += 250;
+            state.omisiones++;
+            state.tiempoErrorMs += 250;
           }
         });
 
-        blancos = blancos.filter(b => {
-          if (b.estado === "ACTIVO") return b.y < canvas.height + 24;
+        state.blancos = state.blancos.filter(b => {
+          if (b.estado === "ACTIVO") return b.y < LOGICAL_H + 24;
           return (now - b.tMarca) < 220;
         });
 
         actualizarMetricasUI(transcurrido);
         dibujarEscena(now);
 
-        if (transcurrido >= duracionMs) {
+        if (transcurrido >= state.duracionMs) {
           finalizarRonda();
           return;
         }
 
-        rafId = requestAnimationFrame(loop);
+        state.rafId = requestAnimationFrame(loop);
       }
 
       function iniciarRonda() {
-        if (fase === "COMPLETADO" || fase === "BLOQUEADO") {
+        if (state.fase === "COMPLETADO" || state.fase === "BLOQUEADO") {
           volverMenuPsicosensometrico();
           return;
         }
-        if (estaBloqueado) return;
-        if (corriendo) {
+        if (state.estaBloqueado) return;
+        if (state.corriendo) {
           registrarDisparo();
           return;
         }
 
-        blancos = [];
-        aciertos = 0;
-        errores = 0;
-        omisiones = 0;
-        tiempoErrorMs = 0;
-        ultimoCarrilSpawn = -1;
-        pausadoPorDistancia = false;
+        state.blancos = [];
+        state.aciertos = 0;
+        state.errores = 0;
+        state.omisiones = 0;
+        state.tiempoErrorMs = 0;
+        state.ultimoCarrilSpawn = -1;
+        state.pausadoPorDistancia = false;
         actualizarMetricasUI(0);
-        corriendo = true;
-        inicioMs = performance.now();
-        ultimoFrameMs = inicioMs;
-        ultimoSpawnMs = inicioMs - intervaloSpawnMs;
+        state.corriendo = true;
+        state.inicioMs = performance.now();
+        state.ultimoFrameMs = state.inicioMs;
+        state.ultimoSpawnMs = state.inicioMs - state.intervaloSpawnMs;
         btnAccion.textContent = "🎯 MARCAR EN ZONA DORADA (ESPACIO / CLIC)";
         btnAccion.className = "btn-main-action disparar";
         txtEstado.textContent = "Ronda en curso: intercepta las esferas en la franja dorada.";
-        rafId = requestAnimationFrame(loop);
+        state.rafId = requestAnimationFrame(loop);
       }
 
       btnAccion.addEventListener("pointerdown", (e) => {
@@ -1196,7 +1231,7 @@
 
       canvas.addEventListener("pointerdown", (e) => {
         e.preventDefault();
-        if (corriendo && !estaBloqueado) registrarDisparo();
+        if (state.corriendo && !state.estaBloqueado) registrarDisparo();
       });
 
       window.addEventListener("keydown", (e) => {
@@ -1207,25 +1242,23 @@
         if (modalAyuda.classList.contains("open")) return;
         if (e.code === "Space" || e.key === " ") {
           e.preventDefault();
-          if (fase === "BLOQUEADO" || estaBloqueado) return;
-          if (corriendo) registrarDisparo();
+          if (state.fase === "BLOQUEADO" || state.estaBloqueado) return;
+          if (state.corriendo) registrarDisparo();
           else iniciarRonda();
         }
       });
 
-      function limpiarSalidaPunteo() {
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-        detenerCamara();
-      }
+      window.addEventListener("resize", () => {
+        configurarCanvasHiDPI();
+        dibujarEscena(performance.now());
+      });
 
       window.addEventListener("beforeunload", limpiarSalidaPunteo);
       window.addEventListener("pagehide", limpiarSalidaPunteo);
 
+      configurarCanvasHiDPI();
       dibujarEscena(performance.now());
-      if (fase !== "BLOQUEADO") {
+      if (state.fase !== "BLOQUEADO") {
         if (document.readyState === "loading") {
           document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
         } else {

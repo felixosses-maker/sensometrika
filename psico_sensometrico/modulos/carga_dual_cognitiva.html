@@ -6,6 +6,7 @@
     <title>SENSOMETRIKA | Carga Cognitiva Dual B2B Pro</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="../psico-sync-core.js"></script>
+    <script src="../supabase-telemetry.js" defer></script>
     <!-- LIBRERÍAS MEDIAPIPE PARA TELEMETRÍA BIOMÉTRICA -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
@@ -728,6 +729,43 @@
             localStorage.setItem(`sensometrika_demo_completado_${claveModulo}_${cleanRut}_${sessionId}`, 'true');
         }
 
+        async function persistirModuloCargaDualRemoto(registroData) {
+            if (SyncCore && typeof SyncCore.guardarModuloSesion === 'function' && !esFlujoDemo) {
+                SyncCore.guardarModuloSesion(rutEvaluado, sessionId, 'carga_dual', registroData, runScope);
+            }
+
+            const telemetria = window.SmkSupabaseTelemetry;
+            if (!telemetria || typeof telemetria.registrarTelemetria !== 'function' || esFlujoDemo) {
+                return;
+            }
+
+            const empresaRaw = parseJsonSafe(localStorage.getItem('smk_psico_consola_empresa'));
+            const empresaNombre =
+                (empresaRaw && (empresaRaw.empresa || empresaRaw.razonSocial)) ||
+                datosUsuario.empresa ||
+                localStorage.getItem('smk_psico_consola_empresa') ||
+                'EMPRESA_PSICO_B2B';
+
+            try {
+                await telemetria.registrarTelemetria('evaluaciones_pro_b2b', {
+                    company_id: typeof empresaNombre === 'string' ? empresaNombre : 'EMPRESA_PSICO_B2B',
+                    evaluator_id: 'SIMULADOR_CARGA_DUAL',
+                    evaluated_rut: cleanRut,
+                    evaluated_name: datosUsuario.nombre || cleanRut,
+                    module_code: 'CARGA_DUAL',
+                    modality_code: 'PSICOSENSOMETRICO_B2B',
+                    metrics: {
+                        ...registroData,
+                        modulo: 'carga_dual',
+                        session_id: sessionId,
+                        session_trabajador: sessionId,
+                        perfil_cargo: perfilCargo
+                    },
+                    is_valid_test: true
+                });
+            } catch (_e) {}
+        }
+
         function marcarCompletadoOficialEnMenu(registroData) {
             const modIdMenu = 'carga_dual';
             const payloadModulo = {
@@ -769,6 +807,8 @@
                     modulosEjecutados: [{ id: 'carga_dual', completado: true, timestamp: registroData.timestamp }]
                 });
             }
+
+            persistirModuloCargaDualRemoto(registroData);
         }
 
         function resolverDestinoCargaDual() {
