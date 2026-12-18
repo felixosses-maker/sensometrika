@@ -952,6 +952,7 @@
   <script>
     window.__SMK_ENVIO_CORREO_EN_CURSO__ = window.__SMK_ENVIO_CORREO_EN_CURSO__ || {};
     window.__SMK_SYNC_REMOTO_HECHO__ = window.__SMK_SYNC_REMOTO_HECHO__ || {};
+    window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__ = window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__ || {};
 
     (async function () {
       const MAX_FOTOS_HDV = 3;
@@ -1142,6 +1143,18 @@
         return null;
       }
 
+      function extraerInformeDesdePayloadJson(remoto) {
+        if (!remoto || typeof remoto !== "object") return null;
+        const pj = remoto.payload_json ? parseJsonSafe(remoto.payload_json) : null;
+        if (pj && typeof pj === "object") {
+          const modulosValidos = Array.isArray(pj.modulos) && pj.modulos.length > 0
+            ? pj.modulos
+            : (Array.isArray(remoto.modulos) ? remoto.modulos : []);
+          return { ...remoto, ...pj, modulos: modulosValidos };
+        }
+        return remoto;
+      }
+
       async function hidratarModulosDesdeSupabase(cleanRut, rutTexto, sesionesCandidatas, sessionId) {
         try {
           const urlSupa = window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ || (typeof SUPABASE_URL !== "undefined" ? SUPABASE_URL : "");
@@ -1174,10 +1187,11 @@
             const mMetrics = row?.metrics && typeof row.metrics === "object" ? row.metrics : {};
             const rowSession = String(mMetrics.session_id || mMetrics.session || mMetrics.sessionId || "").trim();
             const rowSessionNorm = normalizarSessionBase(rowSession);
-            const coincideSes = !rowSession
-              || sesionesCandidatas.includes(rowSession)
+            const coincideSes = Boolean(rowSession) && (
+              sesionesCandidatas.includes(rowSession)
               || rowSession === sessionId
-              || (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual));
+              || (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual))
+            );
             if (!coincideSes) continue;
 
             const codeNorm = String(row.module_code || mMetrics.module_code || "").toLowerCase();
@@ -1194,15 +1208,6 @@
         } catch (_e) {
           return {};
         }
-      }
-
-      function extraerInformeDesdePayloadJson(remoto) {
-        if (!remoto || typeof remoto !== "object") return null;
-        const pj = remoto.payload_json ? parseJsonSafe(remoto.payload_json) : null;
-        if (pj && typeof pj === "object") {
-          return { ...remoto, ...pj };
-        }
-        return remoto;
       }
 
       async function renderizarInforme(forzarRemoto = false) {
@@ -1283,7 +1288,7 @@
           });
           const remoto = extraerInformeDesdePayloadJson(remotoRaw);
           if (remoto) {
-            informeCanonico = { ...(informeCanonico || {}), ...remoto };
+            informeCanonico = extraerInformeDesdePayloadJson({ ...(informeCanonico || {}), ...remoto });
             if (typeof SyncCore.guardarInformeCanonico === "function") {
               SyncCore.guardarInformeCanonico(informeCanonico);
             }
@@ -2597,13 +2602,15 @@
         const hdvBloqueoBox = document.getElementById("hdvBloqueoBox");
 
         let dictamenTexto = "";
+        let dictamenCorto = "PENDIENTE";
         let estadoResumenCorto = "PENDIENTE";
         let imprimirDeshabilitado = true;
 
         if (hdvPendienteBloqueo) {
           hdvBloqueoBox.classList.add("visible");
           bannerEl.className = "dictamen-banner alerta";
-          dictamenTexto = "INFORME BLOQUEADO · ARCHIVO HDV PENDIENTE";
+          dictamenCorto = "INFORME BLOQUEADO · ARCHIVO HDV PENDIENTE";
+          dictamenTexto = dictamenCorto;
           estadoResumenCorto = "PENDIENTE HDV";
           dictTituloEl.textContent = dictamenTexto;
           dictDetEl.textContent = "El archivo de Hoja de Vida del Conductor (HDV) quedó pendiente. Sube el PDF o hasta 3 fotos y finaliza el proceso para generar el informe.";
@@ -2616,14 +2623,16 @@
           if (esModoInvite) {
             imprimirDeshabilitado = false;
             bannerEl.className = "dictamen-banner apto";
-            dictamenTexto = `DICTAMEN DEMO EJECUTIVO — RIESGO ${pctRiesgoEvaluacion ?? 0}% · APTITUD ${indiceAptitudEvaluacion ?? 100}% (${empresa.toUpperCase()})`;
+            dictamenCorto = `DICTAMEN DEMO EJECUTIVO (${empresa.toUpperCase()})`;
+            dictamenTexto = `${dictamenCorto} — RIESGO ${pctRiesgoEvaluacion ?? 0}% · APTITUD ${indiceAptitudEvaluacion ?? 100}%`;
             estadoResumenCorto = "DEMO EJECUTIVA";
             dictTituloEl.textContent = dictamenTexto;
             dictDetEl.textContent = `Cobertura ${pctCobertura}% · Vista ejecutiva de demostración bajo entorno cerrado SENSOMETRIKA.`;
           } else if (!hayAlgunaEjecucion) {
             imprimirDeshabilitado = true;
             bannerEl.className = "dictamen-banner proceso";
-            dictamenTexto = "SESIÓN INICIADA · MÓDULOS PENDIENTES DE EJECUCIÓN";
+            dictamenCorto = "SESIÓN INICIADA · MÓDULOS PENDIENTES DE EJECUCIÓN";
+            dictamenTexto = dictamenCorto;
             estadoResumenCorto = "PENDIENTE";
             dictTituloEl.textContent = dictamenTexto;
             dictDetEl.textContent = "Aún no se han registrado módulos completados en esta sesión.";
@@ -2631,14 +2640,16 @@
           } else if (!bateriaCompleta) {
             imprimirDeshabilitado = false;
             bannerEl.className = "dictamen-banner proceso";
-            dictamenTexto = `INFORME PARCIAL — RIESGO ${pctRiesgoEvaluacion ?? 0}% · APTITUD ${indiceAptitudEvaluacion ?? 100}% · COBERTURA ${pctCobertura}%`;
+            dictamenCorto = "INFORME PARCIAL";
+            dictamenTexto = `${dictamenCorto} — RIESGO ${pctRiesgoEvaluacion ?? 0}% · APTITUD ${indiceAptitudEvaluacion ?? 100}% · COBERTURA ${pctCobertura}%`;
             estadoResumenCorto = "PARCIAL";
             dictTituloEl.textContent = dictamenTexto;
             dictDetEl.textContent = `Batería parcial (${modulosCompletadosCount}/${totalModulosCount} módulos${testMarcado ? " + test" : ""}). Puede imprimir respaldo parcial o completar los módulos restantes.`;
           } else if (hdvAnalisis.alertaCritica || !biometriaIntegra || (pctRiesgoEvaluacion ?? 0) >= 55) {
             imprimirDeshabilitado = false;
             bannerEl.className = "dictamen-banner alerta";
-            dictamenTexto = `DICTAMEN PERICIAL NO APTO / REEVALUACIÓN — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}%`;
+            dictamenCorto = "DICTAMEN PERICIAL NO APTO / REEVALUACIÓN";
+            dictamenTexto = `${dictamenCorto} — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}%`;
             estadoResumenCorto = "NO APTO";
             dictTituloEl.textContent = dictamenTexto;
             dictDetEl.textContent = hdvAnalisis.alertaCritica
@@ -2649,14 +2660,16 @@
           } else if (tieneAlertasModulos || alertaTest || hdvObservada || (pctRiesgoEvaluacion ?? 0) > UMBRAL_RIESGO_VIGENCIA) {
             imprimirDeshabilitado = false;
             bannerEl.className = "dictamen-banner observado";
-            dictamenTexto = `DICTAMEN PERICIAL CON OBSERVACIONES — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}% · COBERTURA ${pctCobertura}%`;
+            dictamenCorto = "DICTAMEN PERICIAL CON OBSERVACIONES";
+            dictamenTexto = `${dictamenCorto} — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}% · COBERTURA ${pctCobertura}%`;
             estadoResumenCorto = "CON OBSERVACIONES";
             dictTituloEl.textContent = dictamenTexto;
             dictDetEl.textContent = "Se registran parámetros observados en telemetría, factores humanos o HDV; revisar triangulación pericial y prescripciones.";
           } else {
             imprimirDeshabilitado = false;
             bannerEl.className = "dictamen-banner apto";
-            dictamenTexto = `DICTAMEN PERICIAL FAVORABLE (APTO) — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}% · COBERTURA ${pctCobertura}%`;
+            dictamenCorto = "DICTAMEN PERICIAL FAVORABLE (APTO)";
+            dictamenTexto = `${dictamenCorto} — RIESGO ${pctRiesgoEvaluacion}% · APTITUD ${indiceAptitudEvaluacion}% · COBERTURA ${pctCobertura}%`;
             estadoResumenCorto = "APROBADO";
             dictTituloEl.textContent = dictamenTexto;
             dictDetEl.textContent = "Batería, validación de sesión, registro biométrico, factores humanos y HDV dentro de rangos operativos sin observaciones críticas.";
@@ -2835,7 +2848,8 @@
             perfilCargo: perfilCargoDetectado,
             empresa,
             correoEncargado,
-            dictamen: dictamenTexto,
+            dictamen: dictamenCorto,
+            dictamen_detalle: dictamenTexto,
             resumenEjecutivo: resumenEjecutivoTexto,
             estado: estadoResumenCorto,
             informeListo: bateriaCompleta,
@@ -2894,7 +2908,7 @@
                 informeListo: bateriaCompleta,
                 modulosCount: modulosCompletadosCount,
                 folio,
-                dictamen: dictamenTexto,
+                dictamen: dictamenCorto,
                 estadoResumen: estadoResumenCorto,
                 pctRiesgoEvaluacion,
                 indiceAptitudEvaluacion,
@@ -2947,7 +2961,14 @@
               guardadoRemotoOk = await SyncCore.sincronizarInformeRemoto(resumenInforme);
             }
 
-            if (forzarRemoto && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+            const debeRegistrarConsolidado = Boolean(
+              window.SmkSupabaseTelemetry
+              && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function"
+              && (forzarRemoto || !window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey])
+            );
+
+            if (debeRegistrarConsolidado) {
+              window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey] = true;
               await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
                 company_id: empresa,
                 evaluator_id: "INFORME_PERICIAL_PSICO",
@@ -2964,7 +2985,8 @@
                   registro_biometrico_cumplido: biometriaIntegra,
                   perfil_cargo: perfilCargoDetectado,
                   estado_resumen: estadoResumenCorto,
-                  dictamen: dictamenTexto,
+                  dictamen: dictamenCorto,
+                  dictamen_detalle: dictamenTexto,
                   resumen_ejecutivo: resumenEjecutivoTexto,
                   link_informe: urlInformeDirecto,
                   url_validacion_qr: qrUrl,
@@ -3006,7 +3028,7 @@
                     evaluado: nombre,
                     rut,
                     empresa,
-                    dictamen: dictamenTexto,
+                    dictamen: dictamenCorto,
                     reactimetro_ms: mReact.promMs ?? null,
                     palancas_toques: toquesPalancas,
                     punteo_pct: punteoValor,
@@ -3081,7 +3103,7 @@
                   sessionId,
                   folio,
                   estadoResumen: estadoResumenCorto,
-                  dictamen: dictamenTexto,
+                  dictamen: dictamenCorto,
                   resumenEjecutivo: resumenEjecutivoTexto,
                   resumenEjecutivoCorreo: resumenCorreoBloque,
                   pctAptitudFinal: indiceAptitudEvaluacion,
@@ -3214,6 +3236,15 @@
 
       window.addEventListener("pageshow", () => {
         renderizarInforme(false);
+      });
+
+      window.addEventListener("load", () => {
+        if (window.SmkSupabaseTelemetry && estadoActualInforme.informeFinalizadoYListo) {
+          const k = `${estadoActualInforme.folio}__${estadoActualInforme.sessionId}__${estadoActualInforme.hashHex}`;
+          if (!window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[k]) {
+            renderizarInforme(false);
+          }
+        }
       });
 
       const btnVolverMenu = document.getElementById("btnVolverMenu");
