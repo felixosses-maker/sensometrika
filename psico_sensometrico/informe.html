@@ -951,6 +951,7 @@
 
   <script>
     window.__SMK_ENVIO_CORREO_EN_CURSO__ = window.__SMK_ENVIO_CORREO_EN_CURSO__ || {};
+    window.__SMK_SYNC_REMOTO_HECHO__ = window.__SMK_SYNC_REMOTO_HECHO__ || {};
 
     (async function () {
       const MAX_FOTOS_HDV = 3;
@@ -985,8 +986,27 @@
         }
       });
 
+      function normalizarSearchParams(rawSearch) {
+        const s = String(rawSearch || "").trim();
+        if (!s) return new URLSearchParams();
+        const claves = [
+          "env", "mode", "rama", "token", "session", "folio",
+          "rut", "nombre", "cargo", "perfilCargo", "empresa",
+          "correo_apr", "correoEncargado", "cerrada", "postInforme",
+          "returnMenu", "plan", "orden", "blocks", "max_mod",
+          "invite_id", "hdv_req", "hdv_pendiente", "hdv_estado",
+          "hdv_archivo", "latenciaMs", "vigenciaMeses"
+        ];
+        const regex = new RegExp(`(?<!&)(?:${claves.join("|")})=`, "g");
+        const reparado = s
+          .replace(/^\?+/, "")
+          .replace(regex, (m) => `&${m}`)
+          .replace(/^&+/, "");
+        return new URLSearchParams(reparado);
+      }
+
       const queryString = window.location.search || "";
-      const urlParams = new URLSearchParams(queryString);
+      const urlParams = normalizarSearchParams(queryString);
       function obtenerParamSeguro(clave) {
         const v = urlParams.get(clave);
         return v ? String(v).trim() : "";
@@ -1043,6 +1063,10 @@
 
       const esModoInvite = (obtenerParamSeguro("mode")).toLowerCase() === "invite" || Boolean(obtenerParamSeguro("invite_id"));
       const inviteIdParam = obtenerParamSeguro("invite_id");
+      const planParam = obtenerParamSeguro("plan");
+      const ordenParam = obtenerParamSeguro("orden");
+      const blocksParam = obtenerParamSeguro("blocks");
+      const maxModParam = obtenerParamSeguro("max_mod");
 
       let estadoActualInforme = {
         informeFinalizadoYListo: false,
@@ -1161,6 +1185,15 @@
         }
       }
 
+      function extraerInformeDesdePayloadJson(remoto) {
+        if (!remoto || typeof remoto !== "object") return null;
+        const pj = remoto.payload_json ? parseJsonSafe(remoto.payload_json) : null;
+        if (pj && typeof pj === "object") {
+          return { ...remoto, ...pj };
+        }
+        return remoto;
+      }
+
       async function renderizarInforme(forzarRemoto = false) {
         const syncEl = document.getElementById("txtSyncBd");
         const fuentesDetectadas = ["local"];
@@ -1222,19 +1255,28 @@
             : normalizarSessionBase(rawSessionInicial));
 
         let informeCanonico = SyncCore && typeof SyncCore.leerInformeCanonico === "function"
-          ? SyncCore.leerInformeCanonico({ sessionId: sessionIdInicial, folio: folioUrl, rut: cleanRutUrl })
+          ? extraerInformeDesdePayloadJson(SyncCore.leerInformeCanonico({ sessionId: sessionIdInicial, folio: folioUrl, rut: cleanRutUrl }))
           : null;
         if (informeCanonico && SyncCore) fuentesDetectadas.push("SyncCore");
 
-        if ((!informeCanonico || forzarRemoto) && SyncCore && typeof SyncCore.consultarInformeRemoto === "function") {
-          const remoto = await SyncCore.consultarInformeRemoto({
+        const canonicoIncompleto = !informeCanonico
+          || !Array.isArray(informeCanonico.modulos)
+          || informeCanonico.modulos.length === 0
+          || Number(informeCanonico.coberturaPct ?? informeCanonico.pctCobertura ?? 0) === 0;
+
+        if ((canonicoIncompleto || forzarRemoto) && SyncCore && typeof SyncCore.consultarInformeRemoto === "function") {
+          const remotoRaw = await SyncCore.consultarInformeRemoto({
             sessionId: sessionIdInicial,
             folio: folioUrl,
             rut: cleanRutUrl
           });
+          const remoto = extraerInformeDesdePayloadJson(remotoRaw);
           if (remoto) {
-            informeCanonico = remoto;
-            if (!fuentesDetectadas.includes("SyncCore")) fuentesDetectadas.push("SyncCore");
+            informeCanonico = { ...(informeCanonico || {}), ...remoto };
+            if (typeof SyncCore.guardarInformeCanonico === "function") {
+              SyncCore.guardarInformeCanonico(informeCanonico);
+            }
+            if (!fuentesDetectadas.includes("SyncCoreRemoto")) fuentesDetectadas.push("SyncCoreRemoto");
           }
         }
 
@@ -1265,10 +1307,6 @@
           : limpiarRutFallback(rut);
 
         const modeParam = obtenerParamSeguro("mode") || usuarioSesion.mode || "b2b";
-        const planParam = obtenerParamSeguro("plan") || usuarioSesion.plan || "";
-        const ordenParam = obtenerParamSeguro("orden") || usuarioSesion.orden || "";
-        const blocksParam = obtenerParamSeguro("blocks") || usuarioSesion.blocks || "";
-        const maxModParam = obtenerParamSeguro("max_mod") || usuarioSesion.max_mod || "";
 
         const rawSession = sessionUrl
           || informeCanonico?.sessionId
@@ -1340,6 +1378,7 @@
           || usuarioSesion?.sesionValidada === true
           || estadoConsolidadoCore
           || sesionMarcadaCerrada
+          || informeCanonico?.sesionValidada === true
           || esModoInvite
         );
 
@@ -1455,7 +1494,7 @@
 
         function planPrefiereSemestral() {
           const planTexto = String(
-            obtenerParamSeguro("plan")
+            planParam
             || planEmpresa.plan
             || consolaEmpresa.plan
             || usuarioSesion.plan
@@ -1593,17 +1632,17 @@
 
           if (informeCanonico && Array.isArray(informeCanonico.modulos)) {
             const infMod = informeCanonico.modulos.find((m) => {
-              const nom = String(m?.nombre || m?.id || m?.modulo || "").toLowerCase();
+              const nom = String(m?.nombre || m?.id || m?.modulo || m?.m || "").toLowerCase();
               return aliases.some((a) => nom.includes(a)) || (modId === "cargadual" && nom.includes("dual"));
             });
-            if (infMod && (infMod.estado === "EJECUTADO" || infMod.estado === "OBSERVADO" || infMod.completado === true)) {
+            if (infMod && (infMod.estado === "EJECUTADO" || infMod.estado === "OBSERVADO" || infMod.completado === true || infMod.c === true)) {
               return {
                 estado: "completado",
                 completado: true,
                 _desdeInformeCanonico: true,
-                _metricaTexto: infMod.metrica || infMod.principal || null,
+                _metricaTexto: infMod.metrica || infMod.principal || infMod.p || null,
                 _precisionTexto: infMod.precision || infMod.estabilidad || null,
-                _erroresTexto: infMod.errores ?? null
+                _erroresTexto: infMod.errores ?? infMod.e ?? null
               };
             }
           }
@@ -1640,8 +1679,8 @@
 
           if (informeCanonico && Array.isArray(informeCanonico.modulos)) {
             const enInf = informeCanonico.modulos.some((m) => {
-              const nom = String(m?.nombre || m?.id || m?.modulo || "").toLowerCase();
-              return aliases.some((a) => nom.includes(a)) && (m.estado === "EJECUTADO" || m.estado === "OBSERVADO" || m.completado === true);
+              const nom = String(m?.nombre || m?.id || m?.modulo || m?.m || "").toLowerCase();
+              return aliases.some((a) => nom.includes(a)) && (m.estado === "EJECUTADO" || m.estado === "OBSERVADO" || m.completado === true || m.c === true);
             });
             if (enInf) return true;
           }
@@ -1791,7 +1830,8 @@
             identidadGuardada?.firma,
             sesionObj?.firma,
             sesionObj?.checkpoints?.cp1_apertura?.firmaDataUrl,
-            usuarioSesion?.firma
+            usuarioSesion?.firma,
+            informeCanonico?.firma
           );
 
           for (const item of candidatosFirma) {
@@ -1805,6 +1845,7 @@
 
         function detectarRegistroBiometricoCumplido(firmaDataUrl) {
           if (firmaDataUrl) return true;
+          if (informeCanonico?.registroBiometricoCumplido === true || informeCanonico?.firmaPresente === true) return true;
           if (sesionObj?.biometriaRegistrada === true || sesionObj?.biometriaValidada === true || sesionObj?.registroBiometrico === true) {
             return true;
           }
@@ -1839,7 +1880,7 @@
           <div class="firma-card">
             <span class="firma-card-tag">Firma Digital del Evaluado</span>
             <div class="firma-box ${firmaImg ? "has-img" : ""}">
-              ${firmaImg ? `<img src="${firmaImg}" alt="Firma digital del evaluado">` : `<span>Sin firma registrada en sesión</span>`}
+              ${firmaImg ? `<img src="${firmaImg}" alt="Firma digital del evaluado">` : `<span>${biometriaIntegra ? "Firma registrada en sesión" : "Sin firma registrada en sesión"}</span>`}
             </div>
             <span class="firma-ts">${firmaImg ? "Firma registrada ✓" : (biometriaIntegra ? "Biometría registrada sin trazo gráfico" : "Pendiente de firma")}</span>
           </div>
@@ -2127,7 +2168,7 @@
 
         const dimsObj = (testData && testData.dimensiones && typeof testData.dimensiones === "object" && !testData._desdeInformeCanonico)
           ? testData.dimensiones
-          : null;
+          : (informeCanonico?.testScore && typeof informeCanonico.testScore === "object" ? informeCanonico.testScore : null);
         const subescalasTest = (testData && testData.subescalasRiesgo && !testData._desdeInformeCanonico)
           ? testData.subescalasRiesgo
           : null;
@@ -2310,7 +2351,8 @@
         const testRiesgoPct = testConDatosReales
           ? Math.round(desvPromedioTestPct * PESO_TEST_RIESGO)
           : 0;
-        const bioRiesgoPct = (hayAlgunaEjecucion && !biometriaIntegra) ? 6 : 0;
+        const tieneEvidenciaCargada = modulosCompletadosCount > 0 || testConDatosReales;
+        const bioRiesgoPct = (hayAlgunaEjecucion && tieneEvidenciaCargada && !biometriaIntegra) ? 6 : 0;
         const latenciaRiesgoPct = (hayAlgunaEjecucion && alertaLatenciaAlta) ? 6 : 0;
         const hdvRiesgoPct = hayAlgunaEjecucion ? hdvAnalisis.aporteRiesgo : 0;
 
@@ -2712,19 +2754,21 @@
 
         const urlInformeDirecto = (() => {
           const u = new URL("informe.html", window.location.href);
-          u.search = "";
-          u.searchParams.set("env", "psicosensometrico");
-          u.searchParams.set("mode", modeParam || "b2b");
-          u.searchParams.set("rama", "psico_sensometrico");
-          u.searchParams.set("session", sessionId);
-          u.searchParams.set("folio", folio);
-          if (cleanRut) u.searchParams.set("rut", rut);
-          if (nombre && nombre !== "Evaluado No Especificado") u.searchParams.set("nombre", nombre);
-          if (cargo) u.searchParams.set("cargo", cargo);
-          if (empresa) u.searchParams.set("empresa", empresa);
-          if (correoEncargado) u.searchParams.set("correo_apr", correoEncargado);
-          u.searchParams.set("cerrada", "1");
-          u.searchParams.set("postInforme", "1");
+          const params = new URLSearchParams({
+            env: "psicosensometrico",
+            mode: modeParam || "b2b",
+            rama: "psico_sensometrico",
+            session: sessionId,
+            folio,
+            cerrada: "1",
+            postInforme: "1"
+          });
+          if (cleanRut) params.set("rut", rut);
+          if (nombre && nombre !== "Evaluado No Especificado") params.set("nombre", nombre);
+          if (cargo) params.set("cargo", cargo);
+          if (empresa) params.set("empresa", empresa);
+          if (correoEncargado) params.set("correo_apr", correoEncargado);
+          u.search = params.toString();
           return u.toString();
         })();
 
@@ -2796,14 +2840,20 @@
             venceFecha: fechasVig.fechaVencimientoStr,
             fechaVencimiento: fechasVig.fechaVencimientoStr,
             hdvEstado: hdvAnalisis.estado,
+            latenciaEquipoMs,
             bioFirma: firmaImg ? "Firma y sesión registradas" : (biometriaIntegra ? "Biometría registrada" : "Pendiente"),
             sesionValidada,
             registroBiometricoCumplido: biometriaIntegra,
+            firmaPresente: Boolean(firmaImg),
+            firma: firmaImg || null,
             hashIntegridad: hashHex,
             hash: hashHex,
             urlValidacion: qrUrl,
             linkInforme: urlInformeDirecto,
             fechaEmision: fechasVig.fechaEmisionStr,
+            testScore: (dimsObj || d3Efectivo !== null || d4Efectivo !== null || roEfectivo !== null)
+              ? { d1: d1Score, d2: d2Score, d3: d3Efectivo, d4: d4Efectivo, ro: roEfectivo, vc: vcScore }
+              : null,
             modulos: listaModulos.map((m) => ({
               nombre: m.nombre,
               metrica: m.principal,
@@ -2873,6 +2923,19 @@
                   : (esNumeroFinito(puntData?.precision) ? puntData.precision : null))
             );
 
+            const syncSessionKey = `${folio}__${sessionId}__${hashHex}`;
+            const debeSincronizarRemoto = Boolean(
+              SyncCore
+              && typeof SyncCore.sincronizarInformeRemoto === "function"
+              && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])
+            );
+
+            let guardadoRemotoOk = false;
+            if (debeSincronizarRemoto) {
+              window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey] = true;
+              guardadoRemotoOk = await SyncCore.sincronizarInformeRemoto(resumenInforme);
+            }
+
             if (forzarRemoto && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
               await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
                 company_id: empresa,
@@ -2918,11 +2981,6 @@
                 integrity_hash: hashHex,
                 is_valid_test: aprobadoConsolidado
               });
-            }
-
-            let guardadoRemotoOk = false;
-            if (forzarRemoto && SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function") {
-              guardadoRemotoOk = await SyncCore.sincronizarInformeRemoto(resumenInforme);
             }
 
             if (forzarRemoto) {
@@ -3150,7 +3208,7 @@
       const btnVolverMenu = document.getElementById("btnVolverMenu");
       btnVolverMenu.addEventListener("click", () => {
         btnVolverMenu.disabled = true;
-        const paramsVolver = new URLSearchParams(window.location.search);
+        const paramsVolver = normalizarSearchParams(window.location.search);
         paramsVolver.set("env", "psicosensometrico");
         paramsVolver.set("vigenciaMeses", String(estadoActualInforme.vigenciaMeses));
         if (estadoActualInforme.informeFinalizadoYListo) {

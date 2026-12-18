@@ -831,6 +831,7 @@
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
       const STORAGE_EMPRESA_PSICO = "smk_psico_consola_empresa";
       const STORAGE_NOMINA_PSICO = "smk_psico_nomina_enlaces_v1";
+      const STORAGE_NOMINA_LEGACY = "smk_psico_consola_nomina";
       const SyncCore = window.SmkPsicoSync || null;
 
       function obtenerParamSeguro(clave) {
@@ -881,6 +882,16 @@
 
       function validarCorreoBasico(email) {
         return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim());
+      }
+
+      function asignarHrefSeguro(el, url, esquemasPermitidos) {
+        if (!el) return;
+        const raw = String(url || "").trim();
+        const lower = raw.toLowerCase();
+        const ok = (esquemasPermitidos || ["https:", "http:", "mailto:", "sms:"]).some(function (prefix) {
+          return lower.indexOf(prefix) === 0;
+        });
+        el.href = ok ? raw : "#";
       }
 
       function extraerCodigoCompra(obj, fallback) {
@@ -1095,6 +1106,38 @@
         return [];
       }
 
+      function cargarNominaInicialConMigracion() {
+        const actual = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), []);
+        const legacy = parseSafe(localStorage.getItem(STORAGE_NOMINA_LEGACY), []);
+        const listaActual = Array.isArray(actual) ? actual : [];
+        const listaLegacy = Array.isArray(legacy) ? legacy : [];
+
+        if (!listaLegacy.length) return listaActual;
+
+        const mapa = new Map();
+        listaActual.forEach(function (item) {
+          if (!item || typeof item !== "object") return;
+          const k = String(item.token || item.sessionId || `${limpiarRut(item.rut)}_${item.id || ""}`).trim();
+          if (k) mapa.set(k, Object.assign({}, item));
+        });
+
+        listaLegacy.forEach(function (item) {
+          if (!item || typeof item !== "object") return;
+          const k = String(item.token || item.sessionId || `${limpiarRut(item.rut)}_${item.id || ""}`).trim();
+          if (k && !mapa.has(k)) {
+            mapa.set(k, Object.assign({}, item));
+          }
+        });
+
+        const migrada = Array.from(mapa.values()).sort(function (a, b) {
+          return (Number(b.id) || 0) - (Number(a.id) || 0);
+        });
+
+        localStorage.setItem(STORAGE_NOMINA_PSICO, JSON.stringify(migrada));
+        localStorage.removeItem(STORAGE_NOMINA_LEGACY);
+        return migrada;
+      }
+
       function construirEstadoConsolidadoPsico() {
         const sidUrl = obtenerParamSeguro("session");
         const porSesionGuardada = sidUrl ? parseSafe(localStorage.getItem(`${STORAGE_EMPRESA_PSICO}_${sidUrl}`), null) : null;
@@ -1227,7 +1270,7 @@
 
       let codigoCompraSeleccionadoPsico = obtenerParamSeguro("codigoCompra") || "TODAS";
       let filtroActualPsico = "TODOS";
-      let nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), []);
+      let nominaPsico = cargarNominaInicialConMigracion();
       let ultimoRegistroActualPsico = null;
       let telemetriaRemotaPorClave = {};
       let clienteRealtime = null;
@@ -1278,6 +1321,22 @@
         return (empresaDataPsico.comprasLotes || []).find(function (l) { return l.codigoCompra === codCompra; }) || null;
       }
 
+      function resolverCodigoCompraParaEmision(cargoNombre) {
+        const loteActivo = obtenerLotePorCodigoPsico(codigoCompraSeleccionadoPsico);
+        if (loteActivo) {
+          return disponiblesPorCargoPsico(cargoNombre, loteActivo.codigoCompra) > 0 ? loteActivo.codigoCompra : "";
+        }
+
+        const lotes = empresaDataPsico.comprasLotes || [];
+        for (let i = 0; i < lotes.length; i++) {
+          const cod = lotes[i].codigoCompra;
+          if (disponiblesPorCargoPsico(cargoNombre, cod) > 0) {
+            return cod;
+          }
+        }
+        return "";
+      }
+
       function disponiblesPorCargoPsico(cargoNombre, codCompra) {
         const compraEval = codCompra || codigoCompraSeleccionadoPsico;
         const nominaEmp = obtenerNominaEmpresaPsico();
@@ -1307,6 +1366,8 @@
 
       function renderizarSelectorCodigosCompraPsico() {
         const selCompra = document.getElementById("selCodigoCompraPsico");
+        if (document.activeElement === selCompra) return;
+
         const pillsCompra = document.getElementById("pillsCodigosCompraPsico");
         const nominaEmp = obtenerNominaEmpresaPsico();
         const lotes = empresaDataPsico.comprasLotes || [];
@@ -1340,6 +1401,8 @@
 
       function cargarSelectCargosPsico() {
         const sel = document.getElementById("selCargoPsico");
+        if (document.activeElement === sel) return;
+
         const valorPrevio = sel.value;
         const loteActivo = obtenerLotePorCodigoPsico(codigoCompraSeleccionadoPsico);
         const baseCargos = loteActivo && Array.isArray(loteActivo.cargos) && loteActivo.cargos.length > 0
@@ -1502,8 +1565,8 @@
         if (!item) return;
         ultimoRegistroActualPsico = item;
         document.getElementById("txtEnlaceUnicoPsico").value = construirLinkTrabajadorPsico(item);
-        document.getElementById("btnWhatsappActualPsico").href = armarUrlWhatsappPsico(item);
-        document.getElementById("btnSmsActualPsico").href = armarUrlSmsPsico(item);
+        asignarHrefSeguro(document.getElementById("btnWhatsappActualPsico"), armarUrlWhatsappPsico(item), ["https:", "http:"]);
+        asignarHrefSeguro(document.getElementById("btnSmsActualPsico"), armarUrlSmsPsico(item), ["sms:"]);
         document.getElementById("boxEnlaceGeneradoPsico").style.display = "flex";
       }
 
@@ -1622,9 +1685,9 @@
 
         const informeListo = Boolean(
           (infLocalCanonico && infLocalCanonico.informeListo === true) ||
+          (sesionCerrada && (modulosCount > 0 || Boolean(remoto && (remoto.dictamen || remoto.folio)))) ||
           (modulosCount > 0 && (
             bateriaCompleta ||
-            sesionCerrada ||
             (infReg && (infReg.informeDisponible === true || infReg.enviadoEncargado === true || infReg.informeListo === true)) ||
             (sesionGuardada && (sesionGuardada.estado === "EJECUTADO" || sesionGuardada.informeEmitido)) ||
             (remoto && (remoto.dictamen || remoto.folio))
@@ -1805,12 +1868,17 @@
         }
 
         try {
-          const resp = await sb
+          let query = sb
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
             .limit(500);
 
+          if (empresaDataPsico.empresa && typeof query.eq === "function") {
+            query = query.eq("company_id", empresaDataPsico.empresa);
+          }
+
+          const resp = await query;
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
             actualizarIndicadorLive("local", "● En Vivo · Modo Local");
@@ -2356,14 +2424,17 @@
           return;
         }
 
+        const codCompraAsignado = resolverCodigoCompraParaEmision(cargo);
+        if (!codCompraAsignado) {
+          mostrarAlertaPsico("No se encontró un código de compra con cupos libres para este cargo.", "err");
+          return;
+        }
+
         btn.disabled = true;
         btn.textContent = "⏳ Generando enlace y enviando correo...";
 
         const cRut = limpiarRut(rut);
         const tokenData = ConsolaPsicoTokenEngine.prepararTokenNuevo(cRut);
-        const codCompraAsignado = loteActivo
-          ? loteActivo.codigoCompra
-          : ((empresaDataPsico.comprasLotes && empresaDataPsico.comprasLotes[0] && empresaDataPsico.comprasLotes[0].codigoCompra) || empresaDataPsico.codigo || "COMPRA_PSICO");
 
         const ahora = new Date();
         const fechaStr = ahora.toLocaleDateString("es-CL") + ", " + ahora.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
@@ -2447,7 +2518,7 @@
         if (sincronizandoEnCurso) return;
         sincronizandoEnCurso = true;
         try {
-          nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
+          nominaPsico = cargarNominaInicialConMigracion();
           await hidratarResultadosTiempoRealDesdeSupabasePsico();
           renderizarTodoPsico(Boolean(forzarRender));
         } finally {
@@ -2504,7 +2575,7 @@
       });
 
       window.addEventListener("storage", function () {
-        nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
+        nominaPsico = cargarNominaInicialConMigracion();
         renderizarTodoPsico(true);
       });
 
