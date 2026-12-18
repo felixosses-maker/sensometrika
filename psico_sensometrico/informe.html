@@ -125,12 +125,6 @@
       overflow-wrap: anywhere;
     }
 
-    .sync-status a {
-      color: var(--accent-cyan);
-      font-weight: 700;
-      text-decoration: none;
-    }
-
     .hdv-bloqueo-box {
       background: rgba(245, 158, 11, 0.1);
       border: 1.5px solid rgba(245, 158, 11, 0.65);
@@ -966,9 +960,6 @@
       const PESO_TEST_RIESGO = 0.35;
       const SyncCore = window.SmkPsicoSync || null;
 
-      let renderEnCurso = null;
-      let renderPendienteForzar = false;
-
       const BATERIAS_PERFIL_MODULOS = {
         conductor: ["reactimetro", "vigilancia", "punteo"],
         conductor_bus_interurbano: ["reactimetro", "vigilancia", "cargadual", "punteo"],
@@ -977,53 +968,6 @@
         brigadista: ["vigilancia", "reactimetro", "punteo"],
         general: ["reactimetro", "palancas", "punteo", "vigilancia", "cargadual"]
       };
-
-      function escaparHtml(val) {
-        return String(val ?? "")
-          .replace(/&/g, "&")
-          .replace(/</g, "<")
-          .replace(/>/g, ">")
-          .replace(/"/g, """)
-          .replace(/'/g, "'");
-      }
-
-      function esUrlSegura(rawUrl) {
-        try {
-          const parsed = new URL(String(rawUrl || ""), window.location.href);
-          return parsed.protocol === "http:" || parsed.protocol === "https:";
-        } catch (_e) {
-          return false;
-        }
-      }
-
-      function esDataImageSegura(rawDataUrl) {
-        return typeof rawDataUrl === "string"
-          && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawDataUrl.trim());
-      }
-
-      function renderEstadoSync(contenedor, estadoBase, enlaceInforme, enlaceMailto, textoExtra = "") {
-        contenedor.textContent = "";
-        contenedor.appendChild(document.createTextNode(estadoBase));
-        if (textoExtra) {
-          contenedor.appendChild(document.createTextNode(textoExtra));
-        }
-        if (enlaceInforme && esUrlSegura(enlaceInforme.href)) {
-          contenedor.appendChild(document.createTextNode(" · "));
-          const aInf = document.createElement("a");
-          aInf.href = enlaceInforme.href;
-          aInf.target = "_blank";
-          aInf.rel = "noopener noreferrer";
-          aInf.textContent = enlaceInforme.label;
-          contenedor.appendChild(aInf);
-        }
-        if (enlaceMailto && /^mailto:/i.test(enlaceMailto.href)) {
-          contenedor.appendChild(document.createTextNode(" · "));
-          const aMail = document.createElement("a");
-          aMail.href = enlaceMailto.href;
-          aMail.textContent = enlaceMailto.label;
-          contenedor.appendChild(aMail);
-        }
-      }
 
       const logoImg = document.getElementById("logoSensometrikaImg");
       const candidatosLogo = [
@@ -1043,11 +987,8 @@
       });
 
       function normalizarSearchParams(rawSearch) {
-        const s = String(rawSearch || "").trim().replace(/^\?+/, "");
+        const s = String(rawSearch || "").trim();
         if (!s) return new URLSearchParams();
-        const params = new URLSearchParams(s);
-        if (params.size > 0) return params;
-
         const claves = [
           "env", "mode", "rama", "token", "session", "folio",
           "rut", "nombre", "cargo", "perfilCargo", "empresa",
@@ -1056,12 +997,16 @@
           "invite_id", "hdv_req", "hdv_pendiente", "hdv_estado",
           "hdv_archivo", "latenciaMs", "vigenciaMeses"
         ];
-        const regex = new RegExp(`(?:^|&)(${claves.join("|")})=`, "g");
-        const reparado = s.replace(regex, (m, k, offset) => (offset === 0 ? `${k}=` : `&${k}=`));
+        const regex = new RegExp(`(?<!&)(?:${claves.join("|")})=`, "g");
+        const reparado = s
+          .replace(/^\?+/, "")
+          .replace(regex, (m) => `&${m}`)
+          .replace(/^&+/, "");
         return new URLSearchParams(reparado);
       }
 
-      const urlParams = normalizarSearchParams(window.location.search || "");
+      const queryString = window.location.search || "";
+      const urlParams = normalizarSearchParams(queryString);
       function obtenerParamSeguro(clave) {
         const v = urlParams.get(clave);
         return v ? String(v).trim() : "";
@@ -1116,12 +1061,23 @@
           .replace(/^SESION_PRO_/, "SESION_PSICO_");
       }
 
-      const esModoInvite = (obtenerParamSeguro("mode")).toLowerCase() === "invite" || Boolean(obtenerParamSeguro("invite_id"));
+      const modeParamInicial = (obtenerParamSeguro("mode") || "b2b").toLowerCase();
+      const esModoB2C = modeParamInicial === "b2c" || modeParamInicial === "particular";
+      const esModoInvite = modeParamInicial === "invite" || Boolean(obtenerParamSeguro("invite_id"));
       const inviteIdParam = obtenerParamSeguro("invite_id");
       const planParam = obtenerParamSeguro("plan");
       const ordenParam = obtenerParamSeguro("orden");
       const blocksParam = obtenerParamSeguro("blocks");
       const maxModParam = obtenerParamSeguro("max_mod");
+
+      if (esModoB2C && !window.location.pathname.endsWith("informe_b2c.html")) {
+        const destinoB2c = new URL("informe_b2c.html", window.location.href);
+        destinoB2c.search = urlParams.toString();
+        if (destinoB2c.href !== window.location.href) {
+          window.location.replace(destinoB2c.toString());
+          return;
+        }
+      }
 
       let estadoActualInforme = {
         informeFinalizadoYListo: false,
@@ -1249,7 +1205,7 @@
         return remoto;
       }
 
-      async function ejecutarRenderInforme(forzarRemoto = false) {
+      async function renderizarInforme(forzarRemoto = false) {
         const syncEl = document.getElementById("txtSyncBd");
         const fuentesDetectadas = ["local"];
 
@@ -1426,7 +1382,8 @@
         );
 
         const sesionValidada = Boolean(
-          sesionObj?.validada === true
+          (cleanRut && cleanRut !== "SINRUT" && cleanRut !== "SRUT" && sessionId)
+          || sesionObj?.validada === true
           || sesionObj?.sesionValidada === true
           || sesionObj?.biometriaValidada === true
           || usuarioSesion?.sesionValidada === true
@@ -1581,10 +1538,10 @@
             : new Date();
           const venc = new Date(inicio.getTime());
           const diaOriginal = venc.getDate();
-          venc.setDate(1);
           venc.setMonth(venc.getMonth() + meses);
-          const ultimoDiaMes = new Date(venc.getFullYear(), venc.getMonth() + 1, 0).getDate();
-          venc.setDate(Math.min(diaOriginal, ultimoDiaMes));
+          if (venc.getDate() !== diaOriginal) {
+            venc.setDate(0);
+          }
           const dias = meses === 6 ? 180 : 365;
           return {
             fechaEmisionStr: inicio.toLocaleString("es-CL", { hour12: false }),
@@ -1890,8 +1847,8 @@
 
           for (const item of candidatosFirma) {
             if (!item) continue;
-            if (typeof item === "string" && esDataImageSegura(item)) return item;
-            if (typeof item === "object" && typeof item.dataUrl === "string" && esDataImageSegura(item.dataUrl)) return item.dataUrl;
+            if (typeof item === "string" && item.startsWith("data:image")) return item;
+            if (typeof item === "object" && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:image")) return item.dataUrl;
           }
 
           return null;
@@ -1930,11 +1887,12 @@
           ? (firmaImg ? "Cumplido (Firma y registro)" : "Cumplido (Registro en sesión)")
           : "Pendiente de registro";
 
-        const gridFirmaEl = document.getElementById("gridFirmaValidacion");
-        gridFirmaEl.innerHTML = `
+        document.getElementById("gridFirmaValidacion").innerHTML = `
           <div class="firma-card">
             <span class="firma-card-tag">Firma Digital del Evaluado</span>
-            <div class="firma-box ${firmaImg ? "has-img" : ""}" id="cajaFirmaImg"></div>
+            <div class="firma-box ${firmaImg ? "has-img" : ""}">
+              ${firmaImg ? `<img src="${firmaImg}" alt="Firma digital del evaluado">` : `<span>${biometriaIntegra ? "Firma registrada en sesión" : "Sin firma registrada en sesión"}</span>`}
+            </div>
             <span class="firma-ts">${firmaImg ? "Firma registrada ✓" : (biometriaIntegra ? "Biometría registrada sin trazo gráfico" : "Pendiente de firma")}</span>
           </div>
           <div class="validacion-sesion-panel">
@@ -1948,27 +1906,14 @@
             </div>
             <div class="val-item">
               <span>Identificador de Sesión</span>
-              <strong id="valSessionId"></strong>
+              <strong>${sessionId}</strong>
             </div>
             <div class="val-item">
               <span>Constancia del Evaluado</span>
-              <strong id="valConstancia"></strong>
+              <strong>${firmaImg ? `Firmado por ${nombre}` : "Sujeto a trazabilidad de sesión"}</strong>
             </div>
           </div>
         `;
-        const cajaFirmaImg = document.getElementById("cajaFirmaImg");
-        if (firmaImg) {
-          const imgFirma = document.createElement("img");
-          imgFirma.src = firmaImg;
-          imgFirma.alt = "Firma digital del evaluado";
-          cajaFirmaImg.appendChild(imgFirma);
-        } else {
-          const spanSinFirma = document.createElement("span");
-          spanSinFirma.textContent = biometriaIntegra ? "Firma registrada en sesión" : "Sin firma registrada en sesión";
-          cajaFirmaImg.appendChild(spanSinFirma);
-        }
-        document.getElementById("valSessionId").textContent = sessionId;
-        document.getElementById("valConstancia").textContent = firmaImg ? `Firmado por ${nombre}` : "Sujeto a trazabilidad de sesión";
 
         function tieneTelemetriaReal(d) {
           if (!d || typeof d !== "object" || d._desdeInformeCanonico) return false;
@@ -2037,21 +1982,41 @@
 
           if (!correspondePerfil && !completado) {
             return {
-              nombre: nombreModulo, modId, correspondePerfil: false, completado: false,
-              tieneDatosReales: false, noAplicaPerfil: true, principal: "No se pide para el cargo",
-              estabilidad: "No requerido en batería", errores: "--", aporteRiesgo: 0,
-              estadoTexto: "NO SE PIDE PARA EL CARGO", estadoClase: "pend", alerta: false,
-              promMs: null, prec: null, antErrores: 0
+              nombre: nombreModulo,
+              modId,
+              correspondePerfil: false,
+              completado: false,
+              tieneDatosReales: false,
+              noAplicaPerfil: true,
+              principal: "No se pide para el cargo",
+              estabilidad: "No requerido en batería",
+              errores: "--",
+              aporteRiesgo: 0,
+              estadoBadge: '<span class="badge pend">NO SE PIDE PARA EL CARGO</span>',
+              alerta: false,
+              promMs: null,
+              prec: null,
+              antErrores: 0
             };
           }
 
           if (!completado) {
             return {
-              nombre: nombreModulo, modId, correspondePerfil: true, completado: false,
-              tieneDatosReales: false, noAplicaPerfil: false, principal: "Sin registro",
-              estabilidad: "--", errores: "--", aporteRiesgo: 0,
-              estadoTexto: "PENDIENTE", estadoClase: "pend", alerta: false,
-              promMs: null, prec: null, antErrores: 0
+              nombre: nombreModulo,
+              modId,
+              correspondePerfil: true,
+              completado: false,
+              tieneDatosReales: false,
+              noAplicaPerfil: false,
+              principal: "Sin registro",
+              estabilidad: "--",
+              errores: "--",
+              aporteRiesgo: 0,
+              estadoBadge: '<span class="badge pend">PENDIENTE</span>',
+              alerta: false,
+              promMs: null,
+              prec: null,
+              antErrores: 0
             };
           }
 
@@ -2059,14 +2024,23 @@
           const datosReales = tieneTelemetriaReal(d);
 
           if (!datosReales) {
+            const metricaTxt = d._metricaTexto || "Ejecutado en sesión";
             return {
-              nombre: nombreModulo, modId, correspondePerfil, completado: true,
-              tieneDatosReales: false, noAplicaPerfil: false,
-              principal: d._metricaTexto || "Ejecutado en sesión",
+              nombre: nombreModulo,
+              modId,
+              correspondePerfil,
+              completado: true,
+              tieneDatosReales: false,
+              noAplicaPerfil: false,
+              principal: metricaTxt,
               estabilidad: d._precisionTexto || "Registro de sesión activo",
               errores: d._erroresTexto !== null && d._erroresTexto !== undefined ? String(d._erroresTexto) : "0",
-              aporteRiesgo: 0, estadoTexto: "EJECUTADO", estadoClase: "ok", alerta: false,
-              promMs: null, prec: null, antErrores: 0
+              aporteRiesgo: 0,
+              estadoBadge: '<span class="badge ok">EJECUTADO</span>',
+              alerta: false,
+              promMs: null,
+              prec: null,
+              antErrores: 0
             };
           }
 
@@ -2082,15 +2056,23 @@
             );
 
             return {
-              nombre: nombreModulo, modId, correspondePerfil, completado: true,
-              tieneDatosReales: tieneMetricaDual, noAplicaPerfil: false,
+              nombre: nombreModulo,
+              modId,
+              correspondePerfil,
+              completado: true,
+              tieneDatosReales: tieneMetricaDual,
+              noAplicaPerfil: false,
               principal: tieneMetricaDual ? `Ruta ${dm.rutaPct}% · Audio ${dm.audioMs > 0 ? dm.audioMs + " ms" : "--"}` : "Ejecutado",
               estabilidad: tieneMetricaDual ? `Blancos ${dm.blancosPct}%${dm.distCm !== null ? " · Dist. " + dm.distCm + " cm" : ""}` : "Registrado",
               errores: tieneMetricaDual ? `${dm.totalErrAudio} audio (${dm.falsas}F/${dm.omisiones}O)` : "0",
               aporteRiesgo,
-              estadoTexto: !tieneMetricaDual ? "EJECUTADO" : (alerta ? "OBSERVADO" : "EJECUTADO"),
-              estadoClase: !tieneMetricaDual ? "ok" : (alerta ? "warn" : "ok"),
-              alerta, promMs: dm.audioMs || null, prec: dm.rutaPct, antErrores: dm.totalErrAudio
+              estadoBadge: !tieneMetricaDual
+                ? '<span class="badge ok">EJECUTADO</span>'
+                : (alerta ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>'),
+              alerta,
+              promMs: dm.audioMs || null,
+              prec: dm.rutaPct,
+              antErrores: dm.totalErrAudio
             };
           }
 
@@ -2104,17 +2086,25 @@
           const aprobadoFlag = typeof d.aprobado === "boolean" ? d.aprobado : null;
 
           const tieneMetricaCuantitativa = (
-            esNumeroFinito(promMs) || esNumeroFinito(prec) || esNumeroFinito(d.tiempo) ||
-            esNumeroFinito(d.porcentajeAtrasoSeguidor) || esNumeroFinito(d.toques) ||
-            esNumeroFinito(d.contactos) || esNumeroFinito(d.roces) ||
-            esNumeroFinito(d.anticipaciones) || esNumeroFinito(d.errores) || esNumeroFinito(d.lapsos)
+            esNumeroFinito(promMs) ||
+            esNumeroFinito(prec) ||
+            esNumeroFinito(d.tiempo) ||
+            esNumeroFinito(d.porcentajeAtrasoSeguidor) ||
+            esNumeroFinito(d.toques) ||
+            esNumeroFinito(d.contactos) ||
+            esNumeroFinito(d.roces) ||
+            esNumeroFinito(d.anticipaciones) ||
+            esNumeroFinito(d.errores) ||
+            esNumeroFinito(d.lapsos)
           );
 
           let principal = "Ejecutado";
           if (esNumeroFinito(promMs)) {
-            principal = (d.calibracionEquipo?.compensacionAplicada && esNumeroFinito(crudoMs) && esNumeroFinito(compMs))
-              ? `${compMs} ms comp. (crudo ${crudoMs} ms)`
-              : `${promMs} ms`;
+            if (d.calibracionEquipo?.compensacionAplicada && esNumeroFinito(crudoMs) && esNumeroFinito(compMs)) {
+              principal = `${compMs} ms comp. (crudo ${crudoMs} ms)`;
+            } else {
+              principal = `${promMs} ms`;
+            }
           } else if (esNumeroFinito(prec)) {
             principal = `${prec}%`;
           } else if (esNumeroFinito(d.tiempo)) {
@@ -2148,13 +2138,21 @@
           }
 
           return {
-            nombre: nombreModulo, modId, correspondePerfil, completado: true,
-            tieneDatosReales: tieneMetricaCuantitativa, noAplicaPerfil: false,
-            principal, estabilidad, errores: tieneMetricaCuantitativa ? String(antErrores) : "0",
-            aporteRiesgo, estadoTexto: alerta ? "OBSERVADO" : "EJECUTADO",
-            estadoClase: alerta ? "warn" : "ok", alerta,
+            nombre: nombreModulo,
+            modId,
+            correspondePerfil,
+            completado: true,
+            tieneDatosReales: tieneMetricaCuantitativa,
+            noAplicaPerfil: false,
+            principal,
+            estabilidad,
+            errores: tieneMetricaCuantitativa ? String(antErrores) : "0",
+            aporteRiesgo,
+            estadoBadge: alerta ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>',
+            alerta,
             promMs: esNumeroFinito(promMs) ? promMs : null,
-            prec: esNumeroFinito(prec) ? prec : null, antErrores: Number(antErrores) || 0
+            prec: esNumeroFinito(prec) ? prec : null,
+            antErrores: Number(antErrores) || 0
           };
         }
 
@@ -2165,36 +2163,16 @@
         const mDual = normalizarModulo("5. Carga Cognitiva Dual", "cargadual", dualData);
 
         const listaModulos = [mReact, mPal, mPunt, mVig, mDual];
-        const tbodyMod = document.getElementById("tbodyModulos");
-        tbodyMod.innerHTML = "";
-        for (const m of listaModulos) {
-          const tr = document.createElement("tr");
-          const celdas = [
-            m.nombre,
-            m.principal,
-            m.estabilidad,
-            m.errores,
-            m.noAplicaPerfil ? "No se pide" : (m.completado ? `+${m.aporteRiesgo}%` : "--")
-          ];
-          celdas.forEach((txt, idx) => {
-            const td = document.createElement("td");
-            if (idx === 0 || idx === 4) {
-              const strong = document.createElement("strong");
-              strong.textContent = txt;
-              td.appendChild(strong);
-            } else {
-              td.textContent = txt;
-            }
-            tr.appendChild(td);
-          });
-          const tdBadge = document.createElement("td");
-          const spanBadge = document.createElement("span");
-          spanBadge.className = `badge ${m.estadoClase}`;
-          spanBadge.textContent = m.estadoTexto;
-          tdBadge.appendChild(spanBadge);
-          tr.appendChild(tdBadge);
-          tbodyMod.appendChild(tr);
-        }
+        document.getElementById("tbodyModulos").innerHTML = listaModulos.map(m => `
+          <tr>
+            <td><strong>${m.nombre}</strong></td>
+            <td>${m.principal}</td>
+            <td>${m.estabilidad}</td>
+            <td>${m.errores}</td>
+            <td><strong>${m.noAplicaPerfil ? "No se pide" : (m.completado ? "+" + m.aporteRiesgo + "%" : "--")}</strong></td>
+            <td>${m.estadoBadge}</td>
+          </tr>
+        `).join("");
 
         const modulosRequeridosPerfil = listaModulos.filter(m => m.correspondePerfil);
         const modulosConsideradosCalculo = listaModulos.filter(m => m.correspondePerfil || m.completado);
@@ -2209,14 +2187,22 @@
           ? testData.trazabilidad
           : null;
 
-        const presionPct = esNumeroFinito(subescalasTest?.presionPct) ? Math.max(0, Math.min(100, Math.round(subescalasTest.presionPct))) : null;
-        const entornoPct = esNumeroFinito(subescalasTest?.entornoPct) ? Math.max(0, Math.min(100, Math.round(subescalasTest.entornoPct))) : null;
-        const fatigaPct = esNumeroFinito(subescalasTest?.fatigaPct) ? Math.max(0, Math.min(100, Math.round(subescalasTest.fatigaPct))) : null;
+        const presionPct = esNumeroFinito(subescalasTest?.presionPct)
+          ? Math.max(0, Math.min(100, Math.round(subescalasTest.presionPct)))
+          : null;
+        const entornoPct = esNumeroFinito(subescalasTest?.entornoPct)
+          ? Math.max(0, Math.min(100, Math.round(subescalasTest.entornoPct)))
+          : null;
+        const fatigaPct = esNumeroFinito(subescalasTest?.fatigaPct)
+          ? Math.max(0, Math.min(100, Math.round(subescalasTest.fatigaPct)))
+          : null;
 
         const subescalasValidas = [presionPct, entornoPct, fatigaPct].filter(esNumeroFinito);
         const riesgoBaseSubescalas = subescalasValidas.length > 0
           ? Math.round(subescalasValidas.reduce((a, b) => a + b, 0) / subescalasValidas.length)
-          : (esNumeroFinito(testData?.indicePropensionRiesgo) ? Math.max(0, Math.min(100, Math.round(testData.indicePropensionRiesgo))) : null);
+          : (esNumeroFinito(testData?.indicePropensionRiesgo)
+            ? Math.max(0, Math.min(100, Math.round(testData.indicePropensionRiesgo)))
+            : null);
 
         function extraerScoreDimension(obj, keys) {
           if (!obj || typeof obj !== "object") return null;
@@ -2233,9 +2219,15 @@
 
         function calcularAdecuacionNuevaRegla(riesgoEjePct, fallbackAporteModulo = 0, scoreDirecto = null) {
           if (esNumeroFinito(scoreDirecto)) return scoreDirecto;
-          if (esNumeroFinito(riesgoEjePct)) return Math.max(0, Math.min(100, 100 - Math.max(0, Math.min(100, Math.round(riesgoEjePct)))));
-          if (esNumeroFinito(riesgoBaseSubescalas)) return Math.max(0, Math.min(100, 100 - riesgoBaseSubescalas));
-          if (dimsObj) return Math.max(0, Math.min(100, 100 - fallbackAporteModulo));
+          if (esNumeroFinito(riesgoEjePct)) {
+            return Math.max(0, Math.min(100, 100 - Math.max(0, Math.min(100, Math.round(riesgoEjePct)))));
+          }
+          if (esNumeroFinito(riesgoBaseSubescalas)) {
+            return Math.max(0, Math.min(100, 100 - riesgoBaseSubescalas));
+          }
+          if (dimsObj) {
+            return Math.max(0, Math.min(100, 100 - fallbackAporteModulo));
+          }
           return null;
         }
 
@@ -2248,25 +2240,38 @@
 
         const d1Score = dimsObj ? calcularAdecuacionNuevaRegla(presionPct ?? riesgoBaseSubescalas, mReact.aporteRiesgo, dirD1) : null;
         const d2Score = dimsObj ? calcularAdecuacionNuevaRegla(
-          esNumeroFinito(presionPct) && esNumeroFinito(entornoPct) ? Math.round((presionPct + entornoPct) / 2) : (presionPct ?? riesgoBaseSubescalas),
-          Math.max(mPal.aporteRiesgo, mPunt.aporteRiesgo), dirD2
+          esNumeroFinito(presionPct) && esNumeroFinito(entornoPct)
+            ? Math.round((presionPct + entornoPct) / 2)
+            : (presionPct ?? riesgoBaseSubescalas),
+          Math.max(mPal.aporteRiesgo, mPunt.aporteRiesgo),
+          dirD2
         ) : null;
         const d3Score = dimsObj ? calcularAdecuacionNuevaRegla(fatigaPct ?? riesgoBaseSubescalas, mVig.aporteRiesgo, dirD3) : null;
         const d4Score = dimsObj ? calcularAdecuacionNuevaRegla(entornoPct ?? riesgoBaseSubescalas, mDual.aporteRiesgo, dirD4) : null;
         const roScore = dimsObj ? calcularAdecuacionNuevaRegla(
-          esNumeroFinito(entornoPct) && esNumeroFinito(presionPct) ? Math.round((entornoPct * 0.65) + (presionPct * 0.35)) : (entornoPct ?? riesgoBaseSubescalas),
-          modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0), dirRo
+          esNumeroFinito(entornoPct) && esNumeroFinito(presionPct)
+            ? Math.round((entornoPct * 0.65) + (presionPct * 0.35))
+            : (entornoPct ?? riesgoBaseSubescalas),
+          modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0),
+          dirRo
         ) : null;
         const vcScore = dimsObj
           ? (esNumeroFinito(dirVc) ? dirVc : (testData?.inconsistenciaAlerta ? 35 : Math.max(55, Math.min(100, 100 - (riesgoBaseSubescalas ?? 15)))))
           : null;
 
-        const d3Efectivo = esNumeroFinito(d3Score) ? d3Score : (mVig.completado && mVig.tieneDatosReales ? Math.max(20, Math.min(100, 100 - mVig.aporteRiesgo * 2 - mVig.antErrores * 5)) : null);
-        const d4Efectivo = esNumeroFinito(d4Score) ? d4Score : (mDual.completado && mDual.tieneDatosReales ? Math.max(20, Math.min(100, 100 - mDual.aporteRiesgo * 2 - mDual.antErrores * 5)) : null);
-        const roEfectivo = esNumeroFinito(roScore) ? roScore : (modulosConsideradosCalculo.some(m => m.completado && m.tieneDatosReales) ? Math.max(25, Math.min(100, 100 - modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0))) : null);
+        const d3Efectivo = esNumeroFinito(d3Score)
+          ? d3Score
+          : (mVig.completado && mVig.tieneDatosReales ? Math.max(20, Math.min(100, 100 - mVig.aporteRiesgo * 2 - mVig.antErrores * 5)) : null);
+        const d4Efectivo = esNumeroFinito(d4Score)
+          ? d4Score
+          : (mDual.completado && mDual.tieneDatosReales ? Math.max(20, Math.min(100, 100 - mDual.aporteRiesgo * 2 - mDual.antErrores * 5)) : null);
+        const roEfectivo = esNumeroFinito(roScore)
+          ? roScore
+          : (modulosConsideradosCalculo.some(m => m.completado && m.tieneDatosReales)
+            ? Math.max(25, Math.min(100, 100 - modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0)))
+            : null);
 
         const gridDimsEl = document.getElementById("gridDimensiones");
-        gridDimsEl.innerHTML = "";
         if (dimsObj || d3Efectivo !== null || d4Efectivo !== null || roEfectivo !== null || subescalasTest) {
           const listaDimsDisplay = [
             { titulo: "D1 · Autocontrol y Ritmo", sc: d1Score, fuente: dimsObj ? "Test (Regla unificada)" : "Sin test", esRiesgoDirecto: false },
@@ -2274,45 +2279,65 @@
             { titulo: "D3 · Fatiga y Atención", sc: d3Efectivo, fuente: esNumeroFinito(d3Score) ? "Test (Regla unificada)" : (mVig.tieneDatosReales ? "PVT" : "Sin dato"), esRiesgoDirecto: false },
             { titulo: "D4 · Reglas y Consistencia", sc: d4Efectivo, fuente: esNumeroFinito(d4Score) ? "Test (Regla unificada)" : (mDual.tieneDatosReales ? "Carga Dual" : "Sin dato"), esRiesgoDirecto: false }
           ];
-          if (roEfectivo !== null) listaDimsDisplay.push({ titulo: `RO · Normas y Cargo (${etiquetaPerfilCargo(perfilCargoDetectado)})`, sc: roEfectivo, fuente: esNumeroFinito(roScore) ? "Test RO (Regla unificada)" : "Telemetría", esRiesgoDirecto: false });
-          if (vcScore !== null) listaDimsDisplay.push({ titulo: "VC · Validez de Respuesta", sc: vcScore, fuente: "Test (Regla unificada)", esRiesgoDirecto: false });
+          if (roEfectivo !== null) {
+            listaDimsDisplay.push({
+              titulo: `RO · Normas y Cargo (${etiquetaPerfilCargo(perfilCargoDetectado)})`,
+              sc: roEfectivo,
+              fuente: esNumeroFinito(roScore) ? "Test RO (Regla unificada)" : "Telemetría",
+              esRiesgoDirecto: false
+            });
+          }
+          if (vcScore !== null) {
+            listaDimsDisplay.push({ titulo: "VC · Validez de Respuesta", sc: vcScore, fuente: "Test (Regla unificada)", esRiesgoDirecto: false });
+          }
           if (subescalasTest) {
-            if (esNumeroFinito(presionPct)) listaDimsDisplay.push({ titulo: "Subescala · Presión / Ritmo", sc: presionPct, fuente: "Riesgo test", esRiesgoDirecto: true });
-            if (esNumeroFinito(entornoPct)) listaDimsDisplay.push({ titulo: "Subescala · Entorno / Normas", sc: entornoPct, fuente: "Riesgo test", esRiesgoDirecto: true });
-            if (esNumeroFinito(fatigaPct)) listaDimsDisplay.push({ titulo: "Subescala · Fatiga / Sueño", sc: fatigaPct, fuente: "Riesgo test", esRiesgoDirecto: true });
+            if (esNumeroFinito(presionPct)) {
+              listaDimsDisplay.push({ titulo: "Subescala · Presión / Ritmo", sc: presionPct, fuente: "Riesgo test", esRiesgoDirecto: true });
+            }
+            if (esNumeroFinito(entornoPct)) {
+              listaDimsDisplay.push({ titulo: "Subescala · Entorno / Normas", sc: entornoPct, fuente: "Riesgo test", esRiesgoDirecto: true });
+            }
+            if (esNumeroFinito(fatigaPct)) {
+              listaDimsDisplay.push({ titulo: "Subescala · Fatiga / Sueño", sc: fatigaPct, fuente: "Riesgo test", esRiesgoDirecto: true });
+            }
           }
 
-          for (const d of listaDimsDisplay) {
-            const card = document.createElement("div");
-            card.className = "meta-item";
-            const span = document.createElement("span");
-            span.textContent = `${d.titulo} · ${d.fuente}`;
-            const strong = document.createElement("strong");
+          gridDimsEl.innerHTML = listaDimsDisplay.map(d => {
             if (d.sc === null) {
-              strong.textContent = "Sin registro conductual";
-            } else if (d.esRiesgoDirecto) {
+              return `
+                <div class="meta-item">
+                  <span>${d.titulo} · ${d.fuente}</span>
+                  <strong>Sin registro conductual</strong>
+                </div>
+              `;
+            }
+            if (d.esRiesgoDirecto) {
               const riesgoPct = Math.max(0, Math.min(100, Math.round(d.sc)));
               const nivelRiesgo = riesgoPct <= 30 ? "RIESGO BAJO" : riesgoPct <= 55 ? "RIESGO MODERADO" : "RIESGO ALTO";
-              strong.textContent = `Riesgo ${riesgoPct}% · ${nivelRiesgo}`;
-            } else {
-              const adecuacionPct = Math.max(0, Math.min(100, Math.round(d.sc)));
-              const desvioPct = 100 - adecuacionPct;
-              const nivel = adecuacionPct >= 70 ? "ADECUADO" : adecuacionPct >= 45 ? "MODERADO" : "CRÍTICO";
-              strong.textContent = `Adecuación ${adecuacionPct}/100 · Desvío ${desvioPct}% · ${nivel}`;
+              return `
+                <div class="meta-item">
+                  <span>${d.titulo} · ${d.fuente}</span>
+                  <strong>Riesgo ${riesgoPct}% · ${nivelRiesgo}</strong>
+                </div>
+              `;
             }
-            card.append(span, strong);
-            gridDimsEl.appendChild(card);
-          }
+            const adecuacionPct = Math.max(0, Math.min(100, Math.round(d.sc)));
+            const desvioPct = 100 - adecuacionPct;
+            const nivel = adecuacionPct >= 70 ? "ADECUADO" : adecuacionPct >= 45 ? "MODERADO" : "CRÍTICO";
+            return `
+              <div class="meta-item">
+                <span>${d.titulo} · ${d.fuente}</span>
+                <strong>Adecuación ${adecuacionPct}/100 · Desvío ${desvioPct}% · ${nivel}</strong>
+              </div>
+            `;
+          }).join("");
         } else {
-          const card = document.createElement("div");
-          card.className = "meta-item";
-          card.style.gridColumn = "1 / -1";
-          const span = document.createElement("span");
-          span.textContent = "Cuestionario de Factores Humanos";
-          const strong = document.createElement("strong");
-          strong.textContent = estaMarcadoEnSesion("test_factores") ? "Completado en sesión" : "Pendiente de ejecución en la sesión activa";
-          card.append(span, strong);
-          gridDimsEl.appendChild(card);
+          gridDimsEl.innerHTML = `
+            <div class="meta-item" style="grid-column: 1 / -1;">
+              <span>Cuestionario de Factores Humanos</span>
+              <strong>${estaMarcadoEnSesion("test_factores") ? "Completado en sesión" : "Pendiente de ejecución en la sesión activa"}</strong>
+            </div>
+          `;
         }
 
         const modulosCompletadosCount = modulosRequeridosPerfil.filter(m => m.completado).length;
@@ -2331,8 +2356,12 @@
         const scoresBaseTest = [d1Score, d2Score, d3Score, d4Score].filter(esNumeroFinito);
         const desvPromedioTestPct = esNumeroFinito(riesgoBaseSubescalas)
           ? riesgoBaseSubescalas
-          : (scoresBaseTest.length > 0 ? Math.round(scoresBaseTest.reduce((acc, sc) => acc + (100 - sc), 0) / scoresBaseTest.length) : 0);
-        const testRiesgoPct = testConDatosReales ? Math.round(desvPromedioTestPct * PESO_TEST_RIESGO) : 0;
+          : (scoresBaseTest.length > 0
+            ? Math.round(scoresBaseTest.reduce((acc, sc) => acc + (100 - sc), 0) / scoresBaseTest.length)
+            : 0);
+        const testRiesgoPct = testConDatosReales
+          ? Math.round(desvPromedioTestPct * PESO_TEST_RIESGO)
+          : 0;
         const tieneEvidenciaCargada = modulosCompletadosCount > 0 || testConDatosReales;
         const bioRiesgoPct = (hayAlgunaEjecucion && tieneEvidenciaCargada && !biometriaIntegra) ? 6 : 0;
         const latenciaRiesgoPct = (hayAlgunaEjecucion && alertaLatenciaAlta) ? 6 : 0;
@@ -2345,9 +2374,17 @@
         const pctRiesgoEvaluacion = esNumeroFinito(riesgoCalculado) ? riesgoCalculado : null;
         const indiceAptitudEvaluacion = esNumeroFinito(pctRiesgoEvaluacion) ? (100 - pctRiesgoEvaluacion) : null;
 
-        document.getElementById("boxFormulaAuditoria").textContent = hayAlgunaEjecucion
-          ? `Fórmula Unificada del Dictamen: % Riesgo/Desviación (${pctRiesgoEvaluacion}%) = [Aporte Módulos (${aporteModulosPonderado}% · base ${baseModulosPct}% × 0.45)] + [Test D1–D4 (${testRiesgoPct}% · riesgo/desvío base ${desvPromedioTestPct}% × ${PESO_TEST_RIESGO})] + [Biometría/Sesión (${bioRiesgoPct}% · ${biometriaIntegra ? "OK" : "Pend."})] + [Latencia Equipo (${latenciaRiesgoPct}%)] + [HDV (${hdvRiesgoPct}%)] · % Aptitud Operativa = 100% − % Riesgo (${indiceAptitudEvaluacion}%) · Cobertura Auditada (${etiquetaPerfilCargo(perfilCargoDetectado)} · ${modulosBateriaCargo.length} módulos requeridos) = ${pasosCompletos}/${pasosTotales} etapas (${pctCobertura}%).`
-          : `Sin evaluación ejecutada: los porcentajes y valores auditados se calculan una vez que se rinden los módulos requeridos para el cargo y se completa el proceso.`;
+        document.getElementById("boxFormulaAuditoria").innerHTML = hayAlgunaEjecucion
+          ? `<strong>Fórmula Unificada del Dictamen:</strong> ` +
+            `% Riesgo/Desviación (${pctRiesgoEvaluacion}%) = ` +
+            `[Aporte Módulos (${aporteModulosPonderado}% · base ${baseModulosPct}% × 0.45)] + ` +
+            `[Test D1–D4 (${testRiesgoPct}% · riesgo/desvío base ${desvPromedioTestPct}% × ${PESO_TEST_RIESGO})] + ` +
+            `[Biometría/Sesión (${bioRiesgoPct}% · ${biometriaIntegra ? "OK" : "Pend."})] + ` +
+            `[Latencia Equipo (${latenciaRiesgoPct}%)] + ` +
+            `[HDV (${hdvRiesgoPct}%)] · ` +
+            `% Aptitud Operativa = 100% − % Riesgo (${indiceAptitudEvaluacion}%) · ` +
+            `Cobertura Auditada (${etiquetaPerfilCargo(perfilCargoDetectado)} · ${modulosBateriaCargo.length} módulos requeridos) = ${pasosCompletos}/${pasosTotales} etapas (${pctCobertura}%).`
+          : `<strong>Sin evaluación ejecutada:</strong> los porcentajes y valores auditados se calculan una vez que se rinden los módulos requeridos para el cargo y se completa el proceso.`;
 
         function fmtPct(v) {
           return esNumeroFinito(v) ? `${v}%` : "--";
@@ -2356,192 +2393,176 @@
         function construirMatrizTriangulacion() {
           const filas = [];
 
-          let d1Tag = { text: "PENDIENTE", cls: "pend" };
+          let d1Tag = '<span class="badge pend">PENDIENTE</span>';
           let d1Dictamen = "Sin datos suficientes para contrastar autocontrol y reacción.";
           if (esNumeroFinito(d1Score) || mReact.completado) {
             const d1Alto = (d1Score ?? 65) >= 65;
             const reactMal = mReact.completado && mReact.tieneDatosReales && (mReact.alerta || mReact.antErrores >= 2 || (esNumeroFinito(mReact.promMs) && mReact.promMs > 850));
             if (d1Alto && reactMal) {
-              d1Tag = { text: "DISCREPANCIA / SESGO", cls: "warn" };
+              d1Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
               d1Dictamen = `Declara adecuación en autocontrol (${fmtPct(d1Score)}), pero en Reactímetro registra ${mReact.principal} con ${mReact.antErrores} anticipaciones/errores; posible sobreestimación o premura.`;
             } else if (!d1Alto && reactMal) {
-              d1Tag = { text: "RIESGO CONFIRMADO", cls: "crit" };
+              d1Tag = '<span class="badge crit">RIESGO CONFIRMADO</span>';
               d1Dictamen = `Adecuación D1 baja (${fmtPct(d1Score)}, desvío ${100 - d1Score}%) coincide con desempeño observado en Reactímetro (${mReact.principal}, ${mReact.antErrores} errores); impulsividad operativa presente.`;
             } else if (!d1Alto && !reactMal) {
-              d1Tag = { text: "BRECHA OPERATIVA", cls: "warn" };
+              d1Tag = '<span class="badge warn">BRECHA OPERATIVA</span>';
               d1Dictamen = `Autoevaluación D1 en rango bajo/moderado (${fmtPct(d1Score)}) con respuesta telemétrica controlada (${mReact.principal}); reforzar pauta preventiva.`;
             } else {
-              d1Tag = { text: "CONCORDANTE", cls: "ok" };
+              d1Tag = '<span class="badge ok">CONCORDANTE</span>';
               d1Dictamen = `Autocontrol declarado (${fmtPct(d1Score)}) concordante con ejecución en Reactímetro (${mReact.principal}, ${mReact.antErrores} errores).`;
             }
           } else if (mReact.noAplicaPerfil) {
-            d1Tag = { text: "NO SE PIDE", cls: "pend" };
+            d1Tag = '<span class="badge pend">NO SE PIDE</span>';
             d1Dictamen = "Reactímetro no se pide para el cargo y no interviene en el dictamen.";
           }
           filas.push({
-            ejeTitle: "D1 · Autocontrol",
-            ejeSub: `Adecuación test: ${esNumeroFinito(d1Score) ? d1Score + "%" : "N/R"}`,
-            evidencia: mReact.completado ? `${mReact.nombre}: ${mReact.principal} · Err: ${mReact.errores}` : (mReact.noAplicaPerfil ? "No se pide para el cargo" : `${mReact.nombre}: Pendiente`),
-            tag: d1Tag, dictamen: d1Dictamen
+            eje: `<strong>D1 · Autocontrol</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación test: ${esNumeroFinito(d1Score) ? d1Score + "%" : "N/R"}</span>`,
+            evidencia: mReact.completado
+              ? `${mReact.nombre}: ${mReact.principal} · Err: ${mReact.errores}`
+              : (mReact.noAplicaPerfil ? "No se pide para el cargo" : `${mReact.nombre}: Pendiente`),
+            tag: d1Tag,
+            dictamen: d1Dictamen
           });
 
-          let d2Tag = { text: "PENDIENTE", cls: "pend" };
+          let d2Tag = '<span class="badge pend">PENDIENTE</span>';
           let d2Dictamen = "Sin datos suficientes para contrastar tolerancia al error y motricidad fina.";
           const motrizActiva = [mPal, mPunt].filter(m => m.correspondePerfil || m.completado);
-          if (esNumeroFinito(d2Score) || motrizActiva.some(m => m.completado)) {
+          const motrizConDatos = motrizActiva.some(m => m.completado);
+          if (esNumeroFinito(d2Score) || motrizConDatos) {
             const d2Alto = (d2Score ?? 65) >= 65;
             const motrizMal = (mPal.completado && mPal.tieneDatosReales && (mPal.alerta || mPal.antErrores > 2)) || (mPunt.completado && mPunt.tieneDatosReales && (mPunt.alerta || (esNumeroFinito(mPunt.prec) && mPunt.prec < 80)));
             if (d2Alto && motrizMal) {
-              d2Tag = { text: "DISCREPANCIA / SESGO", cls: "warn" };
+              d2Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
               d2Dictamen = `Declara adecuada tolerancia al error (${fmtPct(d2Score)}), pero los módulos motrices activos muestran desajuste tras estímulo/exigencia.`;
             } else if (!d2Alto && motrizMal) {
-              d2Tag = { text: "RIESGO CONFIRMADO", cls: "crit" };
+              d2Tag = '<span class="badge crit">RIESGO CONFIRMADO</span>';
               d2Dictamen = `Adecuación D2 descendida (${fmtPct(d2Score)}, desvío ${100 - d2Score}%) se confirma en telemetría motriz activa.`;
             } else if (!d2Alto && !motrizMal) {
-              d2Tag = { text: "BRECHA OPERATIVA", cls: "warn" };
+              d2Tag = '<span class="badge warn">BRECHA OPERATIVA</span>';
               d2Dictamen = `D2 moderado/bajo (${fmtPct(d2Score)}) sin quiebre severo en los módulos motrices aplicables al cargo.`;
             } else {
-              d2Tag = { text: "CONCORDANTE", cls: "ok" };
+              d2Tag = '<span class="badge ok">CONCORDANTE</span>';
               d2Dictamen = `Respuesta ante errores consistente entre Test D2 (${fmtPct(d2Score)}) y módulos motrices aplicables al cargo.`;
             }
           } else if (motrizActiva.length === 0) {
-            d2Tag = { text: "NO SE PIDE", cls: "pend" };
+            d2Tag = '<span class="badge pend">NO SE PIDE</span>';
             d2Dictamen = "Palancas y Punteo no se piden para el cargo y no intervienen en el dictamen.";
           }
+          const evD2 = [
+            mPal.completado ? `Palancas: ${mPal.principal} (${mPal.errores} err)` : (mPal.noAplicaPerfil ? "Palancas: No se pide" : "Palancas: Pend."),
+            mPunt.completado ? `Punteo: ${mPunt.principal} (${mPunt.errores} err)` : (mPunt.noAplicaPerfil ? "Punteo: No se pide" : "Punteo: Pend.")
+          ].join(" · ");
           filas.push({
-            ejeTitle: "D2 · Manejo de Errores",
-            ejeSub: `Adecuación test: ${esNumeroFinito(d2Score) ? d2Score + "%" : "N/R"}`,
-            evidencia: [
-              mPal.completado ? `Palancas: ${mPal.principal} (${mPal.errores} err)` : (mPal.noAplicaPerfil ? "Palancas: No se pide" : "Palancas: Pend."),
-              mPunt.completado ? `Punteo: ${mPunt.principal} (${mPunt.errores} err)` : (mPunt.noAplicaPerfil ? "Punteo: No se pide" : "Punteo: Pend.")
-            ].join(" · "),
-            tag: d2Tag, dictamen: d2Dictamen
+            eje: `<strong>D2 · Manejo de Errores</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación test: ${esNumeroFinito(d2Score) ? d2Score + "%" : "N/R"}</span>`,
+            evidencia: evD2,
+            tag: d2Tag,
+            dictamen: d2Dictamen
           });
 
-          let d3Tag = { text: "PENDIENTE", cls: "pend" };
+          let d3Tag = '<span class="badge pend">PENDIENTE</span>';
           let d3Dictamen = "Sin datos suficientes para contrastar fatiga declarada, PVT y validación de sesión.";
           if (esNumeroFinito(d3Efectivo) || mVig.completado || hayAlgunaEjecucion) {
             const d3Alto = (d3Efectivo ?? 65) >= 65;
             const fatigaReal = (mVig.completado && mVig.tieneDatosReales && (mVig.alerta || mVig.antErrores > 1 || (esNumeroFinito(mVig.promMs) && mVig.promMs > 650))) || (hayAlgunaEjecucion && !biometriaIntegra);
             if (d3Alto && fatigaReal) {
-              d3Tag = { text: "DISCREPANCIA / SESGO", cls: "warn" };
+              d3Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
               d3Dictamen = `Reporte de fatiga/vigilia favorable (${fmtPct(d3Efectivo)}), pero PVT (${mVig.principal}, lapsos ${mVig.errores}) o registro biométrico pendiente indican observación.`;
             } else if (!d3Alto && fatigaReal) {
-              d3Tag = { text: "RIESGO CONFIRMADO", cls: "crit" };
+              d3Tag = '<span class="badge crit">RIESGO CONFIRMADO</span>';
               d3Dictamen = `Adecuación D3 (${fmtPct(d3Efectivo)}, desvío ${100 - d3Efectivo}%) coincide con alertas en PVT (${mVig.principal}) o ausencia de validación biométrica.`;
             } else if (!d3Alto && !fatigaReal) {
-              d3Tag = { text: "BRECHA OPERATIVA", cls: "warn" };
+              d3Tag = '<span class="badge warn">BRECHA OPERATIVA</span>';
               d3Dictamen = `D3 en rango moderado/bajo (${fmtPct(d3Efectivo)}) con PVT (${mVig.principal}) y sesión/biometría estables; vigilar turnos extensos.`;
             } else {
-              d3Tag = { text: "CONCORDANTE", cls: "ok" };
+              d3Tag = '<span class="badge ok">CONCORDANTE</span>';
               d3Dictamen = `Estado de vigilia y fatiga concordante entre D3 (${fmtPct(d3Efectivo)}), PVT (${mVig.principal}) y validación de sesión/biometría.`;
             }
           }
           filas.push({
-            ejeTitle: "D3 · Fatiga y Vigilia",
-            ejeSub: `Adecuación: ${esNumeroFinito(d3Efectivo) ? d3Efectivo + "%" : "N/R"}`,
+            eje: `<strong>D3 · Fatiga y Vigilia</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">Adecuación: ${esNumeroFinito(d3Efectivo) ? d3Efectivo + "%" : "N/R"}</span>`,
             evidencia: `PVT: ${mVig.completado ? mVig.principal + " (" + mVig.errores + ")" : (mVig.noAplicaPerfil ? "No se pide" : "Pend.")} · Bio/Sesión: ${biometriaIntegra ? "Cumplido" : "Pend."}`,
-            tag: d3Tag, dictamen: d3Dictamen
+            tag: d3Tag,
+            dictamen: d3Dictamen
           });
 
-          let d4Tag = { text: "PENDIENTE", cls: "pend" };
+          let d4Tag = '<span class="badge pend">PENDIENTE</span>';
           let d4Dictamen = "Sin datos suficientes para contrastar apego normativo, carga dual y HDV.";
           if (esNumeroFinito(d4Efectivo) || mDual.completado || hdvAnalisis.aplica) {
             const d4Alto = (d4Efectivo ?? 65) >= 65;
             const normaObservada = (mDual.completado && mDual.tieneDatosReales && mDual.alerta) || hdvAnalisis.observacion || hdvAnalisis.alertaCritica;
             if (d4Alto && normaObservada) {
-              d4Tag = { text: "DISCREPANCIA / SESGO", cls: "warn" };
+              d4Tag = '<span class="badge warn">DISCREPANCIA / SESGO</span>';
               d4Dictamen = `Declara alto apego normativo (${fmtPct(d4Efectivo)}), pero se registran observaciones en Carga Dual (${mDual.principal}) o en HDV (${hdvAnalisis.resumenCorto}).`;
             } else if (!d4Alto && normaObservada) {
-              d4Tag = { text: "RIESGO CONFIRMADO", cls: "crit" };
+              d4Tag = '<span class="badge crit">RIESGO CONFIRMADO</span>';
               d4Dictamen = `Adecuación normativa/RO baja (${fmtPct(d4Efectivo)}) alineada con hallazgos en Carga Dual o HDV (${hdvAnalisis.resumenCorto}).`;
             } else if (!d4Alto && !normaObservada) {
-              d4Tag = { text: "BRECHA OPERATIVA", cls: "warn" };
+              d4Tag = '<span class="badge warn">BRECHA OPERATIVA</span>';
               d4Dictamen = `Puntaje D4/RO moderado (${fmtPct(d4Efectivo)}) sin observaciones críticas en Carga Dual ni HDV (${hdvAnalisis.resumenCorto}).`;
             } else {
-              d4Tag = { text: "CONCORDANTE", cls: "ok" };
+              d4Tag = '<span class="badge ok">CONCORDANTE</span>';
               d4Dictamen = `Apego a reglas concordante entre Test D4 (${fmtPct(d4Efectivo)}), Carga Dual (${mDual.principal}) y HDV (${hdvAnalisis.resumenCorto}).`;
             }
           }
           filas.push({
-            ejeTitle: "D4 + RO · Normas y Cargo",
-            ejeSub: `D4: ${esNumeroFinito(d4Efectivo) ? d4Efectivo + "%" : "N/R"}${esNumeroFinito(roEfectivo) ? " · RO: " + roEfectivo + "%" : ""}`,
+            eje: `<strong>D4 + RO · Normas y Cargo</strong><br><span style="color:var(--text-muted);font-size:0.7rem;">D4: ${esNumeroFinito(d4Efectivo) ? d4Efectivo + "%" : "N/R"}${esNumeroFinito(roEfectivo) ? " · RO: " + roEfectivo + "%" : ""}</span>`,
             evidencia: `Dual: ${mDual.completado ? mDual.principal : (mDual.noAplicaPerfil ? "No se pide" : "Pend.")} · HDV: ${hdvAnalisis.resumenCorto}`,
-            tag: d4Tag, dictamen: d4Dictamen
+            tag: d4Tag,
+            dictamen: d4Dictamen
           });
 
           return filas;
         }
 
         const filasCruce = construirMatrizTriangulacion();
-        const tbodyCruce = document.getElementById("tbodyMatrizCruce");
-        tbodyCruce.innerHTML = "";
-        for (const f of filasCruce) {
-          const tr = document.createElement("tr");
-          const tdEje = document.createElement("td");
-          const strongEje = document.createElement("strong");
-          strongEje.textContent = f.ejeTitle;
-          const smallSub = document.createElement("div");
-          smallSub.style.cssText = "color:var(--text-muted);font-size:0.7rem;";
-          smallSub.textContent = f.ejeSub;
-          tdEje.append(strongEje, smallSub);
-
-          const tdEv = document.createElement("td");
-          tdEv.textContent = f.evidencia;
-
-          const tdTag = document.createElement("td");
-          const spanTag = document.createElement("span");
-          spanTag.className = `badge ${f.tag.cls}`;
-          spanTag.textContent = f.tag.text;
-          tdTag.appendChild(spanTag);
-
-          const tdDict = document.createElement("td");
-          tdDict.textContent = f.dictamen;
-
-          tr.append(tdEje, tdEv, tdTag, tdDict);
-          tbodyCruce.appendChild(tr);
-        }
+        document.getElementById("tbodyMatrizCruce").innerHTML = filasCruce.map(f => `
+          <tr>
+            <td>${f.eje}</td>
+            <td>${f.evidencia}</td>
+            <td>${f.tag}</td>
+            <td>${f.dictamen}</td>
+          </tr>
+        `).join("");
 
         const tieneAlertasModulos = modulosConsideradosCalculo.some(m => m.alerta);
         const alertaTest = Boolean(testData?.validez?.alertaInconsistencia || testData?.inconsistenciaAlerta);
         const hdvObservada = Boolean(hdvAnalisis.observacion || hdvAnalisis.alertaCritica);
         const vigenciaAuto = calcularVigenciaAutomatica({
-          bateriaCompleta, tieneAlertasModulos, alertaTest, hdvObservada,
-          pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0, esModoInvite
+          bateriaCompleta,
+          tieneAlertasModulos,
+          alertaTest,
+          hdvObservada,
+          pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0,
+          esModoInvite
         });
         const vigenciaMeses = informeCanonico?.vigenciaMeses || vigenciaAuto.meses;
         const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
 
         const prescripciones = [];
         if (!bateriaCompleta && hayAlgunaEjecucion) {
-          prescripciones.push(`Evaluación en progreso (${pctCobertura}%): se muestran los módulos y antecedentes registrados hasta el momento (${pasosCompletos}/${pasosTotales} etapas).`);
+          prescripciones.push(`<strong>Evaluación en progreso (${pctCobertura}%):</strong> se muestran los módulos y antecedentes registrados hasta el momento (${pasosCompletos}/${pasosTotales} etapas).`);
         }
         if (hdvAnalisis.alertaCritica || hdvAnalisis.observacion) {
-          prescripciones.push(`Antecedente HDV (${hdvAnalisis.resumenCorto}): ${hdvAnalisis.detalle} Integrar revisión documental previa a asignación de ruta/equipo.`);
+          prescripciones.push(`<strong>Antecedente HDV (${hdvAnalisis.resumenCorto}):</strong> ${hdvAnalisis.detalle} Integrar revisión documental previa a asignación de ruta/equipo.`);
         }
         if (alertaLatenciaAlta) {
-          prescripciones.push(`Latencia de terminal (${latenciaEquipoMs} ms): se detectó latencia elevada en calibración de 5 toques; verificar estabilidad del dispositivo/navegador antes de reevaluar o ponderar tiempos.`);
+          prescripciones.push(`<strong>Latencia de terminal (${latenciaEquipoMs} ms):</strong> se detectó latencia elevada en calibración de 5 toques; verificar estabilidad del dispositivo/navegador antes de reevaluar o ponderar tiempos.`);
         }
         if (mReact.completado && mReact.tieneDatosReales && mReact.antErrores >= 2) {
-          prescripciones.push(`Anticipaciones en Reactímetro (${mReact.antErrores}): reforzar consigna de inhibición de respuesta hasta la aparición efectiva del estímulo.`);
+          prescripciones.push(`<strong>Anticipaciones en Reactímetro (${mReact.antErrores}):</strong> reforzar consigna de inhibición de respuesta hasta la aparición efectiva del estímulo.`);
         }
         if ((mPal.completado && mPal.tieneDatosReales && mPal.antErrores > 2) || (mPunt.completado && mPunt.tieneDatosReales && mPunt.alerta)) {
-          prescripciones.push(`Motricidad fina y coordinación: aplicar pausa de reinicio tras contacto/error para evitar arrastre de ineficiencia en trayectoria y punteo.`);
+          prescripciones.push(`<strong>Motricidad fina y coordinación:</strong> aplicar pausa de reinicio tras contacto/error para evitar arrastre de ineficiencia en trayectoria y punteo.`);
         }
         if (prescripciones.length === 0) {
           prescripciones.push(hayAlgunaEjecucion
-            ? `Control preventivo estándar: mantener monitoreo periódico según vigencia asignada (${vigenciaMeses === 6 ? "6 meses" : "1 año"}) y condiciones de descanso previas al turno.`
-            : `Sin evaluación registrada en la sesión: complete al menos un módulo para generar prescripciones basadas en evidencia.`);
+            ? `<strong>Control preventivo estándar:</strong> mantener monitoreo periódico según vigencia asignada (${vigenciaMeses === 6 ? "6 meses" : "1 año"}) y condiciones de descanso previas al turno.`
+            : `<strong>Sin evaluación registrada en la sesión:</strong> complete al menos un módulo para generar prescripciones basadas en evidencia.`);
         }
-        const listaPresc = document.getElementById("listaPrescripcion");
-        listaPresc.innerHTML = "";
-        for (const p of prescripciones) {
-          const li = document.createElement("li");
-          li.textContent = p;
-          listaPresc.appendChild(li);
-        }
+        document.getElementById("listaPrescripcion").innerHTML = prescripciones.map(p => `<li>${p}</li>`).join("");
 
         const informeFinalizadoYListo = !hdvPendienteBloqueo && (hayAlgunaEjecucion || esModoInvite);
+
         const bioEtiquetaPill = biometriaIntegra ? "BIO OK" : "BIO PENDIENTE";
         document.getElementById("lblCompletitudPill").textContent = hdvPendienteBloqueo
           ? "BLOQUEADO · HDV PENDIENTE"
@@ -2553,11 +2574,17 @@
         document.getElementById("kpiVigencia").textContent = !informeFinalizadoYListo
           ? (hdvPendienteBloqueo ? "PENDIENTE HDV" : "PENDIENTE")
           : (vigenciaMeses === 6 ? "6 MESES" : "1 AÑO");
-        document.getElementById("kpiFechaVence").textContent = !informeFinalizadoYListo ? "--" : fechasVig.fechaVencimientoStr;
+        document.getElementById("kpiFechaVence").textContent = !informeFinalizadoYListo
+          ? "--"
+          : fechasVig.fechaVencimientoStr;
         document.getElementById("lblFecha").textContent = informeFinalizadoYListo ? (informeCanonico?.fechaEmision || fechasVig.fechaEmisionStr) : "--";
-        document.getElementById("lblVencimiento").textContent = !informeFinalizadoYListo ? "--" : (informeCanonico?.venceFecha || fechasVig.fechaVencimientoStr);
+        document.getElementById("lblVencimiento").textContent = !informeFinalizadoYListo
+          ? "--"
+          : (informeCanonico?.venceFecha || fechasVig.fechaVencimientoStr);
         document.getElementById("metaVigenciaDetalle").textContent = !informeFinalizadoYListo
-          ? (hdvPendienteBloqueo ? "Pendiente hasta subir el archivo HDV y finalizar el proceso" : "Pendiente de ejecución en sesión")
+          ? (hdvPendienteBloqueo
+            ? "Pendiente hasta subir el archivo HDV y finalizar el proceso"
+            : "Pendiente de ejecución en sesión")
           : `${vigenciaMeses === 6 ? "6 Meses (180 días)" : "1 Año (365 días)"} · ${vigenciaAuto.motivo}`;
 
         const bannerEl = document.getElementById("bannerDictamen");
@@ -2585,7 +2612,6 @@
           syncEl.textContent = `Bloqueado: archivo HDV pendiente · Fuentes: ${fuentesDetectadas.join("+")}`;
         } else {
           hdvBloqueoBox.classList.remove("visible");
-          btnImprimir.title = "";
 
           if (esModoInvite) {
             imprimirDeshabilitado = false;
@@ -2617,7 +2643,9 @@
             dictTituloEl.textContent = dictamenTexto;
             dictDetEl.textContent = hdvAnalisis.alertaCritica
               ? hdvAnalisis.detalle
-              : (!biometriaIntegra ? "Registro biométrico o validación de sesión pendiente para respaldar la evaluación." : "Riesgo global elevado; requiere reevaluación psicosensométrica y control preventivo.");
+              : (!biometriaIntegra
+                ? "Registro biométrico o validación de sesión pendiente para respaldar la evaluación."
+                : "Riesgo global elevado; requiere reevaluación psicosensométrica y control preventivo.");
           } else if (tieneAlertasModulos || alertaTest || hdvObservada || (pctRiesgoEvaluacion ?? 0) > UMBRAL_RIESGO_VIGENCIA) {
             imprimirDeshabilitado = false;
             bannerEl.className = "dictamen-banner observado";
@@ -2645,37 +2673,26 @@
           ? `${resumenEjecutivoTexto} ${alertaTest ? "Se detectó alerta de consistencia en la autoevaluación del test conductual; contrastar con la telemetría objetiva." : "No se registraron inconsistencias críticas de consistencia en el cuestionario."}`
           : "Sin datos conductuales ni telemétricos registrados en la sesión.";
 
-        const concordantesCount = filasCruce.filter(f => f.tag.text.includes("CONCORDANTE")).length;
-        const observacionesCruceCount = filasCruce.filter(f => f.tag.text.includes("DISCREPANCIA") || f.tag.text.includes("BRECHA") || f.tag.text.includes("RIESGO CONFIRMADO")).length;
-        const pendientesCruceCount = filasCruce.filter(f => f.tag.text.includes("PENDIENTE")).length;
+        const concordantesCount = filasCruce.filter(f => f.tag.includes("CONCORDANTE")).length;
+        const observacionesCruceCount = filasCruce.filter(f => f.tag.includes("DISCREPANCIA") || f.tag.includes("BRECHA") || f.tag.includes("RIESGO CONFIRMADO")).length;
+        const pendientesCruceCount = filasCruce.filter(f => f.tag.includes("PENDIENTE")).length;
 
-        gridSintesisEl.innerHTML = "";
-        const sintesisCards = [
-          {
-            tag: "1. Perfil Conductual (Test)",
-            text: `${dimsObj
+        gridSintesisEl.innerHTML = `
+          <div class="sintesis-card">
+            <span>1. Perfil Conductual (Test)</span>
+            <p>${dimsObj
               ? `Adecuación D1 ${d1Score ?? "--"}% · D2 ${d2Score ?? "--"}% · D3 ${d3Score ?? "--"}% · D4 ${d4Score ?? "--"}% (Riesgo/Desvío base ${desvPromedioTestPct}%)${esNumeroFinito(roScore) ? " · RO " + roScore + "%" : ""}${alertaTest ? " · Alerta VC" : " · VC OK"}.`
-              : (testMarcado ? "Test completado en sesión." : "Sin desglose conductual capturado en esta sesión.")}${trazaTest?.duracionSeg ? ` Duración: ${trazaTest.duracionSeg}s · Cambios: ${trazaTest.totalModificaciones ?? 0}.` : ""}`
-          },
-          {
-            tag: "2. Evidencia Telemétrica y HDV",
-            text: `${modulosCompletadosCount}/${modulosRequeridosPerfil.length} módulos requeridos completados · ${hdvAnalisis.resumenCorto} · Latencia equipo: ${latenciaEquipoMs > 0 ? latenciaEquipoMs + " ms" : "N/R"}.`
-          },
-          {
-            tag: "3. Triangulación y Criterio",
-            text: `${concordantesCount} ejes concordantes · ${observacionesCruceCount} con observación/brecha · ${pendientesCruceCount} pendientes. Estado: ${estadoResumenCorto}.`
-          }
-        ];
-        for (const sc of sintesisCards) {
-          const card = document.createElement("div");
-          card.className = "sintesis-card";
-          const span = document.createElement("span");
-          span.textContent = sc.tag;
-          const p = document.createElement("p");
-          p.textContent = sc.text;
-          card.append(span, p);
-          gridSintesisEl.appendChild(card);
-        }
+              : (testMarcado ? "Test completado en sesión." : "Sin desglose conductual capturado en esta sesión.")}${trazaTest?.duracionSeg ? ` Duración: ${trazaTest.duracionSeg}s · Cambios: ${trazaTest.totalModificaciones ?? 0}.` : ""}</p>
+          </div>
+          <div class="sintesis-card">
+            <span>2. Evidencia Telemétrica y HDV</span>
+            <p>${modulosCompletadosCount}/${modulosRequeridosPerfil.length} módulos requeridos completados · ${hdvAnalisis.resumenCorto} · Latencia equipo: ${latenciaEquipoMs > 0 ? latenciaEquipoMs + " ms" : "N/R"}.</p>
+          </div>
+          <div class="sintesis-card">
+            <span>3. Triangulación y Criterio</span>
+            <p>${concordantesCount} ejes concordantes · ${observacionesCruceCount} con observación/brecha · ${pendientesCruceCount} pendientes. Estado: ${estadoResumenCorto}.</p>
+          </div>
+        `;
 
         document.getElementById("lblFolio").textContent = folio;
         document.getElementById("lblSession").textContent = sessionId;
@@ -2685,12 +2702,26 @@
         document.getElementById("metaEmpresa").textContent = empresa;
 
         const payloadResumen = {
-          folio, sessionId, rut, nombre, perfilCargo: perfilCargoDetectado,
-          hdvPendienteBloqueo, hdvEstado: hdvAnalisis.estado, informeFinalizadoYListo,
-          vigenciaMeses, vigenciaDias: fechasVig.dias, vigenciaMotivo: vigenciaAuto.motivo,
-          vence: fechasVig.fechaVencimientoStr, pctRiesgoEvaluacion, indiceAptitudEvaluacion,
-          pctCobertura, resumenEjecutivo: resumenEjecutivoTexto, latenciaEquipoMs,
-          sesionValidada, registroBiometricoCumplido: biometriaIntegra, firmaPresente: Boolean(firmaImg),
+          folio,
+          sessionId,
+          rut,
+          nombre,
+          perfilCargo: perfilCargoDetectado,
+          hdvPendienteBloqueo,
+          hdvEstado: hdvAnalisis.estado,
+          informeFinalizadoYListo,
+          vigenciaMeses,
+          vigenciaDias: fechasVig.dias,
+          vigenciaMotivo: vigenciaAuto.motivo,
+          vence: fechasVig.fechaVencimientoStr,
+          pctRiesgoEvaluacion,
+          indiceAptitudEvaluacion,
+          pctCobertura,
+          resumenEjecutivo: resumenEjecutivoTexto,
+          latenciaEquipoMs,
+          sesionValidada,
+          registroBiometricoCumplido: biometriaIntegra,
+          firmaPresente: Boolean(firmaImg),
           modulos: listaModulos.map(m => ({ m: m.nombre, p: m.principal, e: m.errores, r: m.aporteRiesgo, c: m.completado, t: m.tieneDatosReales, na: m.noAplicaPerfil })),
           testScore: (dimsObj || d3Efectivo !== null || d4Efectivo !== null || roEfectivo !== null)
             ? { d1: d1Score, d2: d2Score, d3: d3Efectivo, d4: d4Efectivo, ro: roEfectivo, vc: vcScore }
@@ -2753,10 +2784,24 @@
         })();
 
         estadoActualInforme = {
-          informeFinalizadoYListo, btnImprimirDisabled: imprimirDeshabilitado,
-          vigenciaMeses, hashHex, urlInformeDirecto, folio, sessionId, rut,
-          nombre, cargo, perfilCargoDetectado, empresa, correoEncargado,
-          estadoResumenCorto, pctRiesgoEvaluacion, requiereHdv, hdvPendienteBloqueo, hdvEstadoParam
+          informeFinalizadoYListo,
+          btnImprimirDisabled: imprimirDeshabilitado,
+          vigenciaMeses,
+          hashHex,
+          urlInformeDirecto,
+          folio,
+          sessionId,
+          rut,
+          nombre,
+          cargo,
+          perfilCargoDetectado,
+          empresa,
+          correoEncargado,
+          estadoResumenCorto,
+          pctRiesgoEvaluacion,
+          requiereHdv,
+          hdvPendienteBloqueo,
+          hdvEstadoParam
         };
 
         document.getElementById("lblUrlQr").textContent = hdvPendienteBloqueo
@@ -2766,41 +2811,65 @@
         const qrContainer = document.getElementById("qrContainer");
         qrContainer.innerHTML = "";
         if (hdvPendienteBloqueo) {
-          const s = document.createElement("span");
-          s.style.cssText = "color:#b45309;font-size:0.65rem;font-weight:800;text-align:center;";
-          s.textContent = "PENDIENTE HDV";
-          qrContainer.appendChild(s);
+          qrContainer.innerHTML = `<span style="color:#b45309;font-size:0.65rem;font-weight:800;text-align:center;">PENDIENTE<br>HDV</span>`;
         } else if (typeof window.QRCode === "function") {
           new window.QRCode(qrContainer, {
-            text: qrUrl, width: 112, height: 112,
-            colorDark: "#000000", colorLight: "#ffffff",
+            text: qrUrl,
+            width: 112,
+            height: 112,
+            colorDark: "#000000",
+            colorLight: "#ffffff",
             correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 1
           });
         } else {
-          const s = document.createElement("span");
-          s.style.cssText = "color:#0f172a;font-size:0.65rem;font-weight:800;text-align:center;";
-          s.textContent = `FOLIO ${folio}`;
-          qrContainer.appendChild(s);
+          qrContainer.innerHTML = `<span style="color:#0f172a;font-size:0.65rem;font-weight:800;text-align:center;">FOLIO<br>${folio}</span>`;
         }
 
         if (informeFinalizadoYListo) {
           const resumenInforme = {
-            folio, sessionId, nombre, rut, cargo, perfilCargo: perfilCargoDetectado, empresa, correoEncargado,
-            dictamen: dictamenTexto, resumenEjecutivo: resumenEjecutivoTexto, estado: estadoResumenCorto,
-            informeListo: bateriaCompleta, riesgoPct: pctRiesgoEvaluacion, aptitudPct: indiceAptitudEvaluacion,
-            coberturaPct: pctCobertura, pctRiesgoEvaluacion, indiceAptitudEvaluacion, pctCobertura,
-            vigenciaMeses, vigenciaDias: fechasVig.dias, vigenciaMotivo: vigenciaAuto.motivo,
-            venceFecha: fechasVig.fechaVencimientoStr, fechaVencimiento: fechasVig.fechaVencimientoStr,
-            hdvEstado: hdvAnalisis.estado, latenciaEquipoMs,
+            folio,
+            sessionId,
+            nombre,
+            rut,
+            cargo,
+            perfilCargo: perfilCargoDetectado,
+            empresa,
+            correoEncargado,
+            dictamen: dictamenTexto,
+            resumenEjecutivo: resumenEjecutivoTexto,
+            estado: estadoResumenCorto,
+            informeListo: bateriaCompleta,
+            riesgoPct: pctRiesgoEvaluacion,
+            aptitudPct: indiceAptitudEvaluacion,
+            coberturaPct: pctCobertura,
+            pctRiesgoEvaluacion,
+            indiceAptitudEvaluacion,
+            pctCobertura,
+            vigenciaMeses,
+            vigenciaDias: fechasVig.dias,
+            vigenciaMotivo: vigenciaAuto.motivo,
+            venceFecha: fechasVig.fechaVencimientoStr,
+            fechaVencimiento: fechasVig.fechaVencimientoStr,
+            hdvEstado: hdvAnalisis.estado,
+            latenciaEquipoMs,
             bioFirma: firmaImg ? "Firma y sesión registradas" : (biometriaIntegra ? "Biometría registrada" : "Pendiente"),
-            sesionValidada, registroBiometricoCumplido: biometriaIntegra, firmaPresente: Boolean(firmaImg),
-            firma: firmaImg || null, hashIntegridad: hashHex, hash: hashHex, urlValidacion: qrUrl,
-            linkInforme: urlInformeDirecto, fechaEmision: fechasVig.fechaEmisionStr,
+            sesionValidada,
+            registroBiometricoCumplido: biometriaIntegra,
+            firmaPresente: Boolean(firmaImg),
+            firma: firmaImg || null,
+            hashIntegridad: hashHex,
+            hash: hashHex,
+            urlValidacion: qrUrl,
+            linkInforme: urlInformeDirecto,
+            fechaEmision: fechasVig.fechaEmisionStr,
             testScore: (dimsObj || d3Efectivo !== null || d4Efectivo !== null || roEfectivo !== null)
               ? { d1: d1Score, d2: d2Score, d3: d3Efectivo, d4: d4Efectivo, ro: roEfectivo, vc: vcScore }
               : null,
             modulos: listaModulos.map((m) => ({
-              nombre: m.nombre, metrica: m.principal, precision: m.estabilidad, errores: m.errores,
+              nombre: m.nombre,
+              metrica: m.principal,
+              precision: m.estabilidad,
+              errores: m.errores,
               estado: m.noAplicaPerfil ? "NO_SE_PIDE_CARGO" : (!m.completado ? "PENDIENTE" : (m.alerta ? "OBSERVADO" : "EJECUTADO"))
             }))
           };
@@ -2810,14 +2879,29 @@
           localStorage.setItem("smk_psico_ultimo_informe", JSON.stringify(resumenInforme));
 
           if (SyncCore && !esModoInvite) {
-            if (typeof SyncCore.guardarInformeCanonico === "function") SyncCore.guardarInformeCanonico(resumenInforme);
+            if (typeof SyncCore.guardarInformeCanonico === "function") {
+              SyncCore.guardarInformeCanonico(resumenInforme);
+            }
             if (typeof SyncCore.guardarEstadoConsolidado === "function") {
               SyncCore.guardarEstadoConsolidado({
-                rut, sessionId, runScope, nombre, cargo, empresa,
-                estado: bateriaCompleta ? "EJECUTADO" : "PARCIAL", informeListo: bateriaCompleta,
-                modulosCount: modulosCompletadosCount, folio, dictamen: dictamenTexto,
-                estadoResumen: estadoResumenCorto, pctRiesgoEvaluacion, indiceAptitudEvaluacion,
-                pctCobertura, vigenciaMeses, fechaVencimiento: fechasVig.fechaVencimientoStr, hash: hashHex
+                rut,
+                sessionId,
+                runScope,
+                nombre,
+                cargo,
+                empresa,
+                estado: bateriaCompleta ? "EJECUTADO" : "PARCIAL",
+                informeListo: bateriaCompleta,
+                modulosCount: modulosCompletadosCount,
+                folio,
+                dictamen: dictamenTexto,
+                estadoResumen: estadoResumenCorto,
+                pctRiesgoEvaluacion,
+                indiceAptitudEvaluacion,
+                pctCobertura,
+                vigenciaMeses,
+                fechaVencimiento: fechasVig.fechaVencimientoStr,
+                hash: hashHex
               });
             }
           }
@@ -2830,39 +2914,83 @@
             const lockKey = `${folio}__${sessionId}__${correoEncargado.toLowerCase()}`;
 
             let estadoBase = `Activo (${fuentesDetectadas.join("+")}) · ${modulosCompletadosCount}/${modulosRequeridosPerfil.length} mod`;
-            const aprobadoConsolidado = hayAlgunaEjecucion && bateriaCompleta && !hdvAnalisis.alertaCritica
-              && !tieneAlertasModulos && !alertaTest && !hdvObservada && (pctRiesgoEvaluacion ?? 100) <= UMBRAL_RIESGO_VIGENCIA;
-            const toquesPalancas = esNumeroFinito(palData?.toques) ? palData.toques : (esNumeroFinito(palData?.contactos) ? palData.contactos : (esNumeroFinito(palData?.roces) ? palData.roces : null));
-            const punteoValor = normalizarPorcentaje(esNumeroFinito(puntData?.punteo_pct) ? puntData.punteo_pct : (esNumeroFinito(puntData?.efectividad) ? puntData.efectividad : (esNumeroFinito(puntData?.precision) ? puntData.precision : null)));
+            const aprobadoConsolidado = hayAlgunaEjecucion
+              && bateriaCompleta
+              && !hdvAnalisis.alertaCritica
+              && !tieneAlertasModulos
+              && !alertaTest
+              && !hdvObservada
+              && (pctRiesgoEvaluacion ?? 100) <= UMBRAL_RIESGO_VIGENCIA;
+            const toquesPalancas = esNumeroFinito(palData?.toques)
+              ? palData.toques
+              : (esNumeroFinito(palData?.contactos)
+                ? palData.contactos
+                : (esNumeroFinito(palData?.roces) ? palData.roces : null));
+            const punteoValor = normalizarPorcentaje(
+              esNumeroFinito(puntData?.punteo_pct)
+                ? puntData.punteo_pct
+                : (esNumeroFinito(puntData?.efectividad)
+                  ? puntData.efectividad
+                  : (esNumeroFinito(puntData?.precision) ? puntData.precision : null))
+            );
 
             const syncSessionKey = `${folio}__${sessionId}__${hashHex}`;
+            const debeSincronizarRemoto = Boolean(
+              SyncCore
+              && typeof SyncCore.sincronizarInformeRemoto === "function"
+              && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])
+            );
+
             let guardadoRemotoOk = false;
-            if (SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function" && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])) {
+            if (debeSincronizarRemoto) {
               window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey] = true;
               guardadoRemotoOk = await SyncCore.sincronizarInformeRemoto(resumenInforme);
             }
 
             if (forzarRemoto && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
               await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
-                company_id: empresa, evaluator_id: "INFORME_PERICIAL_PSICO", evaluated_rut: rut, evaluated_name: nombre,
-                module_code: "INFORME_PERICIAL_CONSOLIDADO", modality_code: "PSICOSENSOMETRICO_B2B",
+                company_id: empresa,
+                evaluator_id: "INFORME_PERICIAL_PSICO",
+                evaluated_rut: rut,
+                evaluated_name: nombre,
+                module_code: "INFORME_PERICIAL_CONSOLIDADO",
+                modality_code: "PSICOSENSOMETRICO_B2B",
                 metrics: {
-                  folio, session_id: sessionId, informe_generado: true, sesion_cerrada: true,
-                  sesion_validada: sesionValidada, registro_biometrico_cumplido: biometriaIntegra,
-                  perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenTexto,
-                  resumen_ejecutivo: resumenEjecutivoTexto, link_informe: urlInformeDirecto, url_validacion_qr: qrUrl,
-                  pct_riesgo_evaluacion: pctRiesgoEvaluacion, indice_aptitud_evaluacion: indiceAptitudEvaluacion,
-                  pct_cobertura: pctCobertura, vigencia_meses: vigenciaMeses, vigencia_dias: fechasVig.dias,
-                  vigencia_motivo: vigenciaAuto.motivo, fecha_vencimiento: fechasVig.fechaVencimientoStr,
-                  pasos_completos: pasosCompletos, pasos_totales: pasosTotales, bateria_completa: bateriaCompleta,
-                  firma_presente: Boolean(firmaImg), latencia_equipo_ms: latenciaEquipoMs, hdv_estado: hdvAnalisis.estado,
-                  reactimetro_ms: mReact.promMs ?? null, palancas_toques: toquesPalancas, punteo_pct: punteoValor,
+                  folio,
+                  session_id: sessionId,
+                  informe_generado: true,
+                  sesion_cerrada: true,
+                  sesion_validada: sesionValidada,
+                  registro_biometrico_cumplido: biometriaIntegra,
+                  perfil_cargo: perfilCargoDetectado,
+                  estado_resumen: estadoResumenCorto,
+                  dictamen: dictamenTexto,
+                  resumen_ejecutivo: resumenEjecutivoTexto,
+                  link_informe: urlInformeDirecto,
+                  url_validacion_qr: qrUrl,
+                  pct_riesgo_evaluacion: pctRiesgoEvaluacion,
+                  indice_aptitud_evaluacion: indiceAptitudEvaluacion,
+                  pct_cobertura: pctCobertura,
+                  vigencia_meses: vigenciaMeses,
+                  vigencia_dias: fechasVig.dias,
+                  vigencia_motivo: vigenciaAuto.motivo,
+                  fecha_vencimiento: fechasVig.fechaVencimientoStr,
+                  pasos_completos: pasosCompletos,
+                  pasos_totales: pasosTotales,
+                  bateria_completa: bateriaCompleta,
+                  firma_presente: Boolean(firmaImg),
+                  latencia_equipo_ms: latenciaEquipoMs,
+                  hdv_estado: hdvAnalisis.estado,
+                  reactimetro_ms: mReact.promMs ?? null,
+                  palancas_toques: toquesPalancas,
+                  punteo_pct: punteoValor,
                   carga_dual_ruta_pct: dualData?.bimanual_tracking_pct ?? null,
                   carga_dual_blancos_pct: dualData?.target_click_pct ?? null,
                   carga_dual_audio_ms: dualData?.audio_rt_neto_ms ?? null,
                   correo_encargado: correoEncargado || null
                 },
-                integrity_hash: hashHex, is_valid_test: aprobadoConsolidado
+                integrity_hash: hashHex,
+                is_valid_test: aprobadoConsolidado
               });
             }
 
@@ -2872,11 +3000,19 @@
                 const keySupa = window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ || (typeof SUPABASE_ANON_KEY !== "undefined" ? SUPABASE_ANON_KEY : "");
                 if (window.supabase && typeof window.supabase.createClient === "function" && urlSupa && keySupa) {
                   const client = window.supabase.createClient(urlSupa, keySupa);
+
                   const { error } = await client.from("certificados_folios").insert([{
-                    folio, evaluado: nombre, rut, empresa, dictamen: dictamenTexto,
-                    reactimetro_ms: mReact.promMs ?? null, palancas_toques: toquesPalancas,
-                    punteo_pct: punteoValor, aprobado: aprobadoConsolidado
+                    folio,
+                    evaluado: nombre,
+                    rut,
+                    empresa,
+                    dictamen: dictamenTexto,
+                    reactimetro_ms: mReact.promMs ?? null,
+                    palancas_toques: toquesPalancas,
+                    punteo_pct: punteoValor,
+                    aprobado: aprobadoConsolidado
                   }]);
+
                   if (error) {
                     estadoBase = (error.code === "23505" || guardadoRemotoOk) ? `Folio ${folio} verificado` : estadoBase;
                   } else {
@@ -2923,11 +3059,7 @@
 
             const yaEnviadoStorage = localStorage.getItem(claveEnvioFirme) === "true" || localStorage.getItem(claveEnvioFolio) === "true";
             if (yaEnviadoStorage || window.__SMK_ENVIO_CORREO_EN_CURSO__[lockKey]) {
-              renderEstadoSync(
-                syncEl, estadoBase,
-                { href: urlInformeDirecto, label: "Abrir Informe APR" },
-                { href: mailtoUrl, label: `Encargado: ${correoEncargado}` }
-              );
+              syncEl.innerHTML = `${estadoBase} · <a href="${urlInformeDirecto}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:700;">Abrir Informe APR</a> · <a href="${mailtoUrl}" style="color:#94a3b8;font-weight:700;">Encargado: ${correoEncargado}</a>`;
               return;
             }
 
@@ -2939,13 +3071,31 @@
             try {
               if (SyncCore && typeof SyncCore.enviarCorreoPsico === "function") {
                 resCorreo = await SyncCore.enviarCorreoPsico({
-                  tipo: "psico_dictamen_apr", to: correoEncargado, nombreTrabajador: nombre, rutTrabajador: rut,
-                  cargo, perfilCargo: perfilCargoDetectado, empresa, sessionId, folio, estadoResumen: estadoResumenCorto,
-                  dictamen: dictamenTexto, resumenEjecutivo: resumenEjecutivoTexto, resumenEjecutivoCorreo: resumenCorreoBloque,
-                  pctAptitudFinal: indiceAptitudEvaluacion, pctRiesgoFinal: pctRiesgoEvaluacion, pctCobertura,
-                  vigenciaMeses, fechaVencimiento: fechasVig.fechaVencimientoStr, hashIntegridad: hashHex,
-                  enlace: urlInformeDirecto, linkInforme: urlInformeDirecto, enlaceInforme: urlInformeDirecto,
-                  urlValidacion: qrUrl, subject: asuntoPsico, text: cuerpoPsico
+                  tipo: "psico_dictamen_apr",
+                  to: correoEncargado,
+                  nombreTrabajador: nombre,
+                  rutTrabajador: rut,
+                  cargo,
+                  perfilCargo: perfilCargoDetectado,
+                  empresa,
+                  sessionId,
+                  folio,
+                  estadoResumen: estadoResumenCorto,
+                  dictamen: dictamenTexto,
+                  resumenEjecutivo: resumenEjecutivoTexto,
+                  resumenEjecutivoCorreo: resumenCorreoBloque,
+                  pctAptitudFinal: indiceAptitudEvaluacion,
+                  pctRiesgoFinal: pctRiesgoEvaluacion,
+                  pctCobertura,
+                  vigenciaMeses,
+                  fechaVencimiento: fechasVig.fechaVencimientoStr,
+                  hashIntegridad: hashHex,
+                  enlace: urlInformeDirecto,
+                  linkInforme: urlInformeDirecto,
+                  enlaceInforme: urlInformeDirecto,
+                  urlValidacion: qrUrl,
+                  subject: asuntoPsico,
+                  text: cuerpoPsico
                 });
               }
             } finally {
@@ -2953,41 +3103,14 @@
             }
 
             if (resCorreo && resCorreo.ok) {
-              renderEstadoSync(
-                syncEl, estadoBase,
-                { href: urlInformeDirecto, label: "Link Informe" },
-                null,
-                ` · Enviado a ${correoEncargado}`
-              );
+              syncEl.innerHTML = `${estadoBase} · Enviado a ${correoEncargado} · <a href="${urlInformeDirecto}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:700;">Link Informe</a>`;
             } else {
               localStorage.removeItem(claveEnvioFirme);
               localStorage.removeItem(claveEnvioFolio);
-              renderEstadoSync(
-                syncEl, estadoBase,
-                { href: urlInformeDirecto, label: "Link Informe" },
-                { href: mailtoUrl, label: `Enviar a ${correoEncargado}` }
-              );
+              syncEl.innerHTML = `${estadoBase} · <a href="${urlInformeDirecto}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:700;">Link Informe</a> · <a href="${mailtoUrl}" style="color:#f59e0b;font-weight:700;">Enviar a ${correoEncargado}</a>`;
             }
           }
         }
-      }
-
-      function renderizarInforme(forzarRemoto = false) {
-        if (forzarRemoto) renderPendienteForzar = true;
-        if (renderEnCurso) return renderEnCurso;
-
-        renderEnCurso = (async () => {
-          try {
-            do {
-              const forzarCiclo = renderPendienteForzar;
-              renderPendienteForzar = false;
-              await ejecutarRenderInforme(forzarCiclo);
-            } while (renderPendienteForzar);
-          } finally {
-            renderEnCurso = null;
-          }
-        })();
-        return renderEnCurso;
       }
 
       const inpHdvInformeArchivo = document.getElementById("inpHdvInformeArchivo");
@@ -3024,22 +3147,26 @@
           });
         }
 
-        const rutLimpiado = limpiarRutFallback(estadoActualInforme.rut);
-        const rutClave = rutLimpiado || "SINRUT";
+        const cleanRutAct = limpiarRutFallback(estadoActualInforme.rut);
         const claveHdvAct = SyncCore && typeof SyncCore.claveHdvTrabajador === "function"
-          ? SyncCore.claveHdvTrabajador(rutClave, estadoActualInforme.sessionId)
-          : `smk_psicosensometrico_${rutClave}_${estadoActualInforme.sessionId}_hdv`;
+          ? SyncCore.claveHdvTrabajador(cleanRutAct, estadoActualInforme.sessionId)
+          : `smk_psicosensometrico_${cleanRutAct || "SINRUT"}_${estadoActualInforme.sessionId}_hdv`;
 
         const nuevoHdv = {
-          requerido: true, estado: "SIN_ANOTACIONES",
+          requerido: true,
+          estado: "SIN_ANOTACIONES",
           archivoNombre: adjuntos.map(a => a.nombre).join(", "),
-          cantidadFotos: adjuntos.filter(a => a.esFoto).length, totalAdjuntos: adjuntos.length,
-          adjuntos, cargadoPorTrabajador: true, hdvPendiente: false, informeHabilitado: true,
+          cantidadFotos: adjuntos.filter(a => a.esFoto).length,
+          totalAdjuntos: adjuntos.length,
+          adjuntos,
+          cargadoPorTrabajador: true,
+          hdvPendiente: false,
+          informeHabilitado: true,
           fechaRegistro: new Date().toLocaleString("es-CL", { hour12: false })
         };
 
         if (SyncCore && typeof SyncCore.guardarHdvConsolidado === "function") {
-          SyncCore.guardarHdvConsolidado(rutClave, estadoActualInforme.sessionId, nuevoHdv);
+          SyncCore.guardarHdvConsolidado(cleanRutAct || estadoActualInforme.rut, estadoActualInforme.sessionId, nuevoHdv);
         } else {
           localStorage.setItem(claveHdvAct, JSON.stringify(nuevoHdv));
         }
@@ -3081,8 +3208,13 @@
         btnRefrescarInforme.textContent = textoPrevio;
       });
 
-      window.addEventListener("storage", () => { renderizarInforme(false); });
-      window.addEventListener("pageshow", () => { renderizarInforme(false); });
+      window.addEventListener("storage", () => {
+        renderizarInforme(false);
+      });
+
+      window.addEventListener("pageshow", () => {
+        renderizarInforme(false);
+      });
 
       const btnVolverMenu = document.getElementById("btnVolverMenu");
       btnVolverMenu.addEventListener("click", () => {
@@ -3090,7 +3222,9 @@
         const paramsVolver = normalizarSearchParams(window.location.search);
         paramsVolver.set("env", "psicosensometrico");
         paramsVolver.set("vigenciaMeses", String(estadoActualInforme.vigenciaMeses));
-        if (estadoActualInforme.informeFinalizadoYListo) paramsVolver.set("postInforme", "1");
+        if (estadoActualInforme.informeFinalizadoYListo) {
+          paramsVolver.set("postInforme", "1");
+        }
         if (!paramsVolver.get("session") && estadoActualInforme.sessionId) paramsVolver.set("session", estadoActualInforme.sessionId);
         if (!paramsVolver.get("rut") && estadoActualInforme.rut && estadoActualInforme.rut !== "No Informado") paramsVolver.set("rut", estadoActualInforme.rut);
         if (!paramsVolver.get("nombre") && estadoActualInforme.nombre) paramsVolver.set("nombre", estadoActualInforme.nombre);
@@ -3126,17 +3260,21 @@
             module_code: "INFORME_PSICO_IMPRIMIR_PDF",
             modality_code: esModoInvite ? "DEMO_INVITACION" : "PSICOSENSOMETRICO_B2B",
             metrics: {
-              folio: estadoActualInforme.folio, session_id: estadoActualInforme.sessionId,
-              perfil_cargo: estadoActualInforme.perfilCargoDetectado, estado_resumen: estadoActualInforme.estadoResumenCorto,
-              pct_riesgo_evaluacion: estadoActualInforme.pctRiesgoEvaluacion, vigencia_meses: estadoActualInforme.vigenciaMeses
+              folio: estadoActualInforme.folio,
+              session_id: estadoActualInforme.sessionId,
+              perfil_cargo: estadoActualInforme.perfilCargoDetectado,
+              estado_resumen: estadoActualInforme.estadoResumenCorto,
+              pct_riesgo_evaluacion: estadoActualInforme.pctRiesgoEvaluacion,
+              vigencia_meses: estadoActualInforme.vigenciaMeses
             },
-            integrity_hash: estadoActualInforme.hashHex, is_valid_test: true
+            integrity_hash: estadoActualInforme.hashHex,
+            is_valid_test: true
           });
         }
         window.print();
       });
 
-      await renderizarInforme(true);
+      await renderizarInforme(false);
     })();
   </script>
 </body>
