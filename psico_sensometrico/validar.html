@@ -200,11 +200,6 @@
       font-size: 0.8rem;
     }
 
-    input[type="file"] {
-      font-size: 0.75rem;
-      color: var(--text-secondary);
-    }
-
     .qr-reader-panel {
       background: #070d17;
       border: 1px solid #1e3252;
@@ -234,6 +229,7 @@
       padding: 9px 11px;
       line-height: 1.45;
       overflow-wrap: anywhere;
+      white-space: pre-wrap;
     }
   </style>
 </head>
@@ -282,7 +278,7 @@
       <form id="formBusqueda" class="form-row">
         <label>
           Folio o URL / Texto del QR
-          <input type="text" id="inpFolio" placeholder="Ej: SMK-123456 o URL completa">
+          <input type="text" id="inpFolio" placeholder="Ej: SMK-B2B-... o URL completa">
         </label>
         <label>
           Sesión
@@ -354,6 +350,21 @@
         return val.replace(/^SESION_(?:B2B|PRO)_/, "SESION_PSICO_");
       }
 
+      function parsearFechaVencimiento(rawFecha) {
+        if (!rawFecha) return null;
+        const str = String(rawFecha).trim();
+        const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (isoMatch) {
+          return new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]), 23, 59, 59);
+        }
+        const latamMatch = str.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+        if (latamMatch) {
+          return new Date(Number(latamMatch[3]), Number(latamMatch[2]) - 1, Number(latamMatch[1]), 23, 59, 59);
+        }
+        const dt = new Date(str);
+        return Number.isNaN(dt.getTime()) ? null : dt;
+      }
+
       function extraerParametrosDeTexto(textoCrudo) {
         const raw = String(textoCrudo || "").trim();
         let folio = "";
@@ -370,7 +381,7 @@
           rut = (parsedUrl.searchParams.get("rut") || "").trim();
           hash = (parsedUrl.searchParams.get("hash") || parsedUrl.searchParams.get("integrity_hash") || "").trim();
           if (folio || session || rut) {
-            return { folio, session, rut, hash };
+            return { folio: folio.toUpperCase(), session, rut, hash: hash.toUpperCase() };
           }
         } catch (_e) {}
 
@@ -394,6 +405,7 @@
 
         if (folio) {
           candidatos.push(parseJsonSafe(localStorage.getItem(`smk_psico_informe_${folio}`)));
+          candidatos.push(parseJsonSafe(localStorage.getItem(`smk_psico_informe_${folio.toUpperCase()}`)));
         }
         const ultimo = parseJsonSafe(localStorage.getItem("smk_psico_ultimo_informe"));
         if (ultimo) candidatos.push(ultimo);
@@ -419,57 +431,69 @@
         return null;
       }
 
-      async function leerDesdeSupabase({ folio, session, rut }) {
-        if (!window.supabase || typeof window.supabase.createClient !== "function") return null;
+      async function leerDesdeSupabase({ folio, session, rut }, diagLog) {
+        if (!window.supabase || typeof window.supabase.createClient !== "function") {
+          diagLog.push("Supabase SDK: no disponible en window.supabase");
+          return null;
+        }
         try {
           const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-          if (folio) {
+          const folioNorm = String(folio || "").trim().toUpperCase();
+
+          if (folioNorm) {
             const { data, error } = await client
               .from("certificados_folios")
               .select("*")
-              .eq("folio", folio)
+              .eq("folio", folioNorm)
               .limit(1);
-            if (!error && Array.isArray(data) && data.length > 0) {
+
+            if (error) {
+              diagLog.push(`certificados_folios error: ${error.code || ""} ${error.message}`);
+            } else if (Array.isArray(data) && data.length > 0) {
               const row = data[0];
               return {
                 data: {
                   folio: row.folio,
-                  nombre: row.evaluado,
+                  nombre: row.evaluado || row.nombre,
                   rut: row.rut,
                   empresa: row.empresa,
                   dictamen: row.dictamen,
+                  venceFecha: row.fecha_vencimiento || row.vence_fecha || "",
                   hashIntegridad: row.hash_integridad || row.integrity_hash || "",
                   estado: row.aprobado ? "APROBADO" : "OBSERVADO / REEVALUAR",
                   informeListo: true
                 },
                 fuente: "Supabase (certificados_folios)"
               };
+            } else {
+              diagLog.push("certificados_folios: sin filas para el folio");
             }
           }
 
           const { data: evRows, error: evErr } = await client
             .from("evaluaciones_pro_b2b")
             .select("*")
-            .eq("module_code", "INFORME_PERICIAL_CONSOLIDADO")
             .order("created_at", { ascending: false })
-            .limit(20);
+            .limit(50);
 
-          if (!evErr && Array.isArray(evRows)) {
+          if (evErr) {
+            diagLog.push(`evaluaciones_pro_b2b error: ${evErr.code || ""} ${evErr.message}`);
+          } else if (Array.isArray(evRows)) {
             const rutClean = limpiarRutLocal(rut);
             const sesNorm = normalizarSessionLocal(session, rutClean);
             const match = evRows.find((r) => {
               const m = r.metrics && typeof r.metrics === "object" ? r.metrics : {};
               const rowSesNorm = normalizarSessionLocal(m.session_id || m.session, r.evaluated_rut);
-              const fOk = folio && String(m.folio || "").toUpperCase() === folio.toUpperCase();
+              const fOk = folioNorm && String(m.folio || "").toUpperCase() === folioNorm;
               const sOk = sesNorm && rowSesNorm && rowSesNorm.toUpperCase() === sesNorm.toUpperCase();
               const rOk = rutClean && limpiarRutLocal(r.evaluated_rut) === rutClean;
-              return fOk || sOk || (!folio && !sesNorm && rOk);
+              return fOk || sOk || (!folioNorm && !sesNorm && rOk);
             });
             if (match) {
               const m = match.metrics && typeof match.metrics === "object" ? match.metrics : {};
               return {
                 data: {
-                  folio: m.folio || folio || "--",
+                  folio: m.folio || folioNorm || "--",
                   sessionId: m.session_id || session || "--",
                   nombre: match.evaluated_name || "--",
                   rut: match.evaluated_rut || rut || "--",
@@ -488,25 +512,34 @@
                 fuente: "Supabase (evaluaciones_pro_b2b)"
               };
             }
+            diagLog.push(`evaluaciones_pro_b2b: sin coincidencia en ${evRows.length} filas`);
           }
-        } catch (_e) {}
+        } catch (err) {
+          diagLog.push(`Supabase excepción: ${err && err.message ? err.message : String(err)}`);
+        }
         return null;
       }
 
       async function ejecutarValidacion({ folio = "", session = "", rut = "", hash = "", rawSource = "" }) {
         const paramsActuales = new URLSearchParams(window.location.search);
-        const f = (folio || paramsActuales.get("folio") || "").trim();
+        const f = (folio || paramsActuales.get("folio") || "").trim().toUpperCase();
         const s = (session || paramsActuales.get("session") || paramsActuales.get("invite_id") || "").trim();
         const r = (rut || paramsActuales.get("rut") || "").trim();
-        const h = (hash || paramsActuales.get("hash") || "").trim();
+        const h = (hash || paramsActuales.get("hash") || "").trim().toUpperCase();
+        const diagLog = [];
 
         inpFolio.value = f;
         inpSession.value = s;
         inpRut.value = r;
 
-        diagEl.textContent =
-          `URL / Lectura: ${rawSource || window.location.href}\n` +
-          `Parámetros detectados → folio: "${f || "-"}" | session: "${s || "-"}" | rut: "${r || "-"}" | hash: "${h || "-"}"`;
+        function actualizarDiag() {
+          diagEl.textContent =
+            `URL / Lectura: ${rawSource || window.location.href}\n` +
+            `Parámetros detectados → folio: "${f || "-"}" | session: "${s || "-"}" | rut: "${r || "-"}" | hash: "${h || "-"}"` +
+            (diagLog.length ? `\nDiagnóstico: ${diagLog.join(" | ")}` : "");
+        }
+
+        actualizarDiag();
 
         if (!f && !s && !r) {
           bannerEl.className = "status-banner warn";
@@ -524,22 +557,28 @@
         }
 
         if (!encontrado && SyncCore && typeof SyncCore.consultarInformeRemoto === "function") {
-          const canonRemoto = await SyncCore.consultarInformeRemoto({ sessionId: s, folio: f, rut: limpiarRutLocal(r) });
-          if (canonRemoto) encontrado = { data: canonRemoto, fuente: "SyncCore (remoto)" };
+          try {
+            const canonRemoto = await SyncCore.consultarInformeRemoto({ sessionId: s, folio: f, rut: limpiarRutLocal(r) });
+            if (canonRemoto) encontrado = { data: canonRemoto, fuente: "SyncCore (remoto)" };
+          } catch (err) {
+            diagLog.push(`SyncCore remoto: ${err && err.message ? err.message : String(err)}`);
+          }
         }
 
         if (!encontrado) {
-          encontrado = await leerDesdeSupabase({ folio: f, session: s, rut: r });
+          encontrado = await leerDesdeSupabase({ folio: f, session: s, rut: r }, diagLog);
         }
 
         if (!encontrado) {
           encontrado = leerDesdeLocalStorage({ folio: f, session: s, rut: r });
         }
 
+        actualizarDiag();
+
         if (!encontrado || !encontrado.data) {
           bannerEl.className = "status-banner err";
           tituloEl.textContent = "Registro no encontrado para los parámetros leídos";
-          descEl.textContent = "Verifica que el informe haya sido emitido (con telemetría completa y sin HDV pendiente) o que estés consultando desde el mismo entorno/dispositivo si aún no está sincronizado en la nube.";
+          descEl.textContent = "Revisa el panel de diagnóstico inferior (RLS/permisos o ausencia de fila en BD) y confirma si el informe fue sincronizado en la nube.";
           document.getElementById("vFolio").textContent = f || "--";
           document.getElementById("vSession").textContent = s || "--";
           document.getElementById("vEvaluado").textContent = r || "--";
@@ -554,12 +593,21 @@
         }
 
         const d = encontrado.data;
-        const hashCoincide = !h || !d.hashIntegridad || String(d.hashIntegridad).toUpperCase() === h.toUpperCase();
+        const hashCoincide = !h || !d.hashIntegridad || String(d.hashIntegridad).toUpperCase() === h;
+        const venceRaw = d.venceFecha || d.fechaVencimiento || "";
+        const venceDate = parsearFechaVencimiento(venceRaw);
+        const estaVencido = Boolean(venceDate && venceDate.getTime() < Date.now());
 
-        bannerEl.className = hashCoincide ? "status-banner ok" : "status-banner warn";
-        tituloEl.textContent = hashCoincide
-          ? `INFORME VERIFICADO · ${d.estado || "REGISTRO VÁLIDO"}`
-          : "REGISTRO ENCONTRADO CON DIFERENCIA DE HASH";
+        if (estaVencido) {
+          bannerEl.className = "status-banner err";
+          tituloEl.textContent = "CERTIFICADO EXPIRADO / FUERA DE VIGENCIA";
+        } else if (!hashCoincide) {
+          bannerEl.className = "status-banner warn";
+          tituloEl.textContent = "REGISTRO ENCONTRADO CON DIFERENCIA DE HASH";
+        } else {
+          bannerEl.className = "status-banner ok";
+          tituloEl.textContent = `INFORME VERIFICADO · ${d.estado || "REGISTRO VÁLIDO"}`;
+        }
         descEl.textContent = d.dictamen || "Registro localizado en el sistema de verificación Sensometrika.";
 
         const sessionFinal = normalizarSessionLocal(d.sessionId || s, d.rut || r) || d.sessionId || s || "--";
@@ -568,7 +616,7 @@
         document.getElementById("vEvaluado").textContent = `${d.nombre || "Evaluado"} · ${d.rut || r || "--"}`;
         document.getElementById("vEmpresa").textContent = d.empresa || "--";
         document.getElementById("vDictamen").textContent = d.dictamen || d.estado || "--";
-        document.getElementById("vVigencia").textContent = `${d.vigenciaMeses ? d.vigenciaMeses + " meses" : "--"} · Vence: ${d.venceFecha || d.fechaVencimiento || "--"}`;
+        document.getElementById("vVigencia").textContent = `${d.vigenciaMeses ? d.vigenciaMeses + " meses" : "--"} · Vence: ${venceRaw || "--"}${estaVencido ? " (VENCIDO)" : ""}`;
         document.getElementById("vMetricas").textContent = `Riesgo: ${d.riesgoPct ?? "--"}% · Aptitud: ${d.aptitudPct ?? "--"}% · Cobertura: ${d.coberturaPct ?? "--"}%`;
         document.getElementById("vFuente").textContent = encontrado.fuente;
         document.getElementById("vResumenEjecutivo").textContent = d.resumenEjecutivo || "Sin resumen ejecutivo registrado en el respaldo.";
@@ -599,7 +647,7 @@
         e.preventDefault();
         const rawInput = inpFolio.value.trim();
         const extra = extraerParametrosDeTexto(rawInput);
-        const fFinal = extra.folio || rawInput;
+        const fFinal = (extra.folio || rawInput).toUpperCase();
         const sFinal = inpSession.value.trim() || extra.session;
         const rFinal = inpRut.value.trim() || extra.rut;
         const nextUrl = new URL(window.location.href);
