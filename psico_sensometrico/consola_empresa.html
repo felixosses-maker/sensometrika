@@ -561,13 +561,13 @@
     .badge-estado.ejecucion {
       background: rgba(56, 189, 248, 0.14);
       color: #38bdf8;
-      border-color: rgba(56, 189, 248, 0.35);
+      border: 1px solid rgba(56, 189, 248, 0.35);
     }
 
     .badge-estado.ejecutado {
       background: rgba(16, 185, 129, 0.14);
       color: #6ee7b7;
-      border-color: rgba(16, 185, 129, 0.35);
+      border: 1px solid rgba(16, 185, 129, 0.35);
     }
 
     .mail-status-ok {
@@ -874,6 +874,12 @@
           }
         }
         return null;
+      }
+
+      function limpiarDictamenTexto(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "";
+        return s.split(/\s+[—-]\s+RIESGO\s+/i)[0].trim();
       }
 
       function escaparHtml(str) {
@@ -1523,7 +1529,7 @@
           rutEmpresa: item.rutEmpresa || empresaDataPsico.rutEmpresa || "",
           codigoCompra: item.codigoCompra || "",
           correo_apr: empresaDataPsico.correoApr || "",
-          estado: (det && det.dictamen) || (infLocal && infLocal.estado) || "APROBADO",
+          estado: limpiarDictamenTexto((det && det.dictamen) || (infLocal && infLocal.estado) || "APROBADO"),
           vigenciaDias: String((infLocal && infLocal.vigenciaDias) || 365)
         });
         return `${base}validar.html?${params.toString()}`;
@@ -1696,7 +1702,7 @@
             sesionCerrada ||
             (infReg && (infReg.informeDisponible === true || infReg.enviadoEncargado === true || infReg.informeListo === true)) ||
             (sesionGuardada && (sesionGuardada.estado === "EJECUTADO" || sesionGuardada.informeEmitido)) ||
-            (remoto && (remoto.dictamen || remoto.folio))
+            (remoto && (remoto.dictamen || remoto.folio || remoto.sesionCerrada))
           ))
         );
 
@@ -1718,7 +1724,7 @@
           estado = "EN_EJECUCION";
         }
 
-        const dictamen = informeListo
+        const dictamenRaw = informeListo
           ? (
               (remoto && remoto.dictamen) ||
               (infLocalCoincide && (infLocalCoincide.dictamen || infLocalCoincide.estado)) ||
@@ -1728,6 +1734,7 @@
               "REGISTRADO"
             )
           : null;
+        const dictamen = dictamenRaw ? limpiarDictamenTexto(dictamenRaw) : null;
 
         const folio = informeListo
           ? (
@@ -1892,7 +1899,7 @@
             .from("evaluaciones_pro_b2b")
             .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
             .order("id", { ascending: false })
-            .limit(350);
+            .limit(450);
 
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
@@ -1938,7 +1945,9 @@
               let verificadoRemoto = false;
               let alertaConsistencia = false;
               let sesionCerrada = false;
+              let consolidadoEncontrado = false;
 
+              // Las filas ya vienen ordenadas por id DESC (más reciente primero)
               coinciden.forEach(function (f) {
                 const modCode = String(f.module_code || "").toUpperCase();
                 const m = f.metrics || {};
@@ -1962,21 +1971,40 @@
                 if (modCode.indexOf("PUNTEO") !== -1) modulosDetectados.add("punteo");
                 if (modCode.indexOf("VIGILANCIA") !== -1 || modCode.indexOf("FATIGA") !== -1) modulosDetectados.add("vigilancia");
                 if (modCode.indexOf("DUAL") !== -1 || modCode.indexOf("COGNIT") !== -1) modulosDetectados.add("carga_dual");
-                if (modCode.indexOf("INFORME_PSICO") !== -1 || modCode.indexOf("ENCARGADO") !== -1 || modCode.indexOf("INFORME_PERICIAL") !== -1) {
+
+                const esConsolidado = (
+                  modCode.indexOf("INFORME_PERICIAL_CONSOLIDADO") !== -1 ||
+                  modCode.indexOf("INFORME_PSICO") !== -1 ||
+                  modCode.indexOf("ENCARGADO") !== -1 ||
+                  modCode.indexOf("INFORME_PERICIAL") !== -1
+                );
+
+                if (esConsolidado) {
                   modulosDetectados.add("informe");
-                  if (m.veredicto || m.dictamen || m.estado_resumen) dictamen = m.veredicto || m.dictamen || m.estado_resumen;
-                  if (m.folio) folio = m.folio;
-                  if (m.resumen_ejecutivo) resumenEjecutivo = m.resumen_ejecutivo;
+                  sesionCerrada = true;
 
                   const indVal = leerNumeroAlias(m, ["pctAptitudFinal", "indice_aptitud_evaluacion", "indice_integrado", "aptitudPct"]);
                   const rieVal = leerNumeroAlias(m, ["pct_riesgo_evaluacion", "riesgoPct", "riesgo_pct", "riesgo"]);
                   const cobVal = leerNumeroAlias(m, ["pct_cobertura", "coberturaPct", "cobertura_pct", "cobertura"]);
 
-                  if (indVal !== null) indicePct = indVal;
-                  if (rieVal !== null) riesgoPct = rieVal;
-                  if (cobVal !== null) coberturaPct = cobVal;
+                  const priorizarFila = !consolidadoEncontrado || (cobVal !== null && coberturaPct === null);
+                  if (priorizarFila) {
+                    if (m.veredicto || m.dictamen || m.estado_resumen) {
+                      dictamen = limpiarDictamenTexto(m.veredicto || m.dictamen || m.estado_resumen);
+                    }
+                    if (m.folio) folio = m.folio;
+                    if (m.resumen_ejecutivo) resumenEjecutivo = m.resumen_ejecutivo;
+                    if (indVal !== null) indicePct = indVal;
+                    if (rieVal !== null) riesgoPct = rieVal;
+                    if (cobVal !== null) coberturaPct = cobVal;
+                    consolidadoEncontrado = true;
+                  }
                 }
               });
+
+              if (esNumeroFinito(riesgoPct) && !esNumeroFinito(indicePct)) {
+                indicePct = Math.max(0, Math.min(100, 100 - riesgoPct));
+              }
 
               const payloadRemoto = {
                 modulosCount: modulosDetectados.size,
@@ -2345,7 +2373,7 @@
               <span>Módulos: <strong>${det.modulosCount}</strong>${det.informeListo ? " · Aptitud: <strong>" + aptitudTxt + "</strong>" : ""}</span>
               ${det.informeListo ? "<span>Riesgo: <strong>" + riesgoTxt + "</strong> · Cobertura: <strong>" + coberturaTxt + "</strong></span>" : ""}
               ${det.informeListo && det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
-              ${det.informeListo && det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.modulosCount > 0 ? "En curso" : "Sin evaluación iniciada") + "</span>"}
+              ${det.informeListo && det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(limpiarDictamenTexto(det.dictamen)) + "</strong></span>" : "<span>" + (det.modulosCount > 0 ? "En curso" : "Sin evaluación iniciada") + "</span>"}
               ${alertaTexto}
             </div>
           `;
