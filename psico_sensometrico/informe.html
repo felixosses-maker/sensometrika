@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SENSOMETRIKA | Informe Pericial Psicosensométrico</title>
+  <link rel="icon" type="image/jpeg" href="modulos/sensometrika.jpg">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../supabase-telemetry.js" defer></script>
@@ -1088,40 +1089,69 @@
       }
 
       async function hidratarModulosDesdeSupabase(cleanRut, rutTexto, sesionesCandidatas, sessionId, folioRef) {
-        const resultado = { modulos: {}, metaRemota: null, consolidadoRemoto: null };
+        const resultado = { modulos: {}, metaRemota: null, consolidadoRemoto: null, origen: null };
         try {
-          const urlSupa = window.SUPABASE_URL
-            || window.__SMK_SUPABASE_URL__
-            || window.SmkSupabaseTelemetry?.url
-            || (typeof SUPABASE_URL !== "undefined" ? SUPABASE_URL : "");
-          const keySupa = window.SUPABASE_ANON_KEY
-            || window.__SMK_SUPABASE_ANON_KEY__
-            || window.SmkSupabaseTelemetry?.anonKey
-            || (typeof SUPABASE_ANON_KEY !== "undefined" ? SUPABASE_ANON_KEY : "");
+          const urlSupa =
+            window.SUPABASE_URL ||
+            window.__SMK_SUPABASE_URL__ ||
+            window.SmkSupabaseTelemetry?.url ||
+            (typeof SUPABASE_URL !== "undefined" ? SUPABASE_URL : "");
+          const keySupa =
+            window.SUPABASE_ANON_KEY ||
+            window.__SMK_SUPABASE_ANON_KEY__ ||
+            window.SmkSupabaseTelemetry?.anonKey ||
+            (typeof SUPABASE_ANON_KEY !== "undefined" ? SUPABASE_ANON_KEY : "");
 
           if (!window.supabase || typeof window.supabase.createClient !== "function" || !urlSupa || !keySupa) {
             return resultado;
           }
 
           const client = window.supabase.createClient(urlSupa, keySupa);
+          const folioNorm = String(folioRef || "").trim().toUpperCase();
+          const sessionActual = String(sessionId || "").trim();
+          const sesionesNorm = (Array.isArray(sesionesCandidatas) ? sesionesCandidatas : [])
+            .concat(sessionActual ? [sessionActual] : [])
+            .map(normalizarSessionBase)
+            .filter(Boolean);
+          const sessionNormActual = normalizarSessionBase(sessionActual);
+
           let query = client
             .from("evaluaciones_pro_b2b")
             .select("module_code, evaluated_rut, evaluated_name, company_id, metrics, integrity_hash, is_valid_test, created_at")
             .order("created_at", { ascending: false })
             .limit(350);
 
-          if (cleanRut && cleanRut !== "SINRUT" && cleanRut !== "SRUT" && cleanRut.length >= 4) {
-            query = query.ilike("evaluated_rut", `%${cleanRut.slice(0, -1)}%`);
+          if (folioNorm) {
+            query = query.eq("metrics->>folio", folioNorm);
+          } else if (cleanRut && cleanRut !== "SINRUT" && cleanRut !== "SRUT") {
+            const baseRut = cleanRut.length > 1 ? cleanRut.slice(0, -1) : cleanRut;
+            query = query.ilike("evaluated_rut", `%${baseRut}%`);
           }
 
-          const { data, error } = await query;
-          if (error || !Array.isArray(data)) return resultado;
+          let { data, error } = await query;
 
-          const sesionesNorm = sesionesCandidatas.map(normalizarSessionBase).filter(Boolean);
-          const sessionNormActual = normalizarSessionBase(sessionId);
-          const folioNorm = String(folioRef || "").trim().toUpperCase();
+          if ((error || !Array.isArray(data) || data.length === 0) && folioNorm && cleanRut && cleanRut !== "SINRUT") {
+            const baseRut = cleanRut.length > 1 ? cleanRut.slice(0, -1) : cleanRut;
+            const fallbackRes = await client
+              .from("evaluaciones_pro_b2b")
+              .select("module_code, evaluated_rut, evaluated_name, company_id, metrics, integrity_hash, is_valid_test, created_at")
+              .ilike("evaluated_rut", `%${baseRut}%`)
+              .order("created_at", { ascending: false })
+              .limit(350);
+            data = fallbackRes.data;
+            error = fallbackRes.error;
+          }
+
+          if (error || !Array.isArray(data) || data.length === 0) return resultado;
 
           const recuperados = {};
+          const sesionesSet = new Set(
+            (Array.isArray(sesionesCandidatas) ? sesionesCandidatas : [])
+              .concat(sessionActual ? [sessionActual] : [])
+              .map((s) => String(s || "").trim())
+              .filter(Boolean)
+          );
+
           for (const row of data) {
             const mMetrics = row?.metrics && typeof row.metrics === "object" ? row.metrics : {};
             const rowRutClean = limpiarRutFallback(row?.evaluated_rut || mMetrics.trabajador_rut || mMetrics.rut);
@@ -1129,15 +1159,16 @@
             const rowSessionNorm = normalizarSessionBase(rowSession);
             const rowFolio = String(mMetrics.folio || "").trim().toUpperCase();
 
-            const coincideSes = Boolean(rowSession) && (
-              sesionesCandidatas.includes(rowSession)
-              || rowSession === sessionId
-              || (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual))
-            );
             const coincideFolio = Boolean(folioNorm && rowFolio && rowFolio === folioNorm);
+            const coincideSes =
+              Boolean(rowSession) &&
+              (sesionesSet.has(rowSession) ||
+                (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual)));
             const coincideRut = Boolean(cleanRut && rowRutClean && rowRutClean === cleanRut);
 
-            if (!coincideSes && !coincideFolio && !(coincideRut && !sessionNormActual && !folioNorm)) continue;
+            const tieneClaveFuerte = Boolean(folioNorm || sessionNormActual);
+            if (tieneClaveFuerte && !coincideFolio && !coincideSes) continue;
+            if (!tieneClaveFuerte && !coincideRut) continue;
             if (cleanRut && rowRutClean && rowRutClean !== cleanRut && !coincideFolio) continue;
 
             if (!resultado.metaRemota) {
@@ -1147,16 +1178,16 @@
                 cargo: mMetrics.cargo || null,
                 perfilCargo: mMetrics.perfil_cargo || null,
                 correoEncargado: mMetrics.correo_encargado || null,
-                folio: mMetrics.folio || null,
-                sessionId: rowSession || null
+                folio: rowFolio || folioNorm || null,
+                sessionId: rowSession || sessionActual || null
               };
             }
 
             const codeNorm = String(row.module_code || mMetrics.module_code || "").toUpperCase();
             if (codeNorm === "INFORME_PERICIAL_CONSOLIDADO" && !resultado.consolidadoRemoto) {
               resultado.consolidadoRemoto = {
-                folio: mMetrics.folio || folioRef || null,
-                sessionId: rowSession || sessionId || null,
+                folio: rowFolio || folioNorm || null,
+                sessionId: rowSession || sessionActual || null,
                 nombre: row.evaluated_name || mMetrics.nombre || null,
                 rut: row.evaluated_rut || rutTexto || null,
                 cargo: mMetrics.cargo || null,
@@ -1176,6 +1207,7 @@
                 firmaPresente: Boolean(mMetrics.firma_presente),
                 hashIntegridad: row.integrity_hash || null
               };
+              resultado.origen = "SupabaseConsolidado";
               continue;
             }
 
@@ -1185,7 +1217,10 @@
               const codes = getAliasesModulo(modKey);
               if (codes.some((c) => codeLower.includes(c))) {
                 const extraido = extraerMetricasDeRegistro({ ...mMetrics, completado: true, estado: "completado" });
-                if (extraido) recuperados[modKey] = extraido;
+                if (extraido) {
+                  recuperados[modKey] = extraido;
+                  if (!resultado.origen) resultado.origen = "Supabase";
+                }
               }
             }
           }
@@ -1268,7 +1303,10 @@
           const remotoRaw = await SyncCore.consultarInformeRemoto({ sessionId: sessionIdInicial, folio: folioUrl, rut: cleanRutUrl });
           const remoto = extraerInformeDesdePayloadJson(remotoRaw);
           if (remoto) {
-            informeCanonico = extraerInformeDesdePayloadJson({ ...(informeCanonico || {}), ...remoto });
+            const modulosFusion = (Array.isArray(remoto.modulos) && remoto.modulos.length > 0)
+              ? remoto.modulos
+              : (informeCanonico?.modulos || []);
+            informeCanonico = extraerInformeDesdePayloadJson({ ...(informeCanonico || {}), ...remoto, modulos: modulosFusion });
             if (typeof SyncCore.guardarInformeCanonico === "function") SyncCore.guardarInformeCanonico(informeCanonico);
             if (!fuentesDetectadas.includes("SyncCoreRemoto")) fuentesDetectadas.push("SyncCoreRemoto");
           }
@@ -1305,8 +1343,10 @@
         );
         const modulosRemotos = supaResultado.modulos || {};
         const metaRemota = supaResultado.metaRemota || null;
+
         if (supaResultado.consolidadoRemoto) {
-          informeCanonico = extraerInformeDesdePayloadJson({ ...supaResultado.consolidadoRemoto, ...(informeCanonico || {}) });
+          const prevModulos = Array.isArray(informeCanonico?.modulos) ? informeCanonico.modulos : [];
+          informeCanonico = extraerInformeDesdePayloadJson({ ...supaResultado.consolidadoRemoto, ...(informeCanonico || {}), modulos: prevModulos });
           if (!fuentesDetectadas.includes("SupabaseConsolidado")) fuentesDetectadas.push("SupabaseConsolidado");
         }
         if (Object.keys(modulosRemotos).length > 0 && !fuentesDetectadas.includes("Supabase")) {
@@ -1619,7 +1659,6 @@
           || dualData?.perfilCargo || dualData?.rol_cargo || testData?.perfilCargo || sesionObj?.perfilCargo || usuarioSesion?.perfilCargo || cargo
         );
         document.getElementById("metaPerfilCargo").textContent = etiquetaPerfilCargo(perfilCargoDetectado);
-        const modulosBateriaCargo = BATERIAS_PERFIL_MODULOS[perfilCargoDetectado] || BATERIAS_PERFIL_MODULOS.general;
         const correspondeModuloAlPerfil = (modId, perfilCodigo) => (BATERIAS_PERFIL_MODULOS[perfilCodigo] || BATERIAS_PERFIL_MODULOS.general).includes(modId);
 
         const identidadGuardada = (() => {
@@ -1820,7 +1859,6 @@
 
         const dimsObj = (testData && testData.dimensiones && typeof testData.dimensiones === "object" && !testData._desdeInformeCanonico) ? testData.dimensiones : (informeCanonico?.testScore && typeof informeCanonico.testScore === "object" ? informeCanonico.testScore : null);
         const subescalasTest = (testData && testData.subescalasRiesgo && !testData._desdeInformeCanonico) ? testData.subescalasRiesgo : null;
-        const trazaTest = (testData && testData.trazabilidad && !testData._desdeInformeCanonico) ? testData.trazabilidad : null;
 
         const presionPct = esNumeroFinito(subescalasTest?.presionPct) ? Math.max(0, Math.min(100, Math.round(subescalasTest.presionPct))) : null;
         const entornoPct = esNumeroFinito(subescalasTest?.entornoPct) ? Math.max(0, Math.min(100, Math.round(subescalasTest.entornoPct))) : null;
@@ -1905,7 +1943,7 @@
 
         const pctCobertura = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
         const bateriaCompleta = modulosRequeridosPerfil.every(m => m.completado) && testMarcado;
-        const hayAlgunaEjecucion = pasosCompletos > 0 || listaModulos.some(m => m.completado) || sesionMarcadaCerrada;
+        const hayAlgunaEjecucion = pasosCompletos > 0 || listaModulos.some(m => m.completado) || Boolean(supaResultado.consolidadoRemoto);
 
         const baseModulosPct = modulosConsideradosCalculo.reduce((acc, m) => acc + m.aporteRiesgo, 0);
         const aporteModulosPonderado = Math.round(baseModulosPct * 0.45);
@@ -2173,12 +2211,14 @@
             const punteoValor = normalizarPorcentaje(esNumeroFinito(puntData?.punteo_pct) ? puntData.punteo_pct : (esNumeroFinito(puntData?.efectividad) ? puntData.efectividad : (esNumeroFinito(puntData?.precision) ? puntData.precision : null)));
 
             const syncSessionKey = `${folio}__${sessionId}__${estadoResumenCorto}__${pctCobertura}__${pctRiesgoEvaluacion ?? "NA"}`;
-            if (SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function" && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])) {
+            const tieneEvidenciaParaPublicar = modulosCompletadosCount > 0 || testConDatosReales || Boolean(supaResultado.consolidadoRemoto);
+
+            if (tieneEvidenciaParaPublicar && SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function" && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])) {
               window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey] = true;
               await SyncCore.sincronizarInformeRemoto(resumenInforme);
             }
 
-            if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function" && (forzarRemoto || !window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey])) {
+            if (tieneEvidenciaParaPublicar && window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function" && (forzarRemoto || !window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey])) {
               window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey] = true;
               await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
                 company_id: empresa, evaluator_id: "INFORME_PERICIAL_PSICO", evaluated_rut: rut, evaluated_name: nombre,
