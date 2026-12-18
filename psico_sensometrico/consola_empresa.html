@@ -859,6 +859,10 @@
         return `${cuerpo}-${limpio.slice(-1)}`;
       }
 
+      function esNumeroFinito(val) {
+        return typeof val === "number" && Number.isFinite(val);
+      }
+
       function escaparHtml(str) {
         const ampCode = String.fromCharCode(38);
         const comillaDoble = String.fromCharCode(34);
@@ -1639,7 +1643,7 @@
           modulosResumen,
           remoto ? remoto.modulosCount : 0,
           (infLocalCanonico && Array.isArray(infLocalCanonico.modulos))
-            ? infLocalCanonico.modulos.filter(function (m) { return m && m.estado !== "PENDIENTE"; }).length
+            ? infLocalCanonico.modulos.filter(function (m) { return m && m.estado !== "PENDIENTE" && m.estado !== "NO_SE_PIDE_CARGO"; }).length
             : 0
         );
 
@@ -1697,34 +1701,42 @@
 
         const dictamen = informeListo
           ? (
+              (remoto && remoto.dictamen) ||
               (infLocalCanonico && (infLocalCanonico.dictamen || infLocalCanonico.estado)) ||
               (infReg && (infReg.veredicto || infReg.estado || infReg.dictamen)) ||
               (resumenSes && resumenSes.estado) ||
               (sesionGuardada && sesionGuardada.veredicto) ||
-              (remoto && remoto.dictamen) ||
               "REGISTRADO"
             )
           : null;
 
         const folio = informeListo
           ? (
+              (remoto && remoto.folio) ||
               (infLocalCanonico && infLocalCanonico.folio) ||
               (infReg && infReg.folio) ||
               (sesionGuardada && sesionGuardada.folio) ||
-              (remoto && remoto.folio) ||
               null
             )
           : null;
 
-        const indicePct = informeListo
-          ? (
-              (infLocalCanonico && typeof infLocalCanonico.aptitudPct === "number")
-                ? infLocalCanonico.aptitudPct
-                : ((infReg && typeof infReg.indiceIntegrado === "number")
-                  ? infReg.indiceIntegrado
-                  : (remoto && typeof remoto.indicePct === "number" ? remoto.indicePct : null))
-            )
-          : null;
+        const rawRiesgo = (remoto && esNumeroFinito(remoto.riesgoPct))
+          ? remoto.riesgoPct
+          : (infLocalCanonico && esNumeroFinito(infLocalCanonico.riesgoPct ?? infLocalCanonico.pctRiesgoEvaluacion)
+            ? (infLocalCanonico.riesgoPct ?? infLocalCanonico.pctRiesgoEvaluacion)
+            : null);
+
+        const rawAptitud = (remoto && esNumeroFinito(remoto.indicePct))
+          ? remoto.indicePct
+          : (infLocalCanonico && esNumeroFinito(infLocalCanonico.aptitudPct ?? infLocalCanonico.indiceAptitudEvaluacion)
+            ? (infLocalCanonico.aptitudPct ?? infLocalCanonico.indiceAptitudEvaluacion)
+            : (esNumeroFinito(rawRiesgo) ? Math.max(0, Math.min(100, 100 - rawRiesgo)) : null));
+
+        const rawCobertura = (remoto && esNumeroFinito(remoto.coberturaPct))
+          ? remoto.coberturaPct
+          : (infLocalCanonico && esNumeroFinito(infLocalCanonico.coberturaPct ?? infLocalCanonico.pctCobertura)
+            ? (infLocalCanonico.coberturaPct ?? infLocalCanonico.pctCobertura)
+            : null);
 
         const alertaConsistencia = Boolean(
           modulosCount > 0 && (
@@ -1738,7 +1750,10 @@
           modulosCount: modulosCount,
           dictamen: dictamen,
           folio: folio,
-          indicePct: indicePct,
+          indicePct: informeListo ? rawAptitud : null,
+          riesgoPct: informeListo ? rawRiesgo : null,
+          coberturaPct: informeListo ? rawCobertura : null,
+          resumenEjecutivo: (remoto && remoto.resumenEjecutivo) || (infLocalCanonico && infLocalCanonico.resumenEjecutivo) || "",
           informeListo: informeListo,
           alertaConsistencia: alertaConsistencia,
           sesionCerrada: sesionCerrada
@@ -1859,17 +1874,12 @@
         }
 
         try {
-          let query = sb
+          const resp = await sb
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
             .limit(500);
 
-          if (empresaDataPsico.empresa && typeof query.eq === "function") {
-            query = query.eq("company_id", empresaDataPsico.empresa);
-          }
-
-          const resp = await query;
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
             actualizarIndicadorLive("local", "● En Vivo · Modo Local");
@@ -1914,6 +1924,9 @@
               let dictamen = null;
               let folio = null;
               let indicePct = null;
+              let riesgoPct = null;
+              let coberturaPct = null;
+              let resumenEjecutivo = "";
               let verificadoRemoto = false;
               let alertaConsistencia = false;
               let sesionCerrada = false;
@@ -1945,9 +1958,12 @@
                   modulosDetectados.add("informe");
                   if (m.veredicto || m.dictamen || m.estado_resumen) dictamen = m.veredicto || m.dictamen || m.estado_resumen;
                   if (m.folio) folio = m.folio;
-                  if (typeof m.pctAptitudFinal === "number") indicePct = m.pctAptitudFinal;
-                  else if (typeof m.indice_aptitud_evaluacion === "number") indicePct = m.indice_aptitud_evaluacion;
-                  else if (typeof m.indice_integrado === "number") indicePct = m.indice_integrado;
+                  if (m.resumen_ejecutivo) resumenEjecutivo = m.resumen_ejecutivo;
+                  if (esNumeroFinito(m.pctAptitudFinal)) indicePct = m.pctAptitudFinal;
+                  else if (esNumeroFinito(m.indice_aptitud_evaluacion)) indicePct = m.indice_aptitud_evaluacion;
+                  else if (esNumeroFinito(m.indice_integrado)) indicePct = m.indice_integrado;
+                  if (esNumeroFinito(m.pct_riesgo_evaluacion)) riesgoPct = m.pct_riesgo_evaluacion;
+                  if (esNumeroFinito(m.pct_cobertura)) coberturaPct = m.pct_cobertura;
                 }
               });
 
@@ -1956,6 +1972,9 @@
                 dictamen: dictamen,
                 folio: folio,
                 indicePct: indicePct,
+                riesgoPct: riesgoPct,
+                coberturaPct: coberturaPct,
+                resumenEjecutivo: resumenEjecutivo,
                 verificadoRemoto: verificadoRemoto,
                 eventosCount: coinciden.length,
                 alertaConsistencia: alertaConsistencia,
@@ -2279,7 +2298,7 @@
 
         tbody.innerHTML = "";
         lista.forEach(function (item) {
-          const det = detallesPorToken[item.token] || { estado: item.estado, modulosCount: 0, dictamen: null, folio: null, indicePct: null, informeListo: false };
+          const det = detallesPorToken[item.token] || { estado: item.estado, modulosCount: 0, dictamen: null, folio: null, indicePct: null, riesgoPct: null, coberturaPct: null, informeListo: false };
           const urlAcceso = construirLinkTrabajadorPsico(item);
           const urlInforme = construirLinkInformePsico(item, det);
           const urlValidar = construirLinkValidacionPsico(item, det);
@@ -2306,9 +2325,14 @@
             ? `<span class="resumen-alerta">⚠ Revisar consistencia cuestionario</span>`
             : "";
 
+          const aptitudTxt = esNumeroFinito(det.indicePct) ? `${det.indicePct}%` : "--";
+          const riesgoTxt = esNumeroFinito(det.riesgoPct) ? `${det.riesgoPct}%` : "--";
+          const coberturaTxt = esNumeroFinito(det.coberturaPct) ? `${det.coberturaPct}%` : "--";
+
           const progresoHtml = `
             <div class="resumen-progreso">
-              <span>Módulos: <strong>${det.modulosCount}</strong>${det.informeListo && typeof det.indicePct === "number" ? " · Aptitud: <strong>" + det.indicePct + "%</strong>" : ""}</span>
+              <span>Módulos: <strong>${det.modulosCount}</strong>${det.informeListo ? " · Aptitud: <strong>" + aptitudTxt + "</strong>" : ""}</span>
+              ${det.informeListo ? "<span>Riesgo: <strong>" + riesgoTxt + "</strong> · Cobertura: <strong>" + coberturaTxt + "</strong></span>" : ""}
               ${det.informeListo && det.folio ? "<span>Folio: <strong>" + escaparHtml(det.folio) + "</strong></span>" : ""}
               ${det.informeListo && det.dictamen ? "<span>Dictamen: <strong>" + escaparHtml(det.dictamen) + "</strong></span>" : "<span>" + (det.modulosCount > 0 ? "En curso" : "Sin evaluación iniciada") + "</span>"}
               ${alertaTexto}
