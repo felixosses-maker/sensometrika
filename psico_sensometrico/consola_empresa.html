@@ -1983,12 +1983,14 @@
           mapaPorClave.set(key, Object.assign({}, item));
         });
 
-        (Array.isArray(filasRemotas) ? filasRemotas : []).forEach(function (f) {
+        const filasValidas = Array.isArray(filasRemotas) ? filasRemotas : [];
+        const empActual = String(empresaDataPsico.empresa || "").trim().toLowerCase();
+
+        filasValidas.forEach(function (f) {
           if (!f || String(f.module_code || "").toUpperCase() !== "PSICO_ENLACE_TRABAJADOR_EMITIDO") return;
           const m = f.metrics || {};
           const rutEmpFila = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
           const empFila = String(f.company_id || m.empresa || "").trim().toLowerCase();
-          const empActual = String(empresaDataPsico.empresa || "").trim().toLowerCase();
 
           if (rutEmpresaLimpio && rutEmpFila && rutEmpFila !== rutEmpresaLimpio) return;
           if (rutEmpresaLimpio && !rutEmpFila && empActual && empFila && empFila !== empActual) return;
@@ -2036,6 +2038,70 @@
           if (!combinado.urlAcceso) combinado.urlAcceso = construirLinkTrabajadorPsico(combinado);
 
           mapaPorClave.set(key, combinado);
+        });
+
+        // Respaldo multi-dispositivo: incluir sesiones con informe/evaluación en Supabase
+        // aunque no exista fila previa de PSICO_ENLACE_TRABAJADOR_EMITIDO
+        const sesionesYaCubiertas = new Set();
+        mapaPorClave.forEach(function (item) {
+          if (item.sessionId) sesionesYaCubiertas.add(normalizarClaveSesion(item.sessionId, limpiarRut(item.rut)));
+        });
+
+        filasValidas.forEach(function (f) {
+          if (!f) return;
+          const modCode = String(f.module_code || "").toUpperCase();
+          if (modCode === "PSICO_ENLACE_TRABAJADOR_EMITIDO" || modCode === "PSICO_CONSOLA_EMPRESA_ABIERTA") return;
+          const m = f.metrics || {};
+          const rutEmpFila = limpiarRut(m.rut_empresa || m.rutEmpresa || m.empresa_rut || "");
+          const empFila = String(f.company_id || m.empresa || "").trim().toLowerCase();
+          if (rutEmpresaLimpio && rutEmpFila && rutEmpFila !== rutEmpresaLimpio) return;
+          if (rutEmpresaLimpio && !rutEmpFila && empActual && empFila && empFila !== empActual) return;
+
+          const rutRaw = m.trabajador_rut || f.evaluated_rut || "";
+          const cRut = limpiarRut(rutRaw);
+          const sessionId = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
+          if (!sessionId && !cRut) return;
+          const sesNorm = normalizarClaveSesion(sessionId || `RUT_${cRut}`, cRut);
+          if (sesionesYaCubiertas.has(sesNorm)) return;
+
+          const esConsolidado = (
+            modCode.indexOf("INFORME_PERICIAL_CONSOLIDADO") !== -1 ||
+            modCode.indexOf("INFORME_PSICO") !== -1 ||
+            modCode.indexOf("ENCARGADO") !== -1 ||
+            modCode.indexOf("INFORME_PERICIAL") !== -1 ||
+            modCode === "PSICO_SESION_CERRADA"
+          );
+          if (!esConsolidado && !m.folio && !m.veredicto) return;
+
+          sesionesYaCubiertas.add(sesNorm);
+          const fechaObj = f.created_at ? new Date(f.created_at) : new Date();
+          const fechaIso = Number.isNaN(fechaObj.getTime()) ? new Date().toISOString() : fechaObj.toISOString();
+          const fechaLegible = Number.isNaN(fechaObj.getTime())
+            ? new Date().toLocaleDateString("es-CL")
+            : fechaObj.toLocaleDateString("es-CL") + ", " + fechaObj.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+          const token = String(m.token_trabajador || m.token || m.folio || `INF-${cRut || f.id}`).trim();
+
+          mapaPorClave.set(token || sesNorm, {
+            id: fechaObj.getTime() || Date.now(),
+            nombre: String(m.trabajador_nombre || f.evaluated_name || "Trabajador").trim(),
+            rut: formatearRutChileno(rutRaw) || String(rutRaw || "").trim(),
+            correo: String(m.trabajador_correo || m.correo || "").trim(),
+            fono: String(m.telefono || "").trim(),
+            cargo: String(m.cargo || m.perfil || "Perfil Psicosensométrico").trim(),
+            empresa: String(f.company_id || m.empresa || empresaDataPsico.empresa || "").trim(),
+            rutEmpresa: rutEmpFila || empresaDataPsico.rutEmpresa || "",
+            codigoCompra: String(m.codigo_compra || compraDefault || "").trim(),
+            token: token,
+            sessionId: sessionId || sesNorm,
+            fechaEnvio: fechaLegible,
+            fechaEnvioIso: fechaIso,
+            estado: "EJECUTADO",
+            informeListo: true,
+            correoEstado: "ENVIADO",
+            correoRef: "REMOTO_SYNC",
+            ultimoFolio: m.folio || "",
+            ultimoDictamen: limpiarDictamenTexto(m.veredicto || m.dictamen || "")
+          });
         });
 
         const listaFusionada = Array.from(mapaPorClave.values()).sort(function (a, b) {
