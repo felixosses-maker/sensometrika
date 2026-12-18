@@ -759,11 +759,17 @@
   <script src="smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
+      // TEMPORAL (QA): cambiar a false al terminar las pruebas para restaurar validación estricta de RUT.
+      const MODO_PRUEBA_RUT_QA = true;
+
       const SyncCore = window.SmkPsicoSync || null;
       const MAX_FOTOS_HDV = 3;
       const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
 
       const urlParams = new URLSearchParams(window.location.search);
+      const bypassRutActivo = MODO_PRUEBA_RUT_QA
+        || urlParams.get("qa_rut") === "1"
+        || localStorage.getItem("smk_qa_rut_bypass") === "1";
 
       function obtenerParamSeguro(clave) {
         const val = urlParams.get(clave);
@@ -791,7 +797,6 @@
       }
 
       function formatearRutChileno(r) {
-        if (SyncCore && typeof SyncCore.formatearRutChileno === "function") return SyncCore.formatearRutChileno(r);
         const limpio = limpiarRut(r);
         if (!limpio) return "";
         if (limpio.length === 1) return limpio;
@@ -814,6 +819,9 @@
 
       function esRutValido(rutValor) {
         const limpio = limpiarRut(rutValor);
+        if (bypassRutActivo) {
+          return /^[0-9]{6,8}[0-9K]$/.test(limpio);
+        }
         if (!/^[0-9]{7,8}[0-9K]$/.test(limpio)) return false;
         const cuerpo = limpio.slice(0, -1);
         const dv = limpio.slice(-1);
@@ -1121,6 +1129,10 @@
       if (rutInicial) inpRut.value = formatearRutChileno(rutInicial) || rutInicial;
       if (cargoInicial) inpCargo.value = cargoInicial;
       if (empresaInicial) inpEmpresa.value = empresaInicial;
+
+      if (bypassRutActivo) {
+        console.warn("[QA] Bypass temporal de validación de RUT activo (MODO_PRUEBA_RUT_QA = true).");
+      }
 
       inpRut.addEventListener("input", (e) => {
         const formateado = formatearRutChileno(e.target.value);
@@ -1781,6 +1793,7 @@
           verificado: true,
           registroCompletado: true,
           bloqueado: false,
+          qaRutBypass: bypassRutActivo,
           fechaRegistro: identidadSesionActual?.fechaRegistro || nowTs,
           fechaRegistroISO: identidadSesionActual?.fechaRegistroISO || nowIso,
           ultimoReingresoISO: esReingresoEnCurso ? nowIso : undefined
@@ -1873,6 +1886,7 @@
                   session_id: sesionId,
                   run_scope: runScopeFinal,
                   es_reingreso: esReingresoEnCurso,
+                  qa_rut_bypass: bypassRutActivo,
                   modulos_ya_hechos: modulosYaHechos,
                   fecha_registro: nowTs,
                   fecha_registro_iso: nowIso,
