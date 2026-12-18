@@ -863,6 +863,19 @@
         return typeof val === "number" && Number.isFinite(val);
       }
 
+      function leerNumeroAlias(obj, claves) {
+        if (!obj || typeof obj !== "object") return null;
+        for (let i = 0; i < claves.length; i++) {
+          const raw = obj[claves[i]];
+          if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+          if (typeof raw === "string" && raw.trim() !== "") {
+            const num = Number(raw.replace("%", "").trim());
+            if (Number.isFinite(num)) return num;
+          }
+        }
+        return null;
+      }
+
       function escaparHtml(str) {
         const ampCode = String.fromCharCode(38);
         const comillaDoble = String.fromCharCode(34);
@@ -1611,6 +1624,18 @@
           });
         }
 
+        const remoto =
+          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)] ||
+          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm)] ||
+          null;
+
+        const folioReferencia = (remoto && remoto.folio) || item.ultimoFolio;
+        const infLocalRaw = buscarInformeLocalPorSesion(sId, folioReferencia, cRut);
+        const infLocalCoincide = infLocalRaw && (
+          (folioReferencia && infLocalRaw.folio === folioReferencia) ||
+          (sId && sesionCoincide(infLocalRaw.sessionId || infLocalRaw.session, sId, cRut))
+        ) ? infLocalRaw : null;
+
         const infLista = parseSafe(localStorage.getItem("smk_psico_informes_empresa"), []);
         const infRegLista = (variantesSesion.length > 0 && Array.isArray(infLista))
           ? infLista.find(function (x) {
@@ -1618,8 +1643,7 @@
               return Boolean(sidX && variantesSesion.some(function (sk) { return sesionCoincide(sidX, sk, cRut); }));
             })
           : null;
-        const infLocalCanonico = buscarInformeLocalPorSesion(sId, item.ultimoFolio, cRut);
-        const infReg = Object.assign({}, infLocalCanonico || {}, infRegLista || {});
+        const infReg = Object.assign({}, infLocalCoincide || {}, infRegLista || {});
 
         const resumenSes = variantesSesion.reduce(function (acc, sk) {
           return acc || parseSafe(localStorage.getItem(`smk_psico_dashboard_resumen_${sk}`), null);
@@ -1629,11 +1653,6 @@
           return acc || parseSafe(localStorage.getItem(`smk_psico_sesion_${sk}`), null);
         }, null);
 
-        const remoto =
-          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)] ||
-          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm)] ||
-          null;
-
         const modulosResumen = Array.isArray(infReg && infReg.modulosCompletados)
           ? infReg.modulosCompletados.length
           : (Array.isArray(resumenSes && resumenSes.modulosCompletados) ? resumenSes.modulosCompletados.length : 0);
@@ -1642,8 +1661,8 @@
           modulosDetectadosSet.size,
           modulosResumen,
           remoto ? remoto.modulosCount : 0,
-          (infLocalCanonico && Array.isArray(infLocalCanonico.modulos))
-            ? infLocalCanonico.modulos.filter(function (m) { return m && m.estado !== "PENDIENTE" && m.estado !== "NO_SE_PIDE_CARGO"; }).length
+          (infLocalCoincide && Array.isArray(infLocalCoincide.modulos))
+            ? infLocalCoincide.modulos.filter(function (m) { return m && m.estado !== "PENDIENTE" && m.estado !== "NO_SE_PIDE_CARGO"; }).length
             : 0
         );
 
@@ -1671,7 +1690,7 @@
         );
 
         const informeListo = Boolean(
-          (infLocalCanonico && infLocalCanonico.informeListo === true) ||
+          (infLocalCoincide && infLocalCoincide.informeListo === true) ||
           (modulosCount > 0 && (
             bateriaCompleta ||
             sesionCerrada ||
@@ -1702,7 +1721,7 @@
         const dictamen = informeListo
           ? (
               (remoto && remoto.dictamen) ||
-              (infLocalCanonico && (infLocalCanonico.dictamen || infLocalCanonico.estado)) ||
+              (infLocalCoincide && (infLocalCoincide.dictamen || infLocalCoincide.estado)) ||
               (infReg && (infReg.veredicto || infReg.estado || infReg.dictamen)) ||
               (resumenSes && resumenSes.estado) ||
               (sesionGuardada && sesionGuardada.veredicto) ||
@@ -1713,7 +1732,7 @@
         const folio = informeListo
           ? (
               (remoto && remoto.folio) ||
-              (infLocalCanonico && infLocalCanonico.folio) ||
+              (infLocalCoincide && infLocalCoincide.folio) ||
               (infReg && infReg.folio) ||
               (sesionGuardada && sesionGuardada.folio) ||
               null
@@ -1722,21 +1741,16 @@
 
         const rawRiesgo = (remoto && esNumeroFinito(remoto.riesgoPct))
           ? remoto.riesgoPct
-          : (infLocalCanonico && esNumeroFinito(infLocalCanonico.riesgoPct ?? infLocalCanonico.pctRiesgoEvaluacion)
-            ? (infLocalCanonico.riesgoPct ?? infLocalCanonico.pctRiesgoEvaluacion)
-            : null);
+          : leerNumeroAlias(infLocalCoincide, ["riesgoPct", "pctRiesgoEvaluacion", "riesgo_pct", "riesgo"]);
 
         const rawAptitud = (remoto && esNumeroFinito(remoto.indicePct))
           ? remoto.indicePct
-          : (infLocalCanonico && esNumeroFinito(infLocalCanonico.aptitudPct ?? infLocalCanonico.indiceAptitudEvaluacion)
-            ? (infLocalCanonico.aptitudPct ?? infLocalCanonico.indiceAptitudEvaluacion)
-            : (esNumeroFinito(rawRiesgo) ? Math.max(0, Math.min(100, 100 - rawRiesgo)) : null));
+          : (leerNumeroAlias(infLocalCoincide, ["aptitudPct", "indiceAptitudEvaluacion", "indice_aptitud_evaluacion", "indice_integrado"]) ??
+            (esNumeroFinito(rawRiesgo) ? Math.max(0, Math.min(100, 100 - rawRiesgo)) : null));
 
         const rawCobertura = (remoto && esNumeroFinito(remoto.coberturaPct))
           ? remoto.coberturaPct
-          : (infLocalCanonico && esNumeroFinito(infLocalCanonico.coberturaPct ?? infLocalCanonico.pctCobertura)
-            ? (infLocalCanonico.coberturaPct ?? infLocalCanonico.pctCobertura)
-            : null);
+          : leerNumeroAlias(infLocalCoincide, ["coberturaPct", "pctCobertura", "cobertura_pct", "cobertura"]);
 
         const alertaConsistencia = Boolean(
           modulosCount > 0 && (
@@ -1753,7 +1767,7 @@
           indicePct: informeListo ? rawAptitud : null,
           riesgoPct: informeListo ? rawRiesgo : null,
           coberturaPct: informeListo ? rawCobertura : null,
-          resumenEjecutivo: (remoto && remoto.resumenEjecutivo) || (infLocalCanonico && infLocalCanonico.resumenEjecutivo) || "",
+          resumenEjecutivo: (remoto && remoto.resumenEjecutivo) || (infLocalCoincide && infLocalCoincide.resumenEjecutivo) || "",
           informeListo: informeListo,
           alertaConsistencia: alertaConsistencia,
           sesionCerrada: sesionCerrada
@@ -1876,9 +1890,9 @@
         try {
           const resp = await sb
             .from("evaluaciones_pro_b2b")
-            .select("*")
+            .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
             .order("id", { ascending: false })
-            .limit(500);
+            .limit(350);
 
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
@@ -1907,15 +1921,9 @@
               const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
               const rTok = String(m.token_trabajador || m.token || "").trim();
 
-              if (sId && rSes) {
-                return sesionCoincide(rSes, sId, cRut);
-              }
-              if (tok && rTok) {
-                return rTok === tok;
-              }
-              if (!sId && !tok && !rSes && !rTok && cRut && fRut === cRut) {
-                return true;
-              }
+              if (sId && rSes) return sesionCoincide(rSes, sId, cRut);
+              if (tok && rTok) return rTok === tok;
+              if (!sId && !tok && !rSes && !rTok && cRut && fRut === cRut) return true;
               return false;
             });
 
@@ -1959,11 +1967,14 @@
                   if (m.veredicto || m.dictamen || m.estado_resumen) dictamen = m.veredicto || m.dictamen || m.estado_resumen;
                   if (m.folio) folio = m.folio;
                   if (m.resumen_ejecutivo) resumenEjecutivo = m.resumen_ejecutivo;
-                  if (esNumeroFinito(m.pctAptitudFinal)) indicePct = m.pctAptitudFinal;
-                  else if (esNumeroFinito(m.indice_aptitud_evaluacion)) indicePct = m.indice_aptitud_evaluacion;
-                  else if (esNumeroFinito(m.indice_integrado)) indicePct = m.indice_integrado;
-                  if (esNumeroFinito(m.pct_riesgo_evaluacion)) riesgoPct = m.pct_riesgo_evaluacion;
-                  if (esNumeroFinito(m.pct_cobertura)) coberturaPct = m.pct_cobertura;
+
+                  const indVal = leerNumeroAlias(m, ["pctAptitudFinal", "indice_aptitud_evaluacion", "indice_integrado", "aptitudPct"]);
+                  const rieVal = leerNumeroAlias(m, ["pct_riesgo_evaluacion", "riesgoPct", "riesgo_pct", "riesgo"]);
+                  const cobVal = leerNumeroAlias(m, ["pct_cobertura", "coberturaPct", "cobertura_pct", "cobertura"]);
+
+                  if (indVal !== null) indicePct = indVal;
+                  if (rieVal !== null) riesgoPct = rieVal;
+                  if (cobVal !== null) coberturaPct = cobVal;
                 }
               });
 
@@ -2664,7 +2675,7 @@
 
         await suscribirRealtimeSupabasePsico();
         if (!timerPolling) {
-          timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 2500);
+          timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 7000);
         }
 
         renderizarTodoPsico(true);
