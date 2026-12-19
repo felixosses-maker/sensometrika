@@ -893,6 +893,28 @@
       const TIMEOUT_CORREO_MS = 10000;
       const SyncCore = window.SmkPsicoSync || null;
 
+      const CLAVES_APTITUD = [
+        "pctAptitudFinal", "aptitudPct", "aptitud_pct", "pct_aptitud", "pctAptitud",
+        "indice_aptitud_evaluacion", "indiceAptitudEvaluacion", "indice_aptitud", "indiceAptitud",
+        "indice_integrado", "indiceIntegrado", "aptitud_final", "aptitudFinal", "score_aptitud", "aptitud"
+      ];
+      const CLAVES_RIESGO = [
+        "pct_riesgo_evaluacion", "riesgoPct", "riesgo_pct", "pctRiesgoEvaluacion", "pct_riesgo",
+        "pctRiesgo", "riesgo_total", "riesgoTotal", "riesgo_global", "riesgoGlobal", "score_riesgo", "riesgo"
+      ];
+      const CLAVES_COBERTURA = [
+        "pct_cobertura", "coberturaPct", "cobertura_pct", "pctCobertura", "pctCoberturaEvaluacion",
+        "cobertura_total", "coberturaTotal", "score_cobertura", "cobertura"
+      ];
+      const CLAVES_DICTAMEN = [
+        "veredicto", "veredicto_final", "veredictoFinal", "dictamen", "dictamen_final",
+        "dictamenFinal", "estado_resumen", "estadoResumen", "resultado", "concepto", "aptitud_texto"
+      ];
+      const SUBOBJETOS_METRICAS = [
+        "resumen", "informe", "evaluacion", "resultado", "consolidado", "consolidation",
+        "metrics", "metricas", "indicadores", "scores", "payload", "data"
+      ];
+
       function obtenerParamSeguro(clave) {
         const v = urlParams.get(clave);
         return v !== null ? String(v).trim() : "";
@@ -917,23 +939,96 @@
         return typeof val === "number" && Number.isFinite(val);
       }
 
-      function leerNumeroAlias(obj, claves) {
+      function parsearNumeroSeguro(raw) {
+        if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+        if (typeof raw === "string") {
+          const s = raw.replace("%", "").replace(",", ".").trim();
+          if (!s) return null;
+          const n = Number(s);
+          return Number.isFinite(n) ? n : null;
+        }
+        return null;
+      }
+
+      function leerNumeroAlias(obj, claves, profundidad) {
+        const maxDepth = typeof profundidad === "number" ? profundidad : 2;
         if (!obj || typeof obj !== "object") return null;
+
         for (let i = 0; i < claves.length; i++) {
           const raw = obj[claves[i]];
-          if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-          if (typeof raw === "string" && raw.trim() !== "") {
-            const num = Number(raw.replace("%", "").trim());
-            if (Number.isFinite(num)) return num;
+          const n = parsearNumeroSeguro(raw);
+          if (n !== null) return n;
+        }
+
+        if (maxDepth > 0) {
+          for (let j = 0; j < SUBOBJETOS_METRICAS.length; j++) {
+            const sub = obj[SUBOBJETOS_METRICAS[j]];
+            if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+              const found = leerNumeroAlias(sub, claves, maxDepth - 1);
+              if (found !== null) return found;
+            }
           }
         }
         return null;
+      }
+
+      function leerTextoAlias(obj, claves, profundidad) {
+        const maxDepth = typeof profundidad === "number" ? profundidad : 2;
+        if (!obj || typeof obj !== "object") return "";
+
+        for (let i = 0; i < claves.length; i++) {
+          const raw = obj[claves[i]];
+          if (typeof raw === "string" && raw.trim()) return raw.trim();
+        }
+
+        if (maxDepth > 0) {
+          for (let j = 0; j < SUBOBJETOS_METRICAS.length; j++) {
+            const sub = obj[SUBOBJETOS_METRICAS[j]];
+            if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+              const found = leerTextoAlias(sub, claves, maxDepth - 1);
+              if (found) return found;
+            }
+          }
+        }
+        return "";
       }
 
       function limpiarDictamenTexto(raw) {
         const s = String(raw || "").trim();
         if (!s) return "";
         return s.split(/\s+[—-]\s+RIESGO\s+/i)[0].trim();
+      }
+
+      function resolverTriadaIndicadores(fuentes) {
+        const lista = (Array.isArray(fuentes) ? fuentes : [fuentes]).filter(Boolean);
+        let aptitud = null;
+        let riesgo = null;
+        let cobertura = null;
+        let dictamen = "";
+        let folio = "";
+
+        for (let i = 0; i < lista.length; i++) {
+          const src = lista[i];
+          if (aptitud === null) aptitud = leerNumeroAlias(src, CLAVES_APTITUD, 2);
+          if (riesgo === null) riesgo = leerNumeroAlias(src, CLAVES_RIESGO, 2);
+          if (cobertura === null) cobertura = leerNumeroAlias(src, CLAVES_COBERTURA, 2);
+          if (!dictamen) dictamen = limpiarDictamenTexto(leerTextoAlias(src, CLAVES_DICTAMEN, 2));
+          if (!folio) folio = leerTextoAlias(src, ["folio", "folio_informe", "folioInforme", "codigo_folio"], 2);
+        }
+
+        if (aptitud === null && riesgo !== null) {
+          aptitud = Math.max(0, Math.min(100, Number((100 - riesgo).toFixed(1))));
+        } else if (riesgo === null && aptitud !== null) {
+          riesgo = Math.max(0, Math.min(100, Number((100 - aptitud).toFixed(1))));
+        }
+
+        return {
+          aptitudPct: aptitud,
+          riesgoPct: riesgo,
+          coberturaPct: cobertura,
+          dictamen: dictamen || null,
+          folio: folio || null
+        };
       }
 
       function escaparHtml(str) {
@@ -1040,12 +1135,10 @@
         }
       }
 
-      // Caché indexada de localStorage para refresco instantáneo sin O(N) completo en cada render
       const CacheStoragePsico = {
         stamp: "",
         porSesion: new Map(),
         porFolio: new Map(),
-        modulosPorSesion: new Map(),
         cerradas: new Set(),
         verificadas: new Set(),
         ultimoInforme: null,
@@ -1076,7 +1169,6 @@
           this.stamp = firma;
           this.porSesion.clear();
           this.porFolio.clear();
-          this.modulosPorSesion.clear();
           this.cerradas.clear();
           this.verificadas.clear();
           this.ultimoInforme = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
@@ -1100,11 +1192,7 @@
               }
             }
 
-            if (
-              k.endsWith("_cerrada") ||
-              k.endsWith("_post_informe") ||
-              k.endsWith("_sesion_cerrada")
-            ) {
+            if (k.endsWith("_cerrada") || k.endsWith("_post_informe") || k.endsWith("_sesion_cerrada")) {
               if (localStorage.getItem(k) === "true") this.cerradas.add(k);
             }
 
@@ -1922,40 +2010,29 @@
           estado = "EN_EJECUCION";
         }
 
-        const dictamenRaw = informeListo
-          ? (
-              (remoto && remoto.dictamen) ||
-              (infLocalCoincide && (infLocalCoincide.dictamen || infLocalCoincide.estado)) ||
-              (infReg && (infReg.veredicto || infReg.estado || infReg.dictamen)) ||
-              (resumenSes && resumenSes.estado) ||
-              (sesionGuardada && sesionGuardada.veredicto) ||
-              "REGISTRADO"
-            )
+        const metricsCompletas = Object.assign(
+          {},
+          (infLocalCoincide && infLocalCoincide.metrics) || {},
+          (remoto && remoto.metricsConsolidado) || {}
+        );
+
+        const triada = resolverTriadaIndicadores([
+          remoto && remoto.metricsConsolidado,
+          remoto,
+          infLocalCoincide,
+          infReg,
+          resumenSes,
+          sesionGuardada,
+          metricsCompletas
+        ]);
+
+        const dictamen = informeListo
+          ? (triada.dictamen || limpiarDictamenTexto(item.ultimoDictamen) || "REGISTRADO")
           : null;
-        const dictamen = dictamenRaw ? limpiarDictamenTexto(dictamenRaw) : null;
 
         const folio = informeListo
-          ? (
-              (remoto && remoto.folio) ||
-              (infLocalCoincide && infLocalCoincide.folio) ||
-              (infReg && infReg.folio) ||
-              (sesionGuardada && sesionGuardada.folio) ||
-              null
-            )
+          ? (triada.folio || item.ultimoFolio || null)
           : null;
-
-        const rawRiesgo = (remoto && esNumeroFinito(remoto.riesgoPct))
-          ? remoto.riesgoPct
-          : leerNumeroAlias(infLocalCoincide, ["riesgoPct", "pctRiesgoEvaluacion", "riesgo_pct", "riesgo"]);
-
-        const rawAptitud = (remoto && esNumeroFinito(remoto.indicePct))
-          ? remoto.indicePct
-          : (leerNumeroAlias(infLocalCoincide, ["aptitudPct", "indiceAptitudEvaluacion", "indice_aptitud_evaluacion", "indice_integrado"]) ??
-            (esNumeroFinito(rawRiesgo) ? Math.max(0, Math.min(100, 100 - rawRiesgo)) : null));
-
-        const rawCobertura = (remoto && esNumeroFinito(remoto.coberturaPct))
-          ? remoto.coberturaPct
-          : leerNumeroAlias(infLocalCoincide, ["coberturaPct", "pctCobertura", "cobertura_pct", "cobertura"]);
 
         const alertaConsistencia = Boolean(
           modulosCount > 0 && (
@@ -1968,20 +2045,14 @@
           ? "SUPABASE + LOCAL"
           : (remoto ? "SUPABASE ÍNTEGRO" : (infLocalCoincide ? "LOCAL" : "SIN INFORME"));
 
-        const metricsCompletas = Object.assign(
-          {},
-          (infLocalCoincide && infLocalCoincide.metrics) || {},
-          (remoto && remoto.metricsConsolidado) || {}
-        );
-
         return {
           estado: estado,
           modulosCount: modulosCount,
           dictamen: dictamen,
           folio: folio,
-          indicePct: informeListo ? rawAptitud : null,
-          riesgoPct: informeListo ? rawRiesgo : null,
-          coberturaPct: informeListo ? rawCobertura : null,
+          indicePct: informeListo ? triada.aptitudPct : null,
+          riesgoPct: informeListo ? triada.riesgoPct : null,
+          coberturaPct: informeListo ? triada.coberturaPct : null,
           resumenEjecutivo: (remoto && remoto.resumenEjecutivo) || (infLocalCoincide && infLocalCoincide.resumenEjecutivo) || "",
           informeListo: informeListo,
           alertaConsistencia: alertaConsistencia,
@@ -2175,6 +2246,7 @@
             ? new Date().toLocaleDateString("es-CL")
             : fechaObj.toLocaleDateString("es-CL") + ", " + fechaObj.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
           const token = String(m.token_trabajador || m.token || m.folio || `INF-${cRut || f.id}`).trim();
+          const triada = resolverTriadaIndicadores([m]);
 
           mapaPorClave.set(`SES:${sesNorm}`, {
             id: fechaObj.getTime() || Date.now(),
@@ -2194,8 +2266,8 @@
             informeListo: true,
             correoEstado: "ENVIADO",
             correoRef: "REMOTO_SYNC",
-            ultimoFolio: m.folio || "",
-            ultimoDictamen: limpiarDictamenTexto(m.veredicto || m.dictamen || "")
+            ultimoFolio: triada.folio || "",
+            ultimoDictamen: triada.dictamen || ""
           });
         });
 
@@ -2326,41 +2398,51 @@
                   modulosDetectados.add("informe");
                   sesionCerrada = true;
 
-                  const indVal = leerNumeroAlias(m, ["pctAptitudFinal", "indice_aptitud_evaluacion", "indice_integrado", "aptitudPct"]);
-                  const rieVal = leerNumeroAlias(m, ["pct_riesgo_evaluacion", "riesgoPct", "riesgo_pct", "riesgo"]);
-                  const cobVal = leerNumeroAlias(m, ["pct_cobertura", "coberturaPct", "cobertura_pct", "cobertura"]);
+                  const triadaFila = resolverTriadaIndicadores([m]);
+                  const priorizarFila = !consolidadoEncontrado || (triadaFila.coberturaPct !== null && coberturaPct === null);
 
-                  const priorizarFila = !consolidadoEncontrado || (cobVal !== null && coberturaPct === null);
                   if (priorizarFila) {
-                    if (m.veredicto || m.dictamen || m.estado_resumen) {
-                      dictamen = limpiarDictamenTexto(m.veredicto || m.dictamen || m.estado_resumen);
-                    }
-                    if (m.folio) folio = m.folio;
+                    if (triadaFila.dictamen) dictamen = triadaFila.dictamen;
+                    if (triadaFila.folio) folio = triadaFila.folio;
                     if (m.resumen_ejecutivo) resumenEjecutivo = m.resumen_ejecutivo;
-                    if (indVal !== null) indicePct = indVal;
-                    if (rieVal !== null) riesgoPct = rieVal;
-                    if (cobVal !== null) coberturaPct = cobVal;
+                    if (triadaFila.aptitudPct !== null) indicePct = triadaFila.aptitudPct;
+                    if (triadaFila.riesgoPct !== null) riesgoPct = triadaFila.riesgoPct;
+                    if (triadaFila.coberturaPct !== null) coberturaPct = triadaFila.coberturaPct;
                     metricsConsolidado = Object.assign({}, metricsConsolidado, m);
                     consolidadoEncontrado = true;
                   } else {
+                    if (!dictamen && triadaFila.dictamen) dictamen = triadaFila.dictamen;
+                    if (!folio && triadaFila.folio) folio = triadaFila.folio;
+                    if (indicePct === null && triadaFila.aptitudPct !== null) indicePct = triadaFila.aptitudPct;
+                    if (riesgoPct === null && triadaFila.riesgoPct !== null) riesgoPct = triadaFila.riesgoPct;
+                    if (coberturaPct === null && triadaFila.coberturaPct !== null) coberturaPct = triadaFila.coberturaPct;
                     metricsConsolidado = Object.assign({}, m, metricsConsolidado);
                   }
+                } else {
+                  metricsConsolidado = Object.assign({}, metricsConsolidado, m);
                 }
               });
 
-              if (esNumeroFinito(riesgoPct) && !esNumeroFinito(indicePct)) {
-                indicePct = Math.max(0, Math.min(100, 100 - riesgoPct));
-              }
+              const triadaFinal = resolverTriadaIndicadores([
+                {
+                  aptitudPct: indicePct,
+                  riesgoPct: riesgoPct,
+                  coberturaPct: coberturaPct,
+                  dictamen: dictamen,
+                  folio: folio
+                },
+                metricsConsolidado
+              ]);
 
               const payloadRemoto = {
                 modulosCount: modulosDetectados.size,
                 modulosSet: modulosDetectados,
                 modulosDetalle: modulosDetalle,
-                dictamen: dictamen,
-                folio: folio,
-                indicePct: indicePct,
-                riesgoPct: riesgoPct,
-                coberturaPct: coberturaPct,
+                dictamen: triadaFinal.dictamen,
+                folio: triadaFinal.folio,
+                indicePct: triadaFinal.aptitudPct,
+                riesgoPct: triadaFinal.riesgoPct,
+                coberturaPct: triadaFinal.coberturaPct,
                 resumenEjecutivo: resumenEjecutivo,
                 verificadoRemoto: verificadoRemoto,
                 eventosCount: coinciden.length,
