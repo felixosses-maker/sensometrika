@@ -503,9 +503,9 @@
 
   function obtenerClienteSupabase() {
     if (!window.supabase || typeof window.supabase.createClient !== "function") return null;
-    const cfg = window.SMK_SUPABASE_CONFIG || window.__SMK_SUPABASE__ || null;
-    const url = cfg?.url || window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ || "";
-    const key = cfg?.anonKey || cfg?.key || window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ || "";
+    const cfg = window.SMK_SUPABASE_CONFIG || window.__SMK_SUPABASE__ || window.SMK_ENV || null;
+    const url = cfg?.url || cfg?.supabaseUrl || window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ || "";
+    const key = cfg?.anonKey || cfg?.key || cfg?.supabaseAnonKey || window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ || "";
     if (!url || !key) return null;
     if (
       !window.__smkPsicoSbClient ||
@@ -522,36 +522,113 @@
   async function sincronizarInformeRemoto(registro) {
     const sb = obtenerClienteSupabase();
     const folioNorm = normalizarFolio(registro && registro.folio);
-    if (!sb || !registro || !folioNorm) return false;
+    if (!registro || !folioNorm) return false;
 
-    const fila = {
+    const sessionNorm = normalizarSessionId(registro.sessionId, registro.rut);
+    const rutFormateado = formatearRutChileno(registro.rut) || registro.rut || "";
+    const rutLimpio = limpiarRut(registro.rut);
+    const hashFinal = registro.hashIntegridad || registro.hash || `SMK-INT-${folioNorm.slice(-8)}`;
+
+    const filaCertificado = {
       folio: folioNorm,
-      session_id: normalizarSessionId(registro.sessionId, registro.rut),
-      rut: registro.rut,
-      rut_limpio: limpiarRut(registro.rut),
-      nombre: registro.nombre,
-      cargo: registro.cargo,
-      perfil_cargo: registro.perfilCargo,
-      empresa: registro.empresa,
-      dictamen: registro.dictamen,
+      session_id: sessionNorm,
+      rut: rutFormateado,
+      rut_limpio: rutLimpio,
+      nombre: registro.nombre || "",
+      cargo: registro.cargo || "",
+      perfil_cargo: registro.perfilCargo || "",
+      empresa: registro.empresa || "",
+      dictamen: registro.dictamen || "REGISTRADO",
       riesgo_pct: registro.riesgoPct,
       aptitud_pct: registro.aptitudPct,
       cobertura_pct: registro.coberturaPct,
       vigencia_dias: registro.vigenciaDias,
       vence_fecha: registro.venceFecha,
-      hash_integridad: registro.hashIntegridad,
-      payload_json: { ...registro, folio: folioNorm },
+      hash_integridad: hashFinal,
+      payload_json: { ...registro, folio: folioNorm, hashIntegridad: hashFinal },
       updated_at: new Date().toISOString()
     };
 
-    try {
-      const { error } = await sb
-        .from("certificados_folios")
-        .upsert(fila, { onConflict: "folio" });
-      return !error;
-    } catch (_e) {
-      return false;
+    let certOk = false;
+    let evalOk = false;
+
+    if (sb) {
+      try {
+        const { error } = await sb
+          .from("certificados_folios")
+          .upsert(filaCertificado, { onConflict: "folio" });
+        certOk = !error;
+      } catch (_e) {
+        certOk = false;
+      }
+
+      try {
+        const payloadEval = {
+          company_id: registro.empresa || "PSICOSENSOMETRICO_B2B",
+          evaluator_id: "PSICO_SYNC_CORE",
+          evaluated_rut: rutFormateado,
+          evaluated_name: registro.nombre || "",
+          module_code: "INFORME_PERICIAL_CONSOLIDADO",
+          modality_code: registro.plan ? `PLAN_${String(registro.plan).toUpperCase()}` : "PSICOSENSOMETRICO",
+          metrics: {
+            folio: folioNorm,
+            session_id: sessionNorm,
+            session_trabajador: sessionNorm,
+            dictamen: registro.dictamen || "REGISTRADO",
+            pct_riesgo_evaluacion: registro.riesgoPct,
+            indice_aptitud_evaluacion: registro.aptitudPct,
+            pct_cobertura: registro.coberturaPct,
+            vigencia_dias: registro.vigenciaDias || null,
+            vence_fecha: registro.venceFecha || null,
+            resumen_ejecutivo: registro.resumenEjecutivo || "",
+            modulos_completados: registro.modulosCompletados ?? null,
+            total_modulos: registro.totalModulos ?? null,
+            modulos_detalle: registro.modulosDetalle || {}
+          },
+          integrity_hash: hashFinal,
+          is_valid_test: true
+        };
+
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          await Promise.resolve(window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", payloadEval));
+          evalOk = true;
+        } else {
+          const { error: errEval } = await sb.from("evaluaciones_pro_b2b").insert(payloadEval);
+          evalOk = !errEval;
+        }
+      } catch (_e) {
+        evalOk = false;
+      }
+    } else if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+      try {
+        await Promise.resolve(window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+          company_id: registro.empresa || "PSICOSENSOMETRICO_B2B",
+          evaluator_id: "PSICO_SYNC_CORE",
+          evaluated_rut: rutFormateado,
+          evaluated_name: registro.nombre || "",
+          module_code: "INFORME_PERICIAL_CONSOLIDADO",
+          modality_code: "PSICOSENSOMETRICO",
+          metrics: {
+            folio: folioNorm,
+            session_id: sessionNorm,
+            dictamen: registro.dictamen || "REGISTRADO",
+            pct_riesgo_evaluacion: registro.riesgoPct,
+            indice_aptitud_evaluacion: registro.aptitudPct,
+            pct_cobertura: registro.coberturaPct,
+            vigencia_dias: registro.vigenciaDias || null,
+            vence_fecha: registro.venceFecha || null,
+            resumen_ejecutivo: registro.resumenEjecutivo || ""
+          },
+          integrity_hash: hashFinal,
+          is_valid_test: true
+        }));
+        evalOk = true;
+      } catch (_e) {
+        evalOk = false;
+      }
     }
+
+    return certOk || evalOk;
   }
 
   async function consultarInformeRemoto({ sessionId = "", folio = "", rut = "" } = {}) {
@@ -592,18 +669,64 @@
         if (!error && Array.isArray(data)) rows = data;
       }
 
-      if (!rows.length) return null;
-      const row = rows[0];
-      const rawPayload = parseJsonSafe(row.payload_json, null);
-      if (!rawPayload || typeof rawPayload !== "object") return null;
+      if (rows.length) {
+        const row = rows[0];
+        const rawPayload = parseJsonSafe(row.payload_json, null);
+        if (rawPayload && typeof rawPayload === "object") {
+          const canon = {
+            ...rawPayload,
+            folio: normalizarFolio(rawPayload.folio || row.folio),
+            sessionId: normalizarSessionId(rawPayload.sessionId || row.session_id, cRut)
+          };
+          guardarInformeCanonico(canon);
+          return canon;
+        }
+      }
 
-      const canon = {
-        ...rawPayload,
-        folio: normalizarFolio(rawPayload.folio || row.folio),
-        sessionId: normalizarSessionId(rawPayload.sessionId || row.session_id, cRut)
-      };
-      guardarInformeCanonico(canon);
-      return canon;
+      // Respaldo desde evaluaciones_pro_b2b si certificados_folios no tiene fila
+      const { data: evalRows, error: evalErr } = await sb
+        .from("evaluaciones_pro_b2b")
+        .select("id, created_at, company_id, evaluated_rut, evaluated_name, module_code, integrity_hash, metrics")
+        .eq("module_code", "INFORME_PERICIAL_CONSOLIDADO")
+        .order("id", { ascending: false })
+        .limit(80);
+
+      if (!evalErr && Array.isArray(evalRows)) {
+        const match = evalRows.find((r) => {
+          const m = r && r.metrics && typeof r.metrics === "object" ? r.metrics : {};
+          const fRow = normalizarFolio(m.folio || "");
+          const sRow = String(m.session_id || m.session_trabajador || "").trim();
+          const rRow = limpiarRut(r.evaluated_rut || "");
+          if (folioLimpio && fRow === folioLimpio) return true;
+          if (variantes.length && variantes.includes(sRow)) return true;
+          if (cRut && rRow === cRut) return true;
+          return false;
+        });
+
+        if (match) {
+          const m = match.metrics || {};
+          const canon = {
+            folio: normalizarFolio(m.folio || folioLimpio),
+            sessionId: normalizarSessionId(m.session_id || sessionId, cRut),
+            rut: formatearRutChileno(match.evaluated_rut || rut),
+            nombre: match.evaluated_name || "",
+            empresa: match.company_id || "",
+            dictamen: m.dictamen || "REGISTRADO",
+            riesgoPct: esNumeroFinito(Number(m.pct_riesgo_evaluacion)) ? Number(m.pct_riesgo_evaluacion) : null,
+            aptitudPct: esNumeroFinito(Number(m.indice_aptitud_evaluacion)) ? Number(m.indice_aptitud_evaluacion) : null,
+            coberturaPct: esNumeroFinito(Number(m.pct_cobertura)) ? Number(m.pct_cobertura) : null,
+            vigenciaDias: m.vigencia_dias || null,
+            venceFecha: m.vence_fecha || null,
+            resumenEjecutivo: m.resumen_ejecutivo || "",
+            hashIntegridad: match.integrity_hash || "",
+            informeListo: true
+          };
+          guardarInformeCanonico(canon);
+          return canon;
+        }
+      }
+
+      return null;
     } catch (_e) {
       return null;
     }

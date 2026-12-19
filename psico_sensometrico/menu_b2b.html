@@ -1284,7 +1284,7 @@
 
       function dispararEventoMenu(moduleCode, extraMetrics = {}) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-          Promise.resolve(window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+          return Promise.resolve(window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
             company_id: fallbackEmpresa || "PSICOSENSOMETRICO_B2B",
             evaluator_id: "MENU_PSICOSENSOMETRICO",
             evaluated_rut: fallbackRut,
@@ -1307,10 +1307,11 @@
               invite_id: inviteIdParam || null,
               ...extraMetrics
             },
-            integrity_hash: "SHA256_MENU_PSICO_OK",
+            integrity_hash: extraMetrics.integrity_hash || "SHA256_MENU_PSICO_OK",
             is_valid_test: true
           })).catch(() => {});
         }
+        return Promise.resolve();
       }
 
       function crearEnvFallback() {
@@ -1531,7 +1532,60 @@
         return nuevoFolio;
       }
 
-      function sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs) {
+      function extraerMetricasModulosSesion() {
+        const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
+        const modulosObj = (sesGlobal && typeof sesGlobal.modulos === "object") ? sesGlobal.modulos : {};
+        const testObj = modulosObj.test_factores || modulosObj.factores_humanos || {};
+        const riesgoRaw = Number(testObj.riesgoOperacionalPct ?? testObj.indiceRiesgoPct);
+        const riesgoPct = Number.isFinite(riesgoRaw) ? Math.max(0, Math.min(100, Math.round(riesgoRaw * 10) / 10)) : null;
+        const aptitudPct = riesgoPct !== null ? Math.max(0, Math.min(100, Math.round((100 - riesgoPct) * 10) / 10)) : null;
+        return { modulosObj, riesgoPct, aptitudPct };
+      }
+
+      async function persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado) {
+        const { modulosObj, riesgoPct, aptitudPct } = extraerMetricasModulosSesion();
+        const coberturaPct = totalRequeridosActual > 0
+          ? Math.round((conTelemetriaCountActual / totalRequeridosActual) * 100)
+          : 0;
+        const ahora = new Date();
+        const vigenciaDias = 180;
+        const venceFecha = new Date(ahora.getTime() + vigenciaDias * 86400000).toISOString().slice(0, 10);
+        const hashPericial = `SMK-INT-${String(folioGenerado).slice(-8)}-${cleanRut || "SRL"}`;
+
+        const registroCanon = {
+          folio: folioGenerado,
+          sessionId,
+          rut: fallbackRut,
+          nombre: fallbackNombre,
+          cargo: fallbackCargo,
+          perfilCargo,
+          empresa: fallbackEmpresa,
+          plan: planEfectivo || "PSICOSENSOMETRICO",
+          dictamen: coberturaPct >= 100 ? "REGISTRADO · COMPLETO" : "INFORME PARCIAL",
+          riesgoPct,
+          aptitudPct,
+          coberturaPct,
+          vigenciaDias,
+          venceFecha,
+          modulosCompletados: conTelemetriaCountActual,
+          totalModulos: totalRequeridosActual,
+          modulosDetalle: modulosObj,
+          resumenEjecutivo: `Batería ${etiquetaPerfil} con ${conTelemetriaCountActual}/${totalRequeridosActual} módulos con telemetría (${coberturaPct}%).`,
+          hashIntegridad: hashPericial,
+          enlaceInforme: enlaceInformeAbs,
+          informeListo: true
+        };
+
+        if (SyncCore && typeof SyncCore.guardarInformeCanonico === "function") {
+          SyncCore.guardarInformeCanonico(registroCanon);
+        }
+        if (SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function") {
+          await SyncCore.sincronizarInformeRemoto(registroCanon);
+        }
+        return { registroCanon, coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial };
+      }
+
+      async function sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs) {
         if (!todosConTelemetriaActual || !tieneRespaldoHdvValido()) return;
 
         const folioGenerado = obtenerOFijarFolioSesion();
@@ -1563,26 +1617,6 @@
         try {
           if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") {
             SyncCore.guardarEstadoConsolidado(payloadEstado);
-          }
-
-          if (SyncCore && typeof SyncCore.guardarInformeCanonico === "function") {
-            const previoCanon = typeof SyncCore.leerInformeCanonico === "function"
-              ? (SyncCore.leerInformeCanonico({ sessionId, rut: cleanRut }) || {})
-              : {};
-            SyncCore.guardarInformeCanonico({
-              ...previoCanon,
-              folio: previoCanon.folio || folioGenerado,
-              sessionId,
-              rut: fallbackRut,
-              nombre: fallbackNombre,
-              cargo: fallbackCargo,
-              perfilCargo,
-              empresa: fallbackEmpresa,
-              correoEncargado: correoEncargadoEmpresa || previoCanon.correoEncargado || "",
-              enlaceInforme: enlaceInformeAbs,
-              enlaceValidacion: urlValidacion,
-              informeListo: true
-            });
           }
 
           const sesConsolidada = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
@@ -1622,10 +1656,19 @@
           }
         } catch (_e) {}
 
-        dispararEventoMenu("INFORME_PERICIAL_EMITIDO_B2B", {
+        const { coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial } =
+          await persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado);
+
+        await dispararEventoMenu("INFORME_PERICIAL_EMITIDO_B2B", {
           estado: "EJECUTADO",
           informe_listo: true,
           folio: folioGenerado,
+          dictamen: coberturaPct >= 100 ? "REGISTRADO · COMPLETO" : "INFORME PARCIAL",
+          pct_cobertura: coberturaPct,
+          pct_riesgo_evaluacion: riesgoPct,
+          indice_aptitud_evaluacion: aptitudPct,
+          vence_fecha: venceFecha,
+          integrity_hash: hashPericial,
           enlace_informe_pericial: enlaceInformeAbs,
           modulos_completados: conTelemetriaCountActual,
           total_modulos: totalRequeridosActual
@@ -1637,7 +1680,7 @@
         const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
         const enlaceTrabajadorAbs = new URL(construirUrlDestinoTrabajador(), window.location.href).toString();
 
-        sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
+        await sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
 
         if (localStorage.getItem(keyAutoEnvio) === "ENVIADO") {
           estadoEnvioEl.textContent = correoEncargadoEmpresa
@@ -1710,7 +1753,7 @@
           enviandoInformeEnCurso = false;
         }
 
-        dispararEventoMenu("INFORME_B2B_ENVIADO_ENCARGADO", {
+        await dispararEventoMenu("INFORME_B2B_ENVIADO_ENCARGADO", {
           correo_encargado: destinoCorreo,
           correo_apr_configurado: correoEncargadoEmpresa || null,
           correo_enviado: enviadoOk,
@@ -1877,10 +1920,10 @@
           localStorage.setItem(clavePostInformeScoped, "true");
 
           const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
-          sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
+          await sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
           await enviarInformeAutomaticoEncargado(true);
 
-          dispararEventoMenu("CIERRE_SESION_TRABAJADOR", {
+          await dispararEventoMenu("CIERRE_SESION_TRABAJADOR", {
             destino: "resultado_trabajador.html",
             modulos_completados: conTelemetriaCountActual,
             total_modulos: totalRequeridosActual
