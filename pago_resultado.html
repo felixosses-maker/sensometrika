@@ -326,28 +326,59 @@
       }
     }
 
-    function normalizarCargosConCupos(rawCargos, cuposFallback, planFallback) {
+    function parsearCargosDesdeUrl(urlParams) {
+      if (!urlParams) return [];
+      const raw = urlParams.get('cargos') || urlParams.get('items') || '';
+      if (!raw) return [];
+      try {
+        const parsed = JSON.parse(decodeURIComponent(raw));
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_e) {
+        try {
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (_e2) {
+          return [];
+        }
+      }
+    }
+
+    function normalizarCargosConCupos(rawCargos, cuposFallback, planFallback, metaLote = {}) {
       const lista = Array.isArray(rawCargos) ? rawCargos : [];
+      const loteId = String(metaLote.codigoCompra || metaLote.ordenId || '').trim();
       const limpios = lista
         .map((item, idx) => {
           if (!item) return null;
           if (typeof item === 'string') {
             const nombreCargo = item.trim();
             if (!nombreCargo) return null;
+            const cant = Math.max(1, Number(cuposFallback) || 1);
             return {
-              id: `cargo_${idx + 1}`,
+              id: `${loteId || 'lote'}_cargo_${idx + 1}`,
               cargo: nombreCargo,
-              comprados: Math.max(1, Number(cuposFallback) || 1),
-              plan: planFallback || 'PSICOSENSOMETRICO'
+              comprados: cant,
+              usados: 0,
+              disponibles: cant,
+              plan: planFallback || 'PSICOSENSOMETRICO',
+              codigoCompra: loteId,
+              ordenId: metaLote.ordenId || ''
             };
           }
           const nombreCargo = String(item.cargo || item.nombre || item.perfil || `Cargo ${idx + 1}`).trim();
           const cant = Math.max(0, Number(item.comprados ?? item.cupos ?? item.cantidad ?? 0) || 0);
+          const usados = Math.max(0, Math.min(cant, Number(item.usados ?? 0) || 0));
+          const disp = item.disponibles !== undefined
+            ? Math.max(0, Number(item.disponibles) || 0)
+            : Math.max(0, cant - usados);
           return {
-            id: item.id || `cargo_${idx + 1}`,
+            id: item.id || `${loteId || 'lote'}_cargo_${idx + 1}`,
             cargo: nombreCargo,
             comprados: cant,
-            plan: item.plan || item.planCodigo || planFallback || 'PSICOSENSOMETRICO'
+            usados,
+            disponibles: disp,
+            plan: item.plan || item.planCodigo || planFallback || 'PSICOSENSOMETRICO',
+            codigoCompra: String(item.codigoCompra || loteId).trim(),
+            ordenId: String(item.ordenId || metaLote.ordenId || '').trim()
           };
         })
         .filter((x) => x && x.comprados > 0);
@@ -355,10 +386,14 @@
       if (limpios.length) return limpios;
       const totalFallback = Math.max(1, Number(cuposFallback) || 10);
       return [{
-        id: 'cargo_principal',
+        id: `${loteId || 'lote'}_cargo_principal`,
         cargo: 'Operador / Conductor',
         comprados: totalFallback,
-        plan: planFallback || 'PSICOSENSOMETRICO'
+        usados: 0,
+        disponibles: totalFallback,
+        plan: planFallback || 'PSICOSENSOMETRICO',
+        codigoCompra: loteId,
+        ordenId: metaLote.ordenId || ''
       }];
     }
 
@@ -379,7 +414,10 @@
     }) {
       const loteId = String(codigoCompra || ordenId || `SENSE-B2B-${Date.now()}`).trim();
       const sidLote = String(sessionPsico || '').trim();
-      const cargosNormalizados = normalizarCargosConCupos(cargosLote, cuposLote, planPsico);
+      const cargosNormalizados = normalizarCargosConCupos(cargosLote, cuposLote, planPsico, {
+        codigoCompra: loteId,
+        ordenId
+      });
       const sumaCargos = cargosNormalizados.reduce((acc, c) => acc + (Number(c.comprados) || 0), 0);
       const cuposFinalLote = Number(cuposLote) > 0 ? Number(cuposLote) : sumaCargos;
 
@@ -395,48 +433,55 @@
         fechaAcreditacion: new Date().toISOString()
       };
 
-      const idxExistente = lotesPrevios.findIndex(
-        (l) => l && (
-          (sidLote && String(l.sessionId || '').trim() === sidLote) ||
-          String(l.codigoCompra || '').trim() === loteId ||
-          (ordenId && String(l.ordenId || '').trim() === String(ordenId).trim())
-        )
-      );
+      const idxExistente = lotesPrevios.findIndex((l) => {
+        if (!l) return false;
+        const mismoCodigo = String(l.codigoCompra || '').trim() === loteId;
+        const mismaSession = sidLote && String(l.sessionId || '').trim() === sidLote;
+        return mismoCodigo && mismaSession;
+      });
 
       if (idxExistente >= 0) {
         lotesPrevios[idxExistente] = {
           ...lotesPrevios[idxExistente],
           ...nuevoLote,
           cupos: cuposFinalLote > 0 ? cuposFinalLote : lotesPrevios[idxExistente].cupos,
-          cargos: cargosNormalizados.length ? cargosNormalizados : lotesPrevios[idxExistente].cargos
+          cargos: cargosNormalizados
         };
       } else {
         lotesPrevios.push(nuevoLote);
       }
 
-      const totalLotes = lotesPrevios.reduce((acc, l) => acc + (Number(l.cupos) || 0), 0);
-      const cuposTotalConsolidado = totalLotes > 0 ? totalLotes : cuposFinalLote;
+      const cuposTotalConsolidado = lotesPrevios.reduce((acc, l) => acc + (Number(l.cupos) || 0), 0);
 
-      const mapaCargos = new Map();
-      lotesPrevios.forEach((lote) => {
-        const lista = Array.isArray(lote.cargos) ? lote.cargos : [];
-        lista.forEach((c) => {
-          const clave = `${String(c.cargo || '').trim().toLowerCase()}__${String(c.plan || planPsico).trim().toUpperCase()}`;
-          const prev = mapaCargos.get(clave);
-          if (prev) {
-            prev.comprados += Number(c.comprados) || 0;
-          } else {
-            mapaCargos.set(clave, {
-              id: c.id || `cargo_${mapaCargos.size + 1}`,
-              cargo: c.cargo || 'Operador / Conductor',
-              comprados: Number(c.comprados) || 0,
-              plan: c.plan || planPsico
-            });
-          }
-        });
+      const cargosPorLote = lotesPrevios.flatMap((lote) => {
+        const cod = String(lote.codigoCompra || lote.ordenId || '').trim();
+        return (Array.isArray(lote.cargos) ? lote.cargos : []).map((c, idx) => ({
+          ...c,
+          id: c.id || `${cod}_c${idx + 1}`,
+          codigoCompra: cod,
+          ordenId: lote.ordenId || c.ordenId || ''
+        }));
       });
 
-      const cargosConsolidados = Array.from(mapaCargos.values());
+      const mapaResumen = new Map();
+      cargosPorLote.forEach((c) => {
+        const clave = `${String(c.cargo || '').trim().toLowerCase()}__${String(c.plan || planPsico).trim().toUpperCase()}`;
+        const prev = mapaResumen.get(clave);
+        if (prev) {
+          prev.comprados += Number(c.comprados) || 0;
+          prev.usados += Number(c.usados) || 0;
+          prev.disponibles += Number(c.disponibles) || 0;
+        } else {
+          mapaResumen.set(clave, {
+            id: `resumen_${mapaResumen.size + 1}`,
+            cargo: c.cargo || 'Operador / Conductor',
+            comprados: Number(c.comprados) || 0,
+            usados: Number(c.usados) || 0,
+            disponibles: Number(c.disponibles) || 0,
+            plan: c.plan || planPsico
+          });
+        }
+      });
 
       return {
         ...consolaPrev,
@@ -446,7 +491,8 @@
         correoApr: correoPsico || consolaPrev.correoApr || '',
         cuposTotal: cuposTotalConsolidado,
         cupos: cuposTotalConsolidado,
-        cargos: cargosConsolidados,
+        cargos: cargosPorLote,
+        cargosResumen: Array.from(mapaResumen.values()),
         comprasLotes: lotesPrevios,
         codigoCompra: loteId,
         codigoEmpresa: loteId,
@@ -743,13 +789,16 @@
         consolaPsicoPrev.correoApr ||
         '';
 
+      const cargosUrl = parsearCargosDesdeUrl(urlParams);
       const cargosPsicoEntrada =
+        (cargosUrl.length ? cargosUrl : null) ||
         sesionPrev.cargosConsola ||
         sesionPrev.cargos ||
         ordenPsicoPrev.cargosConsola ||
         ordenPsicoPrev.cargos ||
         pedidoB2B.cargosConsola ||
         pedidoB2B.cargos ||
+        metaPedido.cargos ||
         [];
 
       const cuposPsico = Number(
@@ -936,6 +985,7 @@
           totalEvaluaciones: consolaConsolidada.cuposTotal,
           cupos: consolaConsolidada.cuposTotal,
           cargos: consolaConsolidada.cargos,
+          cargosResumen: consolaConsolidada.cargosResumen,
           cargosConsola: consolaConsolidada.cargos,
           comprasLotes: consolaConsolidada.comprasLotes,
           codigoCompra: codigoPsico,
