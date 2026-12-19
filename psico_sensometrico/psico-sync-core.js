@@ -11,10 +11,6 @@
 
   const PREFIX_CANON_SESION = "smk_psico_canon_sesion_";
   const PREFIX_CANON_FOLIO = "smk_psico_canon_folio_";
-  const TABLA_REMOTA = "evaluaciones_pro_b2b";
-  const MODULO_CONSOLIDADO = "INFORME_PERICIAL_CONSOLIDADO";
-
-  let clienteSupabaseCache = { url: "", key: "", client: null };
 
   function esNumeroFinito(val) {
     return typeof val === "number" && Number.isFinite(val);
@@ -53,16 +49,16 @@
     return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
   }
 
+  function normalizarFolio(folio) {
+    return String(folio || "").trim().toUpperCase();
+  }
+
   function formatearRutChileno(valor) {
     const limpio = limpiarRut(valor);
     if (!limpio) return "";
     if (limpio.length === 1) return limpio;
     const cuerpo = limpio.slice(0, -1).slice(0, 8).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
     return `${cuerpo}-${limpio.slice(-1)}`;
-  }
-
-  function normalizarFolio(folio) {
-    return String(folio || "").trim().toUpperCase();
   }
 
   function sanitizarParteClave(valor) {
@@ -118,18 +114,18 @@
   }
 
   function claveCanonSesion(sessionId) {
-    return `${PREFIX_CANON_SESION}${String(sessionId || "SIN_SESION").trim()}`;
+    return `${PREFIX_CANON_SESION}${normalizarSessionId(sessionId || "SIN_SESION")}`;
   }
 
   function claveCanonFolio(folio) {
-    return `${PREFIX_CANON_FOLIO}${normalizarFolio(folio) || "SIN_FOLIO"}`;
+    return `${PREFIX_CANON_FOLIO}${normalizarFolio(folio || "SIN_FOLIO")}`;
   }
 
   function prioridadEstado(estado) {
     const e = String(estado || "").toUpperCase();
-    if (e === "NO APTO" || e === "REPROBADO / NO CONCLUYENTE") return 5;
-    if (e === "CON OBSERVACIONES") return 4;
-    if (e === "APROBADO" || e === "EJECUTADO") return 3;
+    if (e === "REPROBADO / NO CONCLUYENTE" || e === "NO APTO") return 6;
+    if (e === "CON OBSERVACIONES") return 5;
+    if (e === "APROBADO" || e === "EJECUTADO") return 4;
     if (e === "EN_EJECUCION" || e === "EN EVALUACIÓN" || e === "PARCIAL") return 2;
     return 1;
   }
@@ -180,14 +176,15 @@
     if (directo && typeof directo === "object") return { ...directo };
 
     if (cRut && sId) {
-      const prefijos = variantesSessionId(sId, cRut).map((v) => `smk_psico_estado_${cRut}_${v}_`);
+      const prefijo = `smk_psico_estado_${cRut}_${sId}_`;
       let mejor = null;
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (!k || !prefijos.some((p) => k.startsWith(p))) continue;
-        const candidato = parseJsonSafe(localStorage.getItem(k), null);
-        if (candidato && typeof candidato === "object" && (!mejor || (candidato.updatedAt || 0) >= (mejor.updatedAt || 0))) {
-          mejor = candidato;
+        if (k && k.startsWith(prefijo)) {
+          const candidato = parseJsonSafe(localStorage.getItem(k), null);
+          if (candidato && typeof candidato === "object" && (!mejor || (candidato.updatedAt || 0) >= (mejor.updatedAt || 0))) {
+            mejor = candidato;
+          }
         }
       }
       if (mejor) return { ...mejor };
@@ -240,7 +237,7 @@
       ? nuevoEstado
       : previo.estado;
 
-    const folioNorm = payload.folio ? normalizarFolio(payload.folio) : (previo.folio || null);
+    const folioNorm = payload.folio ? normalizarFolio(payload.folio) : (previo.folio ? normalizarFolio(previo.folio) : null);
 
     const combinado = {
       ...previo,
@@ -259,6 +256,33 @@
 
     if (!storageSetSafe(key, JSON.stringify(combinado))) {
       storageSetSafe(key, JSON.stringify(resumenLigeroHdv(combinado)));
+    }
+
+    const nomina = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.NOMINA), null);
+    if (Array.isArray(nomina)) {
+      let huboCambio = false;
+      const actualizada = nomina.map((reg) => {
+        if (!reg || typeof reg !== "object") return reg;
+        const regSessionNorm = normalizarSessionId(reg.sessionId || reg.session, cRut);
+        const coincidePorSesion = Boolean(reg.sessionId || reg.session) && (reg.sessionId === sId || regSessionNorm === sId);
+        const coincidePorRutSinSesion = Boolean(!reg.sessionId && !reg.session && cRut && limpiarRut(reg.rut) === cRut);
+        if (!coincidePorSesion && !coincidePorRutSinSesion) return reg;
+        huboCambio = true;
+        const estReg = prioridadEstado(combinado.estado) >= prioridadEstado(reg.estado) ? combinado.estado : reg.estado;
+        const hdvLigero = combinado.hdv ? { ...(reg.hdv || {}), ...resumenLigeroHdv(combinado.hdv) } : reg.hdv;
+        return {
+          ...reg,
+          estado: estReg,
+          informeListo: Boolean(combinado.informeListo || reg.informeListo || estReg === "EJECUTADO"),
+          enlaceInforme: combinado.enlaceInforme || reg.enlaceInforme || null,
+          hdv: hdvLigero,
+          ultimoFolio: combinado.folio || reg.ultimoFolio || null,
+          ultimoDictamen: combinado.dictamen || reg.ultimoDictamen || null
+        };
+      });
+      if (huboCambio) {
+        storageSetSafe(STORAGE_KEYS.NOMINA, JSON.stringify(actualizada));
+      }
     }
 
     return { ...combinado };
@@ -309,7 +333,6 @@
     const cRut = limpiarRut(rut) || "SINRUT";
     const sId = normalizarSessionId(sessionId, cRut);
     const scope = sanitizarParteClave(runScope);
-    const now = Date.now();
 
     const payloadModulo = {
       ...(data && typeof data === "object" ? data : { valor: data }),
@@ -318,17 +341,17 @@
       rutLimpio: cRut,
       completado: true,
       estado: "completado",
-      updatedAt: now
+      updatedAt: Date.now()
     };
 
+    const jsonMod = JSON.stringify(payloadModulo);
     if (scope) {
-      storageSetSafe(`smk_psicosensometrico_${cRut}_${scope}_modulo_${modId}`, JSON.stringify(payloadModulo));
-      storageSetSafe(`sensometrika_psico_${modId}_${cRut}_${scope}`, JSON.stringify(payloadModulo));
+      storageSetSafe(`smk_psicosensometrico_${cRut}_${scope}_modulo_${modId}`, jsonMod);
       marcarModuloRendidoEnMapa(`smk_psicosensometrico_${cRut}_${scope}_modulos_rendidos`, modId);
     }
-    storageSetSafe(`smk_psicosensometrico_${cRut}_${sId}_modulo_${modId}`, JSON.stringify(payloadModulo));
-    storageSetSafe(`sensometrika_last_${modId}_${cRut}_${sId}`, JSON.stringify(payloadModulo));
-    storageSetSafe(`sensometrika_psico_${modId}_${cRut}_${sId}`, JSON.stringify(payloadModulo));
+    storageSetSafe(`smk_psicosensometrico_${cRut}_${sId}_modulo_${modId}`, jsonMod);
+    storageSetSafe(`sensometrika_last_${modId}_${cRut}_${sId}`, jsonMod);
+    storageSetSafe(`sensometrika_psico_${modId}_${cRut}_${sId}`, jsonMod);
     storageSetSafe(`sensometrika_${modId}_${cRut}_${sId}`, "true");
     marcarModuloRendidoEnMapa(`smk_psicosensometrico_${cRut}_${sId}_modulos_rendidos`, modId);
 
@@ -338,13 +361,7 @@
     sesionObj.sessionId = sId;
     sesionObj.modulos = {
       ...(sesionObj.modulos && typeof sesionObj.modulos === "object" ? sesionObj.modulos : {}),
-      [modId]: {
-        completado: true,
-        estado: "completado",
-        updatedAt: now,
-        precision: esNumeroFinito(payloadModulo.precision) ? payloadModulo.precision : undefined,
-        promedioMs: esNumeroFinito(payloadModulo.promedioMs) ? payloadModulo.promedioMs : undefined
-      }
+      [modId]: { ...payloadModulo }
     };
     storageSetSafe("sensometrika_psico_sesion", JSON.stringify(sesionObj));
 
@@ -364,11 +381,12 @@
       timestamp: (data && data.timestamp) || new Date().toLocaleString("es-CL", { hour12: false })
     };
 
-    storageSetSafe(`sensometrika_cp_${cRut}_${sId}_${hito}`, JSON.stringify(payloadCp));
-    storageSetSafe(`smk_psicosensometrico_${cRut}_${sId}_${hito}`, JSON.stringify(payloadCp));
+    const jsonCp = JSON.stringify(payloadCp);
+    storageSetSafe(`sensometrika_cp_${cRut}_${sId}_${hito}`, jsonCp);
+    storageSetSafe(`smk_psicosensometrico_${cRut}_${sId}_${hito}`, jsonCp);
     if (scope) {
-      storageSetSafe(`sensometrika_cp_${cRut}_${scope}_${hito}`, JSON.stringify(payloadCp));
-      storageSetSafe(`smk_psicosensometrico_${cRut}_${scope}_${hito}`, JSON.stringify(payloadCp));
+      storageSetSafe(`sensometrika_cp_${cRut}_${scope}_${hito}`, jsonCp);
+      storageSetSafe(`smk_psicosensometrico_${cRut}_${scope}_${hito}`, jsonCp);
     }
 
     const sesionRaw = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"), {}) || {};
@@ -416,17 +434,16 @@
       actualizadoEn: new Date().toISOString()
     };
 
+    const jsonReg = JSON.stringify(registro);
     if (sId) {
-      for (const vSid of variantesSessionId(sId, cRut)) {
-        storageSetSafe(claveCanonSesion(vSid), JSON.stringify(registro));
-      }
+      storageSetSafe(claveCanonSesion(sId), jsonReg);
       storageSetSafe(STORAGE_KEYS.ULTIMA_SESION, sId);
     }
     if (folio) {
-      storageSetSafe(claveCanonFolio(folio), JSON.stringify(registro));
-      storageSetSafe(claveInformeFolio(folio), JSON.stringify(registro));
+      storageSetSafe(claveCanonFolio(folio), jsonReg);
+      storageSetSafe(claveInformeFolio(folio), jsonReg);
     }
-    storageSetSafe(STORAGE_KEYS.ULTIMO_INFORME, JSON.stringify(registro));
+    storageSetSafe(STORAGE_KEYS.ULTIMO_INFORME, jsonReg);
 
     guardarEstadoConsolidado({
       rut: registro.rut,
@@ -455,8 +472,6 @@
     const sId = sessionId ? normalizarSessionId(sessionId, cRut) : "";
     const folioLimpio = normalizarFolio(folio);
 
-    if (!folioLimpio && !sId && !cRut) return null;
-
     if (folioLimpio) {
       const porFolio = parseJsonSafe(localStorage.getItem(claveCanonFolio(folioLimpio)), null)
         || parseJsonSafe(localStorage.getItem(claveInformeFolio(folioLimpio)), null);
@@ -470,6 +485,8 @@
       }
     }
 
+    if (!folioLimpio && !sId && !cRut) return null;
+
     const ultimo = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.ULTIMO_INFORME), null);
     if (ultimo && typeof ultimo === "object") {
       const ultSid = ultimo.sessionId ? normalizarSessionId(ultimo.sessionId, cRut) : "";
@@ -477,7 +494,7 @@
       const ultFolio = normalizarFolio(ultimo.folio);
       if (folioLimpio && ultFolio && ultFolio !== folioLimpio) return null;
       if (sId && ultSid && ultSid !== sId) return null;
-      if (cRut && ultRut && ultRut !== cRut) return null;
+      if (!folioLimpio && !sId && cRut && ultRut && ultRut !== cRut) return null;
       return { ...ultimo };
     }
 
@@ -487,88 +504,50 @@
   function obtenerClienteSupabase() {
     if (!window.supabase || typeof window.supabase.createClient !== "function") return null;
     const cfg = window.SMK_SUPABASE_CONFIG || window.__SMK_SUPABASE__ || null;
-    const url = cfg?.url || window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ || window.SmkSupabaseTelemetry?.url || "";
-    const key = cfg?.anonKey || cfg?.key || window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ || window.SmkSupabaseTelemetry?.anonKey || "";
+    const url = cfg?.url || window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ || "";
+    const key = cfg?.anonKey || cfg?.key || window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ || "";
     if (!url || !key) return null;
-    if (clienteSupabaseCache.client && clienteSupabaseCache.url === url && clienteSupabaseCache.key === key) {
-      return clienteSupabaseCache.client;
+    if (
+      !window.__smkPsicoSbClient ||
+      window.__smkPsicoSbClientUrl !== url ||
+      window.__smkPsicoSbClientKey !== key
+    ) {
+      window.__smkPsicoSbClient = window.supabase.createClient(url, key);
+      window.__smkPsicoSbClientUrl = url;
+      window.__smkPsicoSbClientKey = key;
     }
-    const client = window.supabase.createClient(url, key);
-    clienteSupabaseCache = { url, key, client };
-    window.__smkPsicoSbClient = client;
-    return client;
-  }
-
-  function puntajeCompletitudFila(row) {
-    const m = row?.metrics && typeof row.metrics === "object" ? row.metrics : {};
-    const pj = parseJsonSafe(m.payload_json, null);
-    const modCount = Array.isArray(pj?.modulos)
-      ? pj.modulos.filter((x) => x && x.estado && x.estado !== "PENDIENTE" && x.estado !== "NO_SE_PIDE_CARGO").length
-      : 0;
-    const cov = Number(m.pct_cobertura ?? pj?.pctCobertura ?? 0) || 0;
-    return modCount * 100 + cov + (pj?.firma ? 10 : 0);
+    return window.__smkPsicoSbClient;
   }
 
   async function sincronizarInformeRemoto(registro) {
     const sb = obtenerClienteSupabase();
-    const folio = normalizarFolio(registro?.folio);
-    if (!sb || !registro || !folio) return false;
-
-    const cRut = limpiarRut(registro.rut || registro.rutLimpio);
-    const sId = normalizarSessionId(registro.sessionId || registro.session, cRut);
-    const hash = registro.hashIntegridad || registro.hash || "";
-
-    // Evita insertar duplicados idénticos si ya existe un consolidado con igual cobertura y hash
-    try {
-      const { data: existentes } = await sb
-        .from(TABLA_REMOTA)
-        .select("id, integrity_hash, metrics")
-        .eq("module_code", MODULO_CONSOLIDADO)
-        .eq("metrics->>folio", folio)
-        .order("created_at", { ascending: false })
-        .limit(1);
-
-      if (Array.isArray(existentes) && existentes.length > 0) {
-        const prev = existentes[0];
-        const prevCov = Number(prev?.metrics?.pct_cobertura ?? -1);
-        const currCov = Number(registro.pctCobertura ?? registro.coberturaPct ?? -1);
-        if (prev.integrity_hash === hash && prevCov === currCov) {
-          return true;
-        }
-      }
-    } catch (_e) {}
+    const folioNorm = normalizarFolio(registro && registro.folio);
+    if (!sb || !registro || !folioNorm) return false;
 
     const fila = {
-      company_id: registro.empresa || "Particular / No Informada",
-      evaluator_id: "PSICO_SYNC_CORE",
-      evaluated_rut: registro.rut || cRut || "No Informado",
-      evaluated_name: registro.nombre || "Evaluado",
-      module_code: MODULO_CONSOLIDADO,
-      modality_code: "PSICOSENSOMETRICO_B2B",
-      metrics: {
-        folio,
-        session_id: sId,
-        cargo: registro.cargo || null,
-        perfil_cargo: registro.perfilCargo || null,
-        dictamen: registro.dictamen || null,
-        resumen_ejecutivo: registro.resumenEjecutivo || null,
-        estado_resumen: registro.estado || null,
-        pct_riesgo_evaluacion: esNumeroFinito(registro.riesgoPct) ? registro.riesgoPct : (registro.pctRiesgoEvaluacion ?? null),
-        indice_aptitud_evaluacion: esNumeroFinito(registro.aptitudPct) ? registro.aptitudPct : (registro.indiceAptitudEvaluacion ?? null),
-        pct_cobertura: esNumeroFinito(registro.coberturaPct) ? registro.coberturaPct : (registro.pctCobertura ?? null),
-        vigencia_meses: registro.vigenciaMeses ?? null,
-        vigencia_dias: registro.vigenciaDias ?? null,
-        fecha_vencimiento: registro.venceFecha || registro.fechaVencimiento || null,
-        link_informe: registro.linkInforme || null,
-        url_validacion_qr: registro.urlValidacion || null,
-        payload_json: registro
-      },
-      integrity_hash: hash,
-      is_valid_test: Boolean(registro.informeListo)
+      folio: folioNorm,
+      session_id: normalizarSessionId(registro.sessionId, registro.rut),
+      rut: registro.rut,
+      rut_limpio: limpiarRut(registro.rut),
+      nombre: registro.nombre,
+      cargo: registro.cargo,
+      perfil_cargo: registro.perfilCargo,
+      empresa: registro.empresa,
+      dictamen: registro.dictamen,
+      riesgo_pct: registro.riesgoPct,
+      aptitud_pct: registro.aptitudPct,
+      cobertura_pct: registro.coberturaPct,
+      vigencia_dias: registro.vigenciaDias,
+      vence_fecha: registro.venceFecha,
+      hash_integridad: registro.hashIntegridad,
+      payload_json: { ...registro, folio: folioNorm },
+      updated_at: new Date().toISOString()
     };
 
     try {
-      const { error } = await sb.from(TABLA_REMOTA).insert(fila);
+      const { error } = await sb
+        .from("certificados_folios")
+        .upsert(fila, { onConflict: "folio" });
       return !error;
     } catch (_e) {
       return false;
@@ -586,63 +565,43 @@
       let rows = [];
       if (folioLimpio) {
         const { data, error } = await sb
-          .from(TABLA_REMOTA)
-          .select("evaluated_rut, evaluated_name, company_id, metrics, integrity_hash, created_at")
-          .eq("module_code", MODULO_CONSOLIDADO)
-          .eq("metrics->>folio", folioLimpio)
-          .order("created_at", { ascending: false })
-          .limit(5);
+          .from("certificados_folios")
+          .select("payload_json, folio, session_id")
+          .eq("folio", folioLimpio)
+          .limit(1);
         if (!error && Array.isArray(data)) rows = data;
       }
 
       if (!rows.length && variantes.length) {
         const { data, error } = await sb
-          .from(TABLA_REMOTA)
-          .select("evaluated_rut, evaluated_name, company_id, metrics, integrity_hash, created_at")
-          .eq("module_code", MODULO_CONSOLIDADO)
-          .in("metrics->>session_id", variantes)
-          .order("created_at", { ascending: false })
-          .limit(5);
+          .from("certificados_folios")
+          .select("payload_json, folio, session_id")
+          .in("session_id", variantes)
+          .order("updated_at", { ascending: false })
+          .limit(1);
         if (!error && Array.isArray(data)) rows = data;
       }
 
       if (!rows.length && cRut) {
-        const baseRut = cRut.length > 1 ? cRut.slice(0, -1) : cRut;
         const { data, error } = await sb
-          .from(TABLA_REMOTA)
-          .select("evaluated_rut, evaluated_name, company_id, metrics, integrity_hash, created_at")
-          .eq("module_code", MODULO_CONSOLIDADO)
-          .ilike("evaluated_rut", `%${baseRut}%`)
-          .order("created_at", { ascending: false })
-          .limit(15);
-        if (!error && Array.isArray(data) && data.length) {
-          rows = data.slice().sort((a, b) => puntajeCompletitudFila(b) - puntajeCompletitudFila(a));
-        }
+          .from("certificados_folios")
+          .select("payload_json, folio, session_id")
+          .eq("rut_limpio", cRut)
+          .order("updated_at", { ascending: false })
+          .limit(1);
+        if (!error && Array.isArray(data)) rows = data;
       }
 
       if (!rows.length) return null;
-      const row = rows.slice().sort((a, b) => puntajeCompletitudFila(b) - puntajeCompletitudFila(a))[0];
-      const m = row.metrics && typeof row.metrics === "object" ? row.metrics : {};
-      const pj = parseJsonSafe(m.payload_json, null);
+      const row = rows[0];
+      const rawPayload = parseJsonSafe(row.payload_json, null);
+      if (!rawPayload || typeof rawPayload !== "object") return null;
 
       const canon = {
-        ...(pj && typeof pj === "object" ? pj : {}),
-        folio: normalizarFolio(m.folio || pj?.folio || folioLimpio),
-        sessionId: normalizarSessionId(m.session_id || pj?.sessionId || sessionId, cRut),
-        rut: row.evaluated_rut || pj?.rut || rut,
-        nombre: row.evaluated_name || pj?.nombre || null,
-        empresa: row.company_id || pj?.empresa || null,
-        dictamen: m.dictamen || pj?.dictamen || null,
-        resumenEjecutivo: m.resumen_ejecutivo || pj?.resumenEjecutivo || null,
-        estado: m.estado_resumen || pj?.estado || null,
-        pctRiesgoEvaluacion: m.pct_riesgo_evaluacion ?? pj?.pctRiesgoEvaluacion ?? null,
-        indiceAptitudEvaluacion: m.indice_aptitud_evaluacion ?? pj?.indiceAptitudEvaluacion ?? null,
-        pctCobertura: m.pct_cobertura ?? pj?.pctCobertura ?? null,
-        vigenciaMeses: m.vigencia_meses ?? pj?.vigenciaMeses ?? null,
-        venceFecha: m.fecha_vencimiento || pj?.venceFecha || null,
-        hashIntegridad: row.integrity_hash || pj?.hashIntegridad || null
+        ...rawPayload,
+        folio: normalizarFolio(rawPayload.folio || row.folio),
+        sessionId: normalizarSessionId(rawPayload.sessionId || row.session_id, cRut)
       };
-
       guardarInformeCanonico(canon);
       return canon;
     } catch (_e) {
@@ -656,7 +615,8 @@
     const targetRel = esYaRaizValidar ? "./validar.html" : "../validar.html";
     const url = new URL(targetRel, window.location.href);
     url.search = "";
-    if (folio) url.searchParams.set("folio", normalizarFolio(folio));
+    const folioNorm = normalizarFolio(folio);
+    if (folioNorm) url.searchParams.set("folio", folioNorm);
     if (sessionId) url.searchParams.set("session", String(sessionId).trim());
     const cRut = limpiarRut(rut);
     if (cRut) url.searchParams.set("rut", formatearRutChileno(rut) || cRut);
@@ -665,9 +625,11 @@
 
   async function enviarCorreoPsico(params = {}, { esReintento = false } = {}) {
     const destinatario = String(params.to || params.emailDestino || params.destinatario || "").trim();
-    if (!destinatario) return { ok: false, error: "Falta correo destinatario" };
+    if (!destinatario) {
+      return { ok: false, error: "Falta correo destinatario" };
+    }
 
-    const folioNorm = params.folio ? normalizarFolio(params.folio) : "";
+    const folioNorm = normalizarFolio(params.folio);
     const payload = {
       tipo: params.tipo || "psico_dictamen_apr",
       rama: "psico_sensometrico",
@@ -704,48 +666,58 @@
       const data = await resp.json().catch(() => ({ ok: true }));
       return { ok: true, data };
     } catch (err) {
-      const esErrorRed = !err || !err.status;
+      const esErrorRed = !err || typeof err.status !== "number";
       if (!esReintento) {
         const colaRaw = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.COLA_CORREOS), []) || [];
         const cola = Array.isArray(colaRaw) ? colaRaw : [];
-        const firmaItem = `${destinatario}__${folioNorm}__${payload.sessionId || ""}`;
+        const firmaItem = `${destinatario}__${payload.folio || ""}__${payload.sessionId || ""}`;
         const sinDuplicado = cola.filter((item) => {
           const itemFirma = `${item && item.destinatario || ""}__${item && item.folio || ""}__${item && item.sessionId || ""}`;
           return itemFirma !== firmaItem;
         });
         sinDuplicado.unshift({
           destinatario,
-          folio: folioNorm || null,
+          folio: payload.folio || null,
           sessionId: payload.sessionId || null,
           fecha: new Date().toISOString(),
-          intentos: 1,
           error: err && err.message ? err.message : "Error de red",
           payload
         });
         storageSetSafe(STORAGE_KEYS.COLA_CORREOS, JSON.stringify(sinDuplicado.slice(0, 100)));
       }
-      return { ok: false, networkError: esErrorRed, queued: !esReintento, error: err && err.message ? err.message : "Encolado localmente" };
+      return {
+        ok: false,
+        networkError: esErrorRed,
+        queued: !esReintento,
+        error: err && err.message ? err.message : "Encolado localmente"
+      };
     }
   }
 
   async function procesarColaCorreos() {
     const colaRaw = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.COLA_CORREOS), []) || [];
-    if (!Array.isArray(colaRaw) || colaRaw.length === 0) return { enviados: 0, pendientes: 0 };
+    if (!Array.isArray(colaRaw) || colaRaw.length === 0) {
+      return { enviados: 0, pendientes: 0 };
+    }
     const pendientes = [];
     let enviados = 0;
-    let cortarPorRed = false;
+    let cortePorRed = false;
 
     for (let i = 0; i < colaRaw.length; i++) {
       const item = colaRaw[i];
       if (!item || typeof item !== "object" || !item.payload) continue;
-      if (cortarPorRed) { pendientes.push(item); continue; }
-      const intentosActuales = Number(item.intentos || 1);
-      if (intentosActuales >= 8) { pendientes.push(item); continue; }
+      if (cortePorRed) {
+        pendientes.push(item);
+        continue;
+      }
       const res = await enviarCorreoPsico(item.payload, { esReintento: true });
-      if (res && res.ok) enviados++;
-      else {
-        pendientes.push({ ...item, intentos: intentosActuales + 1, ultimoError: res?.error || "Error" });
-        if (res && res.networkError) cortarPorRed = true;
+      if (res && res.ok) {
+        enviados++;
+      } else {
+        pendientes.push(item);
+        if (res && res.networkError) {
+          cortePorRed = true;
+        }
       }
     }
     storageSetSafe(STORAGE_KEYS.COLA_CORREOS, JSON.stringify(pendientes.slice(0, 100)));
@@ -756,13 +728,14 @@
     STORAGE_KEYS,
     parseJsonSafe,
     limpiarRut,
-    formatearRutChileno,
     normalizarFolio,
+    formatearRutChileno,
     normalizarSessionId,
     variantesSessionId,
     claveEstadoTrabajador,
     claveHdvTrabajador,
     claveInformeFolio,
+    obtenerClienteSupabase,
     leerEstadoConsolidado,
     guardarEstadoConsolidado,
     guardarHdvConsolidado,

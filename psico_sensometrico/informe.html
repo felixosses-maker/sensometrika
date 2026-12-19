@@ -551,6 +551,21 @@
         return { urlSupa: String(urlSupa || "").trim(), keySupa: String(keySupa || "").trim() };
       }
 
+      function obtenerClienteSupabaseInforme() {
+        if (SyncCore && typeof SyncCore.obtenerClienteSupabase === "function") {
+          const c = SyncCore.obtenerClienteSupabase();
+          if (c) return c;
+        }
+        if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
+          return window.SmkSupabaseTelemetry.client;
+        }
+        const { urlSupa, keySupa } = resolverCredencialesSupabase();
+        if (!window.supabase || typeof window.supabase.createClient !== "function" || !urlSupa || !keySupa) {
+          return null;
+        }
+        return window.supabase.createClient(urlSupa, keySupa);
+      }
+
       function normalizarSearchParams(rawSearch) {
         const s = String(rawSearch || "").trim();
         if (!s) return new URLSearchParams();
@@ -705,17 +720,12 @@
           diagnostico: ""
         };
         try {
-          const { urlSupa, keySupa } = resolverCredencialesSupabase();
-          if (!window.supabase || typeof window.supabase.createClient !== "function") {
-            resultado.diagnostico = "SDK Supabase no cargado";
-            return resultado;
-          }
-          if (!urlSupa || !keySupa) {
-            resultado.diagnostico = "Faltan credenciales Supabase";
+          const client = obtenerClienteSupabaseInforme();
+          if (!client) {
+            resultado.diagnostico = "Cliente Supabase no disponible";
             return resultado;
           }
 
-          const client = window.supabase.createClient(urlSupa, keySupa);
           const folioNorm = String(folioRef || "").trim().toUpperCase();
           const sessionActual = String(sessionId || "").trim();
           const baseRut = cleanRut && cleanRut.length > 1 ? cleanRut.slice(0, -1) : cleanRut;
@@ -768,31 +778,32 @@
           );
 
           const mapRowAConsolidado = (row, mMetrics, rowSession, rowFolio) => {
-            const pj = mMetrics.payload_json ? parseJsonSafe(mMetrics.payload_json) : null;
+            const pj = mMetrics && mMetrics.payload_json ? parseJsonSafe(mMetrics.payload_json) : null;
+            const src = (pj && typeof pj === "object") ? pj : {};
             return {
-              ...(pj && typeof pj === "object" ? pj : {}),
-              folio: rowFolio || folioNorm || null,
-              sessionId: rowSession || sessionActual || null,
-              nombre: row.evaluated_name || mMetrics.nombre || pj?.nombre || null,
-              rut: row.evaluated_rut || rutTexto || pj?.rut || null,
-              cargo: mMetrics.cargo || pj?.cargo || null,
-              perfilCargo: mMetrics.perfil_cargo || pj?.perfilCargo || null,
-              empresa: row.company_id || pj?.empresa || null,
-              correoEncargado: mMetrics.correo_encargado || pj?.correoEncargado || null,
-              dictamen: mMetrics.dictamen || mMetrics.dictamen_detalle || pj?.dictamen || null,
-              resumenEjecutivo: mMetrics.resumen_ejecutivo || pj?.resumenEjecutivo || null,
-              estado: mMetrics.estado_resumen || pj?.estado || null,
-              pctRiesgoEvaluacion: mMetrics.pct_riesgo_evaluacion ?? pj?.pctRiesgoEvaluacion ?? null,
-              indiceAptitudEvaluacion: mMetrics.indice_aptitud_evaluacion ?? pj?.indiceAptitudEvaluacion ?? null,
-              pctCobertura: mMetrics.pct_cobertura ?? pj?.pctCobertura ?? null,
-              vigenciaMeses: mMetrics.vigencia_meses ?? pj?.vigenciaMeses ?? null,
-              venceFecha: mMetrics.fecha_vencimiento || pj?.venceFecha || null,
-              sesionValidada: Boolean(mMetrics.sesion_validada || pj?.sesionValidada),
-              registroBiometricoCumplido: Boolean(mMetrics.registro_biometrico_cumplido || pj?.registroBiometricoCumplido),
-              firmaPresente: Boolean(mMetrics.firma_presente || pj?.firmaPresente || pj?.firma),
-              firma: pj?.firma || null,
-              hashIntegridad: row.integrity_hash || pj?.hashIntegridad || null,
-              modulos: Array.isArray(pj?.modulos) ? pj.modulos : []
+              ...src,
+              folio: rowFolio || src.folio || folioNorm || null,
+              sessionId: rowSession || src.sessionId || sessionActual || null,
+              nombre: row.evaluated_name || mMetrics.nombre || src.nombre || null,
+              rut: row.evaluated_rut || mMetrics.rut || src.rut || rutTexto || null,
+              cargo: mMetrics.cargo || src.cargo || null,
+              perfilCargo: mMetrics.perfil_cargo || src.perfilCargo || null,
+              empresa: row.company_id || mMetrics.empresa || src.empresa || null,
+              correoEncargado: mMetrics.correo_encargado || src.correoEncargado || null,
+              dictamen: mMetrics.dictamen || mMetrics.dictamen_detalle || src.dictamen || null,
+              resumenEjecutivo: mMetrics.resumen_ejecutivo || src.resumenEjecutivo || null,
+              estado: mMetrics.estado_resumen || src.estado || null,
+              pctRiesgoEvaluacion: mMetrics.pct_riesgo_evaluacion ?? src.pctRiesgoEvaluacion ?? null,
+              indiceAptitudEvaluacion: mMetrics.indice_aptitud_evaluacion ?? src.indiceAptitudEvaluacion ?? null,
+              pctCobertura: mMetrics.pct_cobertura ?? src.pctCobertura ?? null,
+              vigenciaMeses: mMetrics.vigencia_meses ?? src.vigenciaMeses ?? null,
+              venceFecha: mMetrics.fecha_vencimiento || src.venceFecha || null,
+              sesionValidada: Boolean(mMetrics.sesion_validada || src.sesionValidada),
+              registroBiometricoCumplido: Boolean(mMetrics.registro_biometrico_cumplido || src.registroBiometricoCumplido),
+              firmaPresente: Boolean(mMetrics.firma_presente || src.firmaPresente || src.firma),
+              firma: src.firma || null,
+              hashIntegridad: row.integrity_hash || src.hashIntegridad || null,
+              modulos: Array.isArray(src.modulos) ? src.modulos : []
             };
           };
 
@@ -1932,6 +1943,30 @@
         }
       }
 
+      let timerRenderDebounce = null;
+      let renderEnCurso = false;
+      let renderPendiente = false;
+
+      function programarRenderDebounced(delayMs = 120) {
+        clearTimeout(timerRenderDebounce);
+        timerRenderDebounce = setTimeout(async () => {
+          if (renderEnCurso) {
+            renderPendiente = true;
+            return;
+          }
+          renderEnCurso = true;
+          try {
+            await renderizarInforme(false);
+          } finally {
+            renderEnCurso = false;
+            if (renderPendiente) {
+              renderPendiente = false;
+              programarRenderDebounced(80);
+            }
+          }
+        }, delayMs);
+      }
+
       const inpHdvInformeArchivo = document.getElementById("inpHdvInformeArchivo");
       inpHdvInformeArchivo.addEventListener("change", async (e) => {
         const rawFiles = Array.from(e.target.files || []);
@@ -1972,12 +2007,17 @@
       btnRefrescarInforme.addEventListener("click", async () => {
         const textoPrevio = btnRefrescarInforme.textContent;
         btnRefrescarInforme.disabled = true; btnRefrescarInforme.textContent = "↻ Actualizando...";
-        await renderizarInforme(true);
+        renderEnCurso = true;
+        try {
+          await renderizarInforme(true);
+        } finally {
+          renderEnCurso = false;
+        }
         btnRefrescarInforme.disabled = false; btnRefrescarInforme.textContent = textoPrevio;
       });
 
-      window.addEventListener("storage", () => renderizarInforme(false));
-      window.addEventListener("pageshow", () => renderizarInforme(false));
+      window.addEventListener("storage", () => programarRenderDebounced(140));
+      window.addEventListener("pageshow", () => programarRenderDebounced(60));
 
       const btnVolverMenu = document.getElementById("btnVolverMenu");
       btnVolverMenu.addEventListener("click", () => {
@@ -2007,7 +2047,12 @@
         window.print();
       });
 
-      await renderizarInforme(false);
+      renderEnCurso = true;
+      try {
+        await renderizarInforme(false);
+      } finally {
+        renderEnCurso = false;
+      }
     })();
   </script>
 </body>

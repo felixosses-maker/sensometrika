@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SENSOMETRIKA | Validación de Informe y Código QR</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="/supabase-telemetry.js" defer></script>
@@ -313,6 +313,8 @@
       const SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
       const SUPABASE_ANON_KEY = "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711";
 
+      let cachedSupabaseClient = null;
+
       const bannerEl = document.getElementById("bannerEstado");
       const tituloEl = document.getElementById("lblEstadoTitulo");
       const descEl = document.getElementById("lblEstadoDesc");
@@ -327,6 +329,18 @@
       const btnCamara = document.getElementById("btnCamara");
       const inpQrImagen = document.getElementById("inpQrImagen");
       const videoQr = document.getElementById("videoQr");
+
+      function obtenerSupabaseClient() {
+        if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
+          return window.SmkSupabaseTelemetry.client;
+        }
+        if (cachedSupabaseClient) return cachedSupabaseClient;
+        if (window.supabase && typeof window.supabase.createClient === "function") {
+          cachedSupabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+          return cachedSupabaseClient;
+        }
+        return null;
+      }
 
       function parseJsonSafe(raw) {
         if (!raw) return null;
@@ -440,12 +454,12 @@
       }
 
       async function leerDesdeSupabase({ folio, session, rut }, diagLog) {
-        if (!window.supabase || typeof window.supabase.createClient !== "function") {
+        const client = obtenerSupabaseClient();
+        if (!client) {
           diagLog.push("Supabase SDK: no disponible");
           return null;
         }
         try {
-          const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
           const folioNorm = String(folio || "").trim().toUpperCase();
           const rutClean = limpiarRutLocal(rut);
           const sesNorm = normalizarSessionLocal(session, rutClean);
@@ -480,11 +494,27 @@
             }
           }
 
-          const { data: evRows, error: evErr } = await client
+          let query = client
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
             .limit(250);
+
+          if (rutClean && !folioNorm && !sesNorm) {
+            query = query.eq("evaluated_rut", rut.trim());
+          }
+
+          let { data: evRows, error: evErr } = await query;
+
+          if (!evErr && (!Array.isArray(evRows) || evRows.length === 0) && rutClean && !folioNorm && !sesNorm) {
+            const fallback = await client
+              .from("evaluaciones_pro_b2b")
+              .select("*")
+              .order("id", { ascending: false })
+              .limit(250);
+            evRows = fallback.data;
+            evErr = fallback.error;
+          }
 
           if (evErr) {
             diagLog.push(`evaluaciones_pro_b2b: ${evErr.code || ""} ${evErr.message}`);

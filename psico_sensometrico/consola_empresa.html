@@ -884,6 +884,7 @@
 
   <script>
     (function () {
+      const BTN_EMITIR_TEXTO = "✉ Generar Enlace Único y Enviar por Correo (sensometrika.com)";
       const urlParams = new URLSearchParams(window.location.search);
       const ENDPOINT_CORREO = "/api/enviar-correo";
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
@@ -1126,14 +1127,26 @@
           resumenEjecutivo: remoto.resumenEjecutivo || "",
           modulosCompletados: Array.from(remoto.modulosSet || []),
           metrics: metricsConsolidado,
-          origen: "SUPABASE_REMOTO",
-          sincronizadoEn: new Date().toISOString()
+          origen: "SUPABASE_REMOTO"
         };
         try {
-          localStorage.setItem(`smk_psico_informe_${folio}`, JSON.stringify(snapshot));
-          const actualUltimo = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
-          if (!actualUltimo || sesionCoincide(actualUltimo.sessionId || actualUltimo.session, item.sessionId, limpiarRut(item.rut))) {
-            localStorage.setItem("smk_psico_ultimo_informe", JSON.stringify(snapshot));
+          const claveFolio = `smk_psico_informe_${folio}`;
+          const prevFolio = localStorage.getItem(claveFolio);
+          const payloadFolio = JSON.stringify(Object.assign({}, snapshot, { sincronizadoEn: new Date().toISOString() }));
+          const prevObj = parseSafe(prevFolio, null);
+          const cambioRelevante = !prevObj ||
+            prevObj.folio !== snapshot.folio ||
+            prevObj.estado !== snapshot.estado ||
+            prevObj.aptitudPct !== snapshot.aptitudPct ||
+            prevObj.riesgoPct !== snapshot.riesgoPct ||
+            prevObj.coberturaPct !== snapshot.coberturaPct;
+
+          if (cambioRelevante) {
+            localStorage.setItem(claveFolio, payloadFolio);
+            const actualUltimo = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
+            if (!actualUltimo || sesionCoincide(actualUltimo.sessionId || actualUltimo.session, item.sessionId, limpiarRut(item.rut))) {
+              localStorage.setItem("smk_psico_ultimo_informe", payloadFolio);
+            }
           }
         } catch (_e) {}
       }
@@ -1634,17 +1647,7 @@
         const infLocal = buscarInformeLocalPorSesion(item.sessionId, (det && det.folio) || item.ultimoFolio, limpiarRut(item.rut));
         const folio = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || item.token;
         const params = new URLSearchParams({
-          folio: folio,
-          session: item.sessionId,
-          rut: item.rut,
-          nombre: item.nombre,
-          cargo: item.cargo,
-          empresa: empresaDataPsico.empresa,
-          rutEmpresa: item.rutEmpresa || empresaDataPsico.rutEmpresa || "",
-          codigoCompra: item.codigoCompra || "",
-          correo_apr: empresaDataPsico.correoApr || "",
-          estado: limpiarDictamenTexto((det && det.dictamen) || (infLocal && infLocal.estado) || "APROBADO"),
-          vigenciaDias: String((infLocal && infLocal.vigenciaDias) || 365)
+          folio: folio
         });
         return `${base}validar.html?${params.toString()}`;
       }
@@ -1972,15 +1975,25 @@
         }
       }
 
+      function claveDeduplicacionItem(item) {
+        const cRut = limpiarRut(item && item.rut);
+        const sesNorm = normalizarClaveSesion(item && item.sessionId, cRut);
+        if (sesNorm) return `SES:${sesNorm}`;
+        const tok = String((item && item.token) || "").trim();
+        if (tok) return `TOK:${tok}`;
+        return `ID:${item && item.id ? item.id : ""}`;
+      }
+
       function fusionarNominaRemotaConLocal(filasRemotas) {
         const compraDefault = (empresaDataPsico.comprasLotes && empresaDataPsico.comprasLotes[0] && empresaDataPsico.comprasLotes[0].codigoCompra) || "";
         const mapaPorClave = new Map();
 
         (Array.isArray(nominaPsico) ? nominaPsico : []).forEach(function (item) {
           if (!item || typeof item !== "object") return;
-          const key = String(item.token || item.sessionId || `${limpiarRut(item.rut)}_${item.id || ""}`).trim();
+          const key = claveDeduplicacionItem(item);
           if (!key) return;
-          mapaPorClave.set(key, Object.assign({}, item));
+          const prev = mapaPorClave.get(key);
+          mapaPorClave.set(key, prev ? Object.assign({}, prev, item) : Object.assign({}, item));
         });
 
         const filasValidas = Array.isArray(filasRemotas) ? filasRemotas : [];
@@ -2000,7 +2013,7 @@
           const cRut = limpiarRut(rutRaw);
           const token = String(m.token_trabajador || m.token || "").trim() || (cRut ? `SMK-PS-${cRut.slice(0, 6)}-${f.id || "REM"}` : `REM-${f.id}`);
           const sessionId = String(m.session_trabajador || m.sessionId || m.session_id || "").trim() || `SESION_PSICO_${cRut || "REM"}_${f.id || Date.now()}`;
-          const key = token || sessionId;
+          const key = claveDeduplicacionItem({ rut: rutRaw, sessionId: sessionId, token: token });
 
           const fechaObj = f.created_at ? new Date(f.created_at) : new Date();
           const fechaIso = Number.isNaN(fechaObj.getTime()) ? new Date().toISOString() : fechaObj.toISOString();
@@ -2040,8 +2053,6 @@
           mapaPorClave.set(key, combinado);
         });
 
-        // Respaldo multi-dispositivo: incluir sesiones con informe/evaluación en Supabase
-        // aunque no exista fila previa de PSICO_ENLACE_TRABAJADOR_EMITIDO
         const sesionesYaCubiertas = new Set();
         mapaPorClave.forEach(function (item) {
           if (item.sessionId) sesionesYaCubiertas.add(normalizarClaveSesion(item.sessionId, limpiarRut(item.rut)));
@@ -2081,7 +2092,7 @@
             : fechaObj.toLocaleDateString("es-CL") + ", " + fechaObj.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
           const token = String(m.token_trabajador || m.token || m.folio || `INF-${cRut || f.id}`).trim();
 
-          mapaPorClave.set(token || sesNorm, {
+          mapaPorClave.set(`SES:${sesNorm}`, {
             id: fechaObj.getTime() || Date.now(),
             nombre: String(m.trabajador_nombre || f.evaluated_name || "Trabajador").trim(),
             rut: formatearRutChileno(rutRaw) || String(rutRaw || "").trim(),
@@ -2122,13 +2133,29 @@
         }
 
         try {
-          const resp = await sb
+          let query = sb
             .from("evaluaciones_pro_b2b")
             .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
             .order("id", { ascending: false })
             .limit(600);
 
-          const filas = resp && resp.data;
+          const empresaFiltro = String(empresaDataPsico.empresa || "").trim();
+          if (empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA") {
+            query = query.eq("company_id", empresaFiltro);
+          }
+
+          let resp = await query;
+          let filas = resp && resp.data;
+
+          if ((resp && resp.error) || !Array.isArray(filas) || filas.length === 0) {
+            resp = await sb
+              .from("evaluaciones_pro_b2b")
+              .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
+              .order("id", { ascending: false })
+              .limit(600);
+            filas = resp && resp.data;
+          }
+
           if ((resp && resp.error) || !Array.isArray(filas)) {
             actualizarIndicadorLive("local", "● En Vivo · Modo Local");
             return;
@@ -2771,91 +2798,96 @@
         btn.disabled = true;
         btn.textContent = "⏳ Generando enlace y enviando correo...";
 
-        const cRut = limpiarRut(rut);
-        const tokenData = ConsolaPsicoTokenEngine.prepararTokenNuevo(cRut);
-        const codCompraAsignado = loteActivo
-          ? loteActivo.codigoCompra
-          : ((empresaDataPsico.comprasLotes && empresaDataPsico.comprasLotes[0] && empresaDataPsico.comprasLotes[0].codigoCompra) || empresaDataPsico.codigo || "COMPRA_PSICO");
-
-        const ahora = new Date();
-        const fechaStr = ahora.toLocaleDateString("es-CL") + ", " + ahora.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
-
-        const item = {
-          id: ahora.getTime(),
-          nombre: nombre,
-          rut: rut,
-          correo: correo,
-          fono: fono,
-          cargo: cargo,
-          empresa: empresaDataPsico.empresa || "",
-          rutEmpresa: empresaDataPsico.rutEmpresa || "",
-          codigoCompra: codCompraAsignado,
-          token: tokenData.token,
-          sessionId: tokenData.sessionId,
-          fechaEnvio: fechaStr,
-          fechaEnvioIso: ahora.toISOString(),
-          estado: "RECIBIDO",
-          informeListo: false,
-          correoEstado: "PENDIENTE",
-          correoRef: ""
-        };
-
-        item.urlAcceso = construirLinkTrabajadorPsico(item);
-
-        let correoEnviado = false;
-        let motivoError = "";
         try {
-          const refId = await despacharCorreoTrabajadorPsico(item);
-          correoEnviado = true;
-          item.correoEstado = "ENVIADO";
-          item.correoRef = refId;
+          const cRut = limpiarRut(rut);
+          const tokenData = ConsolaPsicoTokenEngine.prepararTokenNuevo(cRut);
+          const codCompraAsignado = loteActivo
+            ? loteActivo.codigoCompra
+            : ((empresaDataPsico.comprasLotes && empresaDataPsico.comprasLotes[0] && empresaDataPsico.comprasLotes[0].codigoCompra) || empresaDataPsico.codigo || "COMPRA_PSICO");
+
+          const ahora = new Date();
+          const fechaStr = ahora.toLocaleDateString("es-CL") + ", " + ahora.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+
+          const item = {
+            id: ahora.getTime(),
+            nombre: nombre,
+            rut: rut,
+            correo: correo,
+            fono: fono,
+            cargo: cargo,
+            empresa: empresaDataPsico.empresa || "",
+            rutEmpresa: empresaDataPsico.rutEmpresa || "",
+            codigoCompra: codCompraAsignado,
+            token: tokenData.token,
+            sessionId: tokenData.sessionId,
+            fechaEnvio: fechaStr,
+            fechaEnvioIso: ahora.toISOString(),
+            estado: "RECIBIDO",
+            informeListo: false,
+            correoEstado: "PENDIENTE",
+            correoRef: ""
+          };
+
+          item.urlAcceso = construirLinkTrabajadorPsico(item);
+
+          let correoEnviado = false;
+          let motivoError = "";
+          try {
+            const refId = await despacharCorreoTrabajadorPsico(item);
+            correoEnviado = true;
+            item.correoEstado = "ENVIADO";
+            item.correoRef = refId;
+          } catch (err) {
+            motivoError = err && err.name === "AbortError"
+              ? "Tiempo de espera agotado (10s)"
+              : (err && err.message ? err.message : "Servicio de correo no disponible");
+            item.correoEstado = "REINTENTAR";
+          }
+
+          nominaPsico.unshift(item);
+          guardarNominaPsico();
+          actualizarPanelEnlacesRapidosPsico(item);
+          renderizarTodoPsico(true);
+
+          if (correoEnviado) {
+            document.getElementById("inTrabajadorNombre").value = "";
+            document.getElementById("inTrabajadorRut").value = "";
+            document.getElementById("inTrabajadorCorreo").value = "";
+            document.getElementById("inTrabajadorFono").value = "";
+            mostrarAlertaPsico(
+              `Enlace generado bajo código <strong>${escaparHtml(codCompraAsignado)}</strong> y correo enviado desde <strong>notificaciones@sensometrika.com</strong> a <strong>${escaparHtml(correo)}</strong>.`,
+              "ok"
+            );
+          } else {
+            mostrarAlertaPsico(
+              `Enlace generado para <strong>${escaparHtml(nombre)}</strong> (código <strong>${escaparHtml(codCompraAsignado)}</strong>), pero el correo automático quedó en reintento (${escaparHtml(motivoError)}). Puedes usar <strong>✉ Correo</strong>, <strong>Mailto</strong> o <strong>📋 Copiar</strong>.`,
+              "warn"
+            );
+          }
+
+          await enviarTelemetriaSupabase("PSICO_ENLACE_TRABAJADOR_EMITIDO", {
+            trabajador_nombre: nombre,
+            trabajador_rut: rut,
+            trabajador_correo: correo,
+            telefono: fono,
+            cargo: cargo,
+            empresa: empresaDataPsico.empresa || "",
+            codigo_compra: codCompraAsignado,
+            token_trabajador: tokenData.token,
+            session_trabajador: tokenData.sessionId,
+            session_id: tokenData.sessionId,
+            correo_enviado: correoEnviado,
+            correo_error: motivoError || null,
+            cupos_emitidos: obtenerNominaEmpresaPsico().length,
+            cupos_disponibles: Math.max(0, (empresaDataPsico.cuposTotal || 0) - obtenerNominaEmpresaPsico().length)
+          }, true);
         } catch (err) {
-          motivoError = err && err.name === "AbortError"
-            ? "Tiempo de espera agotado (10s)"
-            : (err && err.message ? err.message : "Servicio de correo no disponible");
-          item.correoEstado = "REINTENTAR";
+          const msg = err && err.message ? err.message : "Error inesperado al emitir el enlace.";
+          mostrarAlertaPsico(`No se pudo completar la emisión: <strong>${escaparHtml(msg)}</strong>.`, "err");
+        } finally {
+          btn.textContent = BTN_EMITIR_TEXTO;
+          actualizarHintCargoSeleccionado();
         }
-
-        nominaPsico.unshift(item);
-        guardarNominaPsico();
-        actualizarPanelEnlacesRapidosPsico(item);
-        renderizarTodoPsico(true);
-
-        if (correoEnviado) {
-          document.getElementById("inTrabajadorNombre").value = "";
-          document.getElementById("inTrabajadorRut").value = "";
-          document.getElementById("inTrabajadorCorreo").value = "";
-          document.getElementById("inTrabajadorFono").value = "";
-          mostrarAlertaPsico(
-            `Enlace generado bajo código <strong>${escaparHtml(codCompraAsignado)}</strong> y correo enviado desde <strong>notificaciones@sensometrika.com</strong> a <strong>${escaparHtml(correo)}</strong>.`,
-            "ok"
-          );
-        } else {
-          mostrarAlertaPsico(
-            `Enlace generado para <strong>${escaparHtml(nombre)}</strong> (código <strong>${escaparHtml(codCompraAsignado)}</strong>), pero el correo automático quedó en reintento (${escaparHtml(motivoError)}). Puedes usar <strong>✉ Correo</strong>, <strong>Mailto</strong> o <strong>📋 Copiar</strong>.`,
-            "warn"
-          );
-        }
-
-        await enviarTelemetriaSupabase("PSICO_ENLACE_TRABAJADOR_EMITIDO", {
-          trabajador_nombre: nombre,
-          trabajador_rut: rut,
-          trabajador_correo: correo,
-          telefono: fono,
-          cargo: cargo,
-          empresa: empresaDataPsico.empresa || "",
-          codigo_compra: codCompraAsignado,
-          token_trabajador: tokenData.token,
-          session_trabajador: tokenData.sessionId,
-          session_id: tokenData.sessionId,
-          correo_enviado: correoEnviado,
-          correo_error: motivoError || null,
-          cupos_emitidos: obtenerNominaEmpresaPsico().length,
-          cupos_disponibles: Math.max(0, (empresaDataPsico.cuposTotal || 0) - obtenerNominaEmpresaPsico().length)
-        }, true);
-
-        btn.textContent = "✉ Generar Enlace Único y Enviar por Correo (sensometrika.com)";
-        actualizarHintCargoSeleccionado();
       }
 
       async function sincronizarTiempoRealPsico(forzarRender) {
