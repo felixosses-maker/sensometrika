@@ -1393,6 +1393,7 @@
           const baseNum = Math.abs(Array.from(`${cleanRut}|${sessionId}`).reduce((acc, ch) => ((acc << 5) - acc) + ch.charCodeAt(0), 0)) % 900000 + 100000;
           folio = `SMK-${baseNum}`;
         }
+        folio = String(folio).trim().toUpperCase();
         localStorage.setItem(folioKey, folio);
 
         const ahoraDate = new Date();
@@ -1945,25 +1946,29 @@
 
       let timerRenderDebounce = null;
       let renderEnCurso = false;
-      let renderPendiente = false;
+      let renderPendienteForzar = false;
+
+      async function ejecutarRenderSeguro(forzarRemoto = false) {
+        if (renderEnCurso) {
+          renderPendienteForzar = renderPendienteForzar || Boolean(forzarRemoto);
+          return;
+        }
+        renderEnCurso = true;
+        try {
+          await renderizarInforme(Boolean(forzarRemoto));
+        } finally {
+          renderEnCurso = false;
+          if (renderPendienteForzar) {
+            renderPendienteForzar = false;
+            await ejecutarRenderSeguro(true);
+          }
+        }
+      }
 
       function programarRenderDebounced(delayMs = 120) {
         clearTimeout(timerRenderDebounce);
-        timerRenderDebounce = setTimeout(async () => {
-          if (renderEnCurso) {
-            renderPendiente = true;
-            return;
-          }
-          renderEnCurso = true;
-          try {
-            await renderizarInforme(false);
-          } finally {
-            renderEnCurso = false;
-            if (renderPendiente) {
-              renderPendiente = false;
-              programarRenderDebounced(80);
-            }
-          }
+        timerRenderDebounce = setTimeout(() => {
+          ejecutarRenderSeguro(false);
         }, delayMs);
       }
 
@@ -2007,12 +2012,7 @@
       btnRefrescarInforme.addEventListener("click", async () => {
         const textoPrevio = btnRefrescarInforme.textContent;
         btnRefrescarInforme.disabled = true; btnRefrescarInforme.textContent = "↻ Actualizando...";
-        renderEnCurso = true;
-        try {
-          await renderizarInforme(true);
-        } finally {
-          renderEnCurso = false;
-        }
+        await ejecutarRenderSeguro(true);
         btnRefrescarInforme.disabled = false; btnRefrescarInforme.textContent = textoPrevio;
       });
 
@@ -2047,12 +2047,7 @@
         window.print();
       });
 
-      renderEnCurso = true;
-      try {
-        await renderizarInforme(false);
-      } finally {
-        renderEnCurso = false;
-      }
+      await ejecutarRenderSeguro(false);
     })();
   </script>
 </body>
