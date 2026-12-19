@@ -1040,8 +1040,92 @@
         }
       }
 
+      // Caché indexada de localStorage para refresco instantáneo sin O(N) completo en cada render
+      const CacheStoragePsico = {
+        stamp: "",
+        porSesion: new Map(),
+        porFolio: new Map(),
+        modulosPorSesion: new Map(),
+        cerradas: new Set(),
+        verificadas: new Set(),
+        ultimoInforme: null,
+        informesEmpresa: [],
+        construirFirma: function () {
+          let totalKeys = 0;
+          let sumLen = 0;
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (!k) continue;
+            if (
+              k.indexOf("smk_psico_") === 0 ||
+              k.indexOf("smk_psicosensometrico_") === 0 ||
+              k.indexOf("sensometrika_psico_") === 0 ||
+              k.indexOf("sensometrika_firma_") === 0 ||
+              k.indexOf("sensometrika_biometria_ok_") === 0
+            ) {
+              totalKeys++;
+              const v = localStorage.getItem(k);
+              sumLen += v ? v.length : 0;
+            }
+          }
+          return `${totalKeys}:${sumLen}`;
+        },
+        refrescarSiCambio: function () {
+          const firma = this.construirFirma();
+          if (firma === this.stamp) return;
+          this.stamp = firma;
+          this.porSesion.clear();
+          this.porFolio.clear();
+          this.modulosPorSesion.clear();
+          this.cerradas.clear();
+          this.verificadas.clear();
+          this.ultimoInforme = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
+          const listaInf = parseSafe(localStorage.getItem("smk_psico_informes_empresa"), []);
+          this.informesEmpresa = Array.isArray(listaInf) ? listaInf : [];
+
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (!k) continue;
+
+            if (k.indexOf("smk_psico_informe_") === 0) {
+              const obj = parseSafe(localStorage.getItem(k), null);
+              if (!obj) continue;
+              const folio = String(obj.folio || k.slice("smk_psico_informe_".length)).trim();
+              if (folio) this.porFolio.set(folio, obj);
+              const sid = String(obj.sessionId || obj.session || "").trim();
+              if (sid) {
+                const sidNorm = normalizarClaveSesion(sid, limpiarRut(obj.rut));
+                this.porSesion.set(sid, obj);
+                if (sidNorm) this.porSesion.set(sidNorm, obj);
+              }
+            }
+
+            if (
+              k.endsWith("_cerrada") ||
+              k.endsWith("_post_informe") ||
+              k.endsWith("_sesion_cerrada")
+            ) {
+              if (localStorage.getItem(k) === "true") this.cerradas.add(k);
+            }
+
+            if (
+              k.endsWith("_verificado") ||
+              k.indexOf("sensometrika_psico_foto_") === 0 ||
+              k.indexOf("sensometrika_psico_firma_") === 0 ||
+              k.indexOf("sensometrika_firma_") === 0 ||
+              k.indexOf("sensometrika_biometria_ok_") === 0
+            ) {
+              const val = localStorage.getItem(k);
+              if (val && val !== "false") this.verificadas.add(k);
+            }
+          }
+        }
+      };
+
       function buscarInformeLocalPorSesion(sId, folioCand, cRut) {
+        CacheStoragePsico.refrescarSiCambio();
         const sidLimpio = String(sId || "").trim();
+
         if (SyncCore && typeof SyncCore.leerInformeCanonico === "function") {
           const canon = SyncCore.leerInformeCanonico({ sessionId: sidLimpio, folio: folioCand, rut: cRut });
           if (canon) {
@@ -1052,7 +1136,7 @@
           }
         }
 
-        const ultimoInf = parseSafe(localStorage.getItem("smk_psico_ultimo_informe"), null);
+        const ultimoInf = CacheStoragePsico.ultimoInforme;
         if (ultimoInf) {
           const sidUlt = String(ultimoInf.sessionId || ultimoInf.session || "").trim();
           const matchPorSesion = Boolean(sidLimpio && sidUlt && sesionCoincide(sidUlt, sidLimpio, cRut));
@@ -1062,26 +1146,18 @@
           }
         }
 
-        if (folioCand) {
-          const porFolio = parseSafe(localStorage.getItem(`smk_psico_informe_${folioCand}`), null);
-          if (porFolio) {
-            const sidFolio = String(porFolio.sessionId || porFolio.session || "").trim();
-            if (!sidLimpio || (sidFolio && sesionCoincide(sidFolio, sidLimpio, cRut))) {
-              return porFolio;
-            }
+        if (folioCand && CacheStoragePsico.porFolio.has(folioCand)) {
+          const porFolio = CacheStoragePsico.porFolio.get(folioCand);
+          const sidFolio = String(porFolio.sessionId || porFolio.session || "").trim();
+          if (!sidLimpio || (sidFolio && sesionCoincide(sidFolio, sidLimpio, cRut))) {
+            return porFolio;
           }
         }
 
         if (sidLimpio) {
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i);
-            if (!k || k.indexOf("smk_psico_informe_") !== 0) continue;
-            const obj = parseSafe(localStorage.getItem(k), null);
-            if (!obj) continue;
-            if (sesionCoincide(obj.sessionId || obj.session, sidLimpio, cRut)) {
-              return obj;
-            }
-          }
+          const sidNorm = normalizarClaveSesion(sidLimpio, cRut);
+          if (CacheStoragePsico.porSesion.has(sidLimpio)) return CacheStoragePsico.porSesion.get(sidLimpio);
+          if (sidNorm && CacheStoragePsico.porSesion.has(sidNorm)) return CacheStoragePsico.porSesion.get(sidNorm);
         }
         return null;
       }
@@ -1147,6 +1223,7 @@
             if (!actualUltimo || sesionCoincide(actualUltimo.sessionId || actualUltimo.session, item.sessionId, limpiarRut(item.rut))) {
               localStorage.setItem("smk_psico_ultimo_informe", payloadFolio);
             }
+            CacheStoragePsico.stamp = "";
           }
         } catch (_e) {}
       }
@@ -1188,6 +1265,7 @@
               localStorage.removeItem(clave);
             }
           });
+          CacheStoragePsico.stamp = "";
         }
 
         function prepararTokenNuevo(rutLimpio) {
@@ -1209,6 +1287,7 @@
           localStorage.setItem(`smk_psico_ultimo_eval_${rutLimpio}`, token);
           localStorage.setItem(`sensometrika_psico_active_session_${rutLimpio}`, sessionId);
           localStorage.setItem(`sensometrika_active_session_${rutLimpio}`, sessionId);
+          CacheStoragePsico.stamp = "";
 
           return { token: token, sessionId: sessionId };
         }
@@ -1425,6 +1504,7 @@
       let timerRealtimeDebounce = null;
       let ultimoSnapshotRender = "";
       let sincronizandoEnCurso = false;
+      let syncPendiente = false;
       const reenviosEnCurso = new Set();
 
       const linkComprarMas = document.getElementById("btnComprarMasPsico");
@@ -1444,12 +1524,14 @@
 
       function perteneceAEmpresaActualPsico(reg) {
         if (!reg) return false;
-        if (!rutEmpresaLimpio) return true;
         const rutRegEmp = limpiarRut((reg && (reg.rutEmpresa || reg.rut_empresa)) || "");
-        if (rutRegEmp) return rutRegEmp === rutEmpresaLimpio;
         const empFilaNorm = String((reg && (reg.empresa || reg.company_id)) || "").trim().toLowerCase();
         const empresaActualNorm = String(empresaDataPsico.empresa || "").trim().toLowerCase();
-        if (empresaActualNorm && empFilaNorm) return empFilaNorm === empresaActualNorm;
+
+        if (rutEmpresaLimpio && rutRegEmp) return rutRegEmp === rutEmpresaLimpio;
+        if (empresaActualNorm && empresaActualNorm !== "sensometrika" && empFilaNorm) {
+          return empFilaNorm === empresaActualNorm;
+        }
         return true;
       }
 
@@ -1646,9 +1728,7 @@
         const base = obtenerBaseUrlCarpeta();
         const infLocal = buscarInformeLocalPorSesion(item.sessionId, (det && det.folio) || item.ultimoFolio, limpiarRut(item.rut));
         const folio = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || item.token;
-        const params = new URLSearchParams({
-          folio: folio
-        });
+        const params = new URLSearchParams({ folio: folio });
         return `${base}validar.html?${params.toString()}`;
       }
 
@@ -1699,6 +1779,7 @@
       }
 
       function obtenerDetalleProgresoTrabajadorPsico(item) {
+        CacheStoragePsico.refrescarSiCambio();
         const cRut = limpiarRut(item.rut);
         const sId = String(item.sessionId || "").trim();
         const sNorm = normalizarClaveSesion(sId, cRut);
@@ -1759,7 +1840,7 @@
           (sId && sesionCoincide(infLocalRaw.sessionId || infLocalRaw.session, sId, cRut))
         ) ? infLocalRaw : null;
 
-        const infLista = parseSafe(localStorage.getItem("smk_psico_informes_empresa"), []);
+        const infLista = CacheStoragePsico.informesEmpresa;
         const infRegLista = (variantesSesion.length > 0 && Array.isArray(infLista))
           ? infLista.find(function (x) {
               const sidX = String((x && (x.sessionId || x.session)) || "").trim();
@@ -1804,10 +1885,10 @@
 
         const sesionCerrada = Boolean(
           variantesSesion.some(function (sk) {
-            return localStorage.getItem(`smk_psico_${sk}_cerrada`) === "true" ||
-              (cRut && localStorage.getItem(`smk_psico_${cRut}_${sk}_cerrada`) === "true") ||
-              (cRut && localStorage.getItem(`smk_psicosensometrico_${cRut}_${sk}_post_informe`) === "true") ||
-              (cRut && localStorage.getItem(`smk_psicosensometrico_${cRut}_${sk}_sesion_cerrada`) === "true");
+            return CacheStoragePsico.cerradas.has(`smk_psico_${sk}_cerrada`) ||
+              (cRut && CacheStoragePsico.cerradas.has(`smk_psico_${cRut}_${sk}_cerrada`)) ||
+              (cRut && CacheStoragePsico.cerradas.has(`smk_psicosensometrico_${cRut}_${sk}_post_informe`)) ||
+              (cRut && CacheStoragePsico.cerradas.has(`smk_psicosensometrico_${cRut}_${sk}_sesion_cerrada`));
           }) ||
           (remoto && remoto.sesionCerrada)
         );
@@ -1825,11 +1906,11 @@
 
         const verificado = Boolean(
           variantesSesion.some(function (sk) {
-            return (cRut && localStorage.getItem(`smk_psico_${cRut}_${sk}_verificado`) === "true") ||
-              (cRut && localStorage.getItem(`sensometrika_psico_foto_${cRut}_${sk}`)) ||
-              (cRut && localStorage.getItem(`sensometrika_psico_firma_${cRut}_${sk}`)) ||
-              (cRut && localStorage.getItem(`sensometrika_firma_${cRut}_${sk}`)) ||
-              (cRut && localStorage.getItem(`sensometrika_biometria_ok_${cRut}_${sk}`) === "true");
+            return (cRut && CacheStoragePsico.verificadas.has(`smk_psico_${cRut}_${sk}_verificado`)) ||
+              (cRut && CacheStoragePsico.verificadas.has(`sensometrika_psico_foto_${cRut}_${sk}`)) ||
+              (cRut && CacheStoragePsico.verificadas.has(`sensometrika_psico_firma_${cRut}_${sk}`)) ||
+              (cRut && CacheStoragePsico.verificadas.has(`sensometrika_firma_${cRut}_${sk}`)) ||
+              (cRut && CacheStoragePsico.verificadas.has(`sensometrika_biometria_ok_${cRut}_${sk}`));
           }) ||
           (remoto && remoto.verificadoRemoto)
         );
@@ -1946,7 +2027,7 @@
       }
 
       async function esperarClienteSupabase(maxIntentos) {
-        const intentos = maxIntentos || 8;
+        const intentos = maxIntentos || 12;
         for (let i = 0; i < intentos; i++) {
           if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
             return window.SmkSupabaseTelemetry.client;
@@ -1958,7 +2039,7 @@
               window.SUPABASE_ANON_KEY || "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711"
             );
           }
-          await new Promise(function (r) { setTimeout(r, 120); });
+          await new Promise(function (r) { setTimeout(r, 150); });
         }
         return null;
       }
@@ -1988,7 +2069,10 @@
         const compraDefault = (empresaDataPsico.comprasLotes && empresaDataPsico.comprasLotes[0] && empresaDataPsico.comprasLotes[0].codigoCompra) || "";
         const mapaPorClave = new Map();
 
-        (Array.isArray(nominaPsico) ? nominaPsico : []).forEach(function (item) {
+        const discoActual = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
+        const baseLocal = Array.isArray(discoActual) ? discoActual : (Array.isArray(nominaPsico) ? nominaPsico : []);
+
+        baseLocal.forEach(function (item) {
           if (!item || typeof item !== "object") return;
           const key = claveDeduplicacionItem(item);
           if (!key) return;
@@ -2006,7 +2090,7 @@
           const empFila = String(f.company_id || m.empresa || "").trim().toLowerCase();
 
           if (rutEmpresaLimpio && rutEmpFila && rutEmpFila !== rutEmpresaLimpio) return;
-          if (rutEmpresaLimpio && !rutEmpFila && empActual && empFila && empFila !== empActual) return;
+          if (rutEmpresaLimpio && !rutEmpFila && empActual && empActual !== "sensometrika" && empFila && empFila !== empActual) return;
 
           const rutRaw = m.trabajador_rut || f.evaluated_rut || "";
           const rutFormateado = formatearRutChileno(rutRaw) || String(rutRaw || "").trim();
@@ -2066,7 +2150,7 @@
           const rutEmpFila = limpiarRut(m.rut_empresa || m.rutEmpresa || m.empresa_rut || "");
           const empFila = String(f.company_id || m.empresa || "").trim().toLowerCase();
           if (rutEmpresaLimpio && rutEmpFila && rutEmpFila !== rutEmpresaLimpio) return;
-          if (rutEmpresaLimpio && !rutEmpFila && empActual && empFila && empFila !== empActual) return;
+          if (rutEmpresaLimpio && !rutEmpFila && empActual && empActual !== "sensometrika" && empFila && empFila !== empActual) return;
 
           const rutRaw = m.trabajador_rut || f.evaluated_rut || "";
           const cRut = limpiarRut(rutRaw);
@@ -2126,28 +2210,30 @@
       }
 
       async function hidratarResultadosTiempoRealDesdeSupabasePsico() {
-        const sb = await esperarClienteSupabase(5);
+        const sb = await esperarClienteSupabase(6);
         if (!sb) {
           actualizarIndicadorLive("local", "● En Vivo · Modo Local");
           return;
         }
 
         try {
+          const empresaFiltro = String(empresaDataPsico.empresa || "").trim();
+          const usarFiltroEmpresa = Boolean(empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA");
+
           let query = sb
             .from("evaluaciones_pro_b2b")
             .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
             .order("id", { ascending: false })
             .limit(600);
 
-          const empresaFiltro = String(empresaDataPsico.empresa || "").trim();
-          if (empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA") {
+          if (usarFiltroEmpresa) {
             query = query.eq("company_id", empresaFiltro);
           }
 
           let resp = await query;
           let filas = resp && resp.data;
 
-          if ((resp && resp.error) || !Array.isArray(filas) || filas.length === 0) {
+          if (resp && resp.error && usarFiltroEmpresa) {
             resp = await sb
               .from("evaluaciones_pro_b2b")
               .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
@@ -2303,7 +2389,7 @@
 
       async function suscribirRealtimeSupabasePsico() {
         if (canalRealtime) return;
-        const sb = await esperarClienteSupabase(6);
+        const sb = await esperarClienteSupabase(8);
         if (!sb || typeof sb.channel !== "function") return;
         clienteRealtime = sb;
 
@@ -2317,7 +2403,7 @@
                 if (timerRealtimeDebounce) clearTimeout(timerRealtimeDebounce);
                 timerRealtimeDebounce = setTimeout(function () {
                   sincronizarTiempoRealPsico(true);
-                }, 300);
+                }, 250);
               }
             )
             .subscribe(function (status) {
@@ -2891,14 +2977,22 @@
       }
 
       async function sincronizarTiempoRealPsico(forzarRender) {
-        if (sincronizandoEnCurso) return;
+        if (sincronizandoEnCurso) {
+          syncPendiente = syncPendiente || Boolean(forzarRender);
+          return;
+        }
         sincronizandoEnCurso = true;
         try {
-          nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
+          CacheStoragePsico.stamp = "";
           await hidratarResultadosTiempoRealDesdeSupabasePsico();
           renderizarTodoPsico(Boolean(forzarRender));
         } finally {
           sincronizandoEnCurso = false;
+          if (syncPendiente) {
+            const reRender = syncPendiente;
+            syncPendiente = false;
+            sincronizarTiempoRealPsico(reRender);
+          }
         }
       }
 
@@ -2968,9 +3062,13 @@
         });
       });
 
-      window.addEventListener("storage", function () {
-        nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
-        renderizarTodoPsico(true);
+      window.addEventListener("storage", function (ev) {
+        if (!ev || !ev.key || ev.key === STORAGE_NOMINA_PSICO || ev.key.indexOf("smk_psico_") === 0 || ev.key.indexOf("sensometrika_") === 0) {
+          CacheStoragePsico.stamp = "";
+          nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
+          renderizarTodoPsico(true);
+          sincronizarTiempoRealPsico(false);
+        }
       });
 
       window.addEventListener("smk:psico:sync", function () {
@@ -2991,19 +3089,23 @@
         if (rutInput && !rutInput.dataset.rutBound) {
           rutInput.dataset.rutBound = "1";
           rutInput.addEventListener("input", function (e) {
-            const formateado = formatearRutChileno(e.target.value);
-            e.target.value = formateado;
-            const pos = formateado.length;
-            requestAnimationFrame(function () { e.target.setSelectionRange(pos, pos); });
+            const inputEl = e.target;
+            const prevLen = inputEl.value.length;
+            const selStart = inputEl.selectionStart || prevLen;
+            const formateado = formatearRutChileno(inputEl.value);
+            inputEl.value = formateado;
+            const delta = formateado.length - prevLen;
+            const pos = Math.max(0, Math.min(formateado.length, selStart + delta));
+            requestAnimationFrame(function () { inputEl.setSelectionRange(pos, pos); });
           });
         }
 
+        renderizarTodoPsico(true);
         await suscribirRealtimeSupabasePsico();
         if (!timerPolling) {
-          timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 7000);
+          timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 6000);
         }
 
-        renderizarTodoPsico(true);
         await sincronizarTiempoRealPsico(true);
 
         await enviarTelemetriaSupabase("PSICO_CONSOLA_EMPRESA_ABIERTA", {
