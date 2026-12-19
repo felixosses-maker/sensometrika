@@ -114,18 +114,15 @@
   }
 
   function claveInformeFolio(folio) {
-    const f = normalizarFolio(folio);
-    return `smk_psico_informe_${f}`;
+    return `smk_psico_informe_${normalizarFolio(folio)}`;
   }
 
   function claveCanonSesion(sessionId) {
-    const s = String(sessionId || "SIN_SESION").trim();
-    return `${PREFIX_CANON_SESION}${s}`;
+    return `${PREFIX_CANON_SESION}${String(sessionId || "SIN_SESION").trim()}`;
   }
 
   function claveCanonFolio(folio) {
-    const f = normalizarFolio(folio) || "SIN_FOLIO";
-    return `${PREFIX_CANON_FOLIO}${f}`;
+    return `${PREFIX_CANON_FOLIO}${normalizarFolio(folio) || "SIN_FOLIO"}`;
   }
 
   function prioridadEstado(estado) {
@@ -262,33 +259,6 @@
 
     if (!storageSetSafe(key, JSON.stringify(combinado))) {
       storageSetSafe(key, JSON.stringify(resumenLigeroHdv(combinado)));
-    }
-
-    const nomina = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.NOMINA), null);
-    if (Array.isArray(nomina)) {
-      let huboCambio = false;
-      const actualizada = nomina.map((reg) => {
-        if (!reg || typeof reg !== "object") return reg;
-        const regSessionNorm = normalizarSessionId(reg.sessionId || reg.session, cRut);
-        const coincidePorSesion = Boolean(reg.sessionId || reg.session) && (reg.sessionId === sId || regSessionNorm === sId);
-        const coincidePorRutSinSesion = Boolean(!reg.sessionId && !reg.session && cRut && limpiarRut(reg.rut) === cRut);
-        if (!coincidePorSesion && !coincidePorRutSinSesion) return reg;
-        huboCambio = true;
-        const estReg = prioridadEstado(combinado.estado) >= prioridadEstado(reg.estado) ? combinado.estado : reg.estado;
-        const hdvLigero = combinado.hdv ? { ...(reg.hdv || {}), ...resumenLigeroHdv(combinado.hdv) } : reg.hdv;
-        return {
-          ...reg,
-          estado: estReg,
-          informeListo: Boolean(combinado.informeListo || reg.informeListo || estReg === "EJECUTADO"),
-          enlaceInforme: combinado.enlaceInforme || reg.enlaceInforme || null,
-          hdv: hdvLigero,
-          ultimoFolio: combinado.folio || reg.ultimoFolio || null,
-          ultimoDictamen: combinado.dictamen || reg.ultimoDictamen || null
-        };
-      });
-      if (huboCambio) {
-        storageSetSafe(STORAGE_KEYS.NOMINA, JSON.stringify(actualizada));
-      }
     }
 
     return { ...combinado };
@@ -485,9 +455,7 @@
     const sId = sessionId ? normalizarSessionId(sessionId, cRut) : "";
     const folioLimpio = normalizarFolio(folio);
 
-    if (!folioLimpio && !sId && !cRut) {
-      return null;
-    }
+    if (!folioLimpio && !sId && !cRut) return null;
 
     if (folioLimpio) {
       const porFolio = parseJsonSafe(localStorage.getItem(claveCanonFolio(folioLimpio)), null)
@@ -531,6 +499,16 @@
     return client;
   }
 
+  function puntajeCompletitudFila(row) {
+    const m = row?.metrics && typeof row.metrics === "object" ? row.metrics : {};
+    const pj = parseJsonSafe(m.payload_json, null);
+    const modCount = Array.isArray(pj?.modulos)
+      ? pj.modulos.filter((x) => x && x.estado && x.estado !== "PENDIENTE" && x.estado !== "NO_SE_PIDE_CARGO").length
+      : 0;
+    const cov = Number(m.pct_cobertura ?? pj?.pctCobertura ?? 0) || 0;
+    return modCount * 100 + cov + (pj?.firma ? 10 : 0);
+  }
+
   async function sincronizarInformeRemoto(registro) {
     const sb = obtenerClienteSupabase();
     const folio = normalizarFolio(registro?.folio);
@@ -539,6 +517,26 @@
     const cRut = limpiarRut(registro.rut || registro.rutLimpio);
     const sId = normalizarSessionId(registro.sessionId || registro.session, cRut);
     const hash = registro.hashIntegridad || registro.hash || "";
+
+    // Evita insertar duplicados idénticos si ya existe un consolidado con igual cobertura y hash
+    try {
+      const { data: existentes } = await sb
+        .from(TABLA_REMOTA)
+        .select("id, integrity_hash, metrics")
+        .eq("module_code", MODULO_CONSOLIDADO)
+        .eq("metrics->>folio", folio)
+        .order("created_at", { ascending: false })
+        .limit(1);
+
+      if (Array.isArray(existentes) && existentes.length > 0) {
+        const prev = existentes[0];
+        const prevCov = Number(prev?.metrics?.pct_cobertura ?? -1);
+        const currCov = Number(registro.pctCobertura ?? registro.coberturaPct ?? -1);
+        if (prev.integrity_hash === hash && prevCov === currCov) {
+          return true;
+        }
+      }
+    } catch (_e) {}
 
     const fila = {
       company_id: registro.empresa || "Particular / No Informada",
@@ -593,7 +591,7 @@
           .eq("module_code", MODULO_CONSOLIDADO)
           .eq("metrics->>folio", folioLimpio)
           .order("created_at", { ascending: false })
-          .limit(1);
+          .limit(5);
         if (!error && Array.isArray(data)) rows = data;
       }
 
@@ -604,7 +602,7 @@
           .eq("module_code", MODULO_CONSOLIDADO)
           .in("metrics->>session_id", variantes)
           .order("created_at", { ascending: false })
-          .limit(1);
+          .limit(5);
         if (!error && Array.isArray(data)) rows = data;
       }
 
@@ -616,12 +614,14 @@
           .eq("module_code", MODULO_CONSOLIDADO)
           .ilike("evaluated_rut", `%${baseRut}%`)
           .order("created_at", { ascending: false })
-          .limit(1);
-        if (!error && Array.isArray(data)) rows = data;
+          .limit(15);
+        if (!error && Array.isArray(data) && data.length) {
+          rows = data.slice().sort((a, b) => puntajeCompletitudFila(b) - puntajeCompletitudFila(a));
+        }
       }
 
       if (!rows.length) return null;
-      const row = rows[0];
+      const row = rows.slice().sort((a, b) => puntajeCompletitudFila(b) - puntajeCompletitudFila(a))[0];
       const m = row.metrics && typeof row.metrics === "object" ? row.metrics : {};
       const pj = parseJsonSafe(m.payload_json, null);
 
@@ -665,9 +665,7 @@
 
   async function enviarCorreoPsico(params = {}, { esReintento = false } = {}) {
     const destinatario = String(params.to || params.emailDestino || params.destinatario || "").trim();
-    if (!destinatario) {
-      return { ok: false, error: "Falta correo destinatario" };
-    }
+    if (!destinatario) return { ok: false, error: "Falta correo destinatario" };
 
     const folioNorm = params.folio ? normalizarFolio(params.folio) : "";
     const payload = {
@@ -726,20 +724,13 @@
         });
         storageSetSafe(STORAGE_KEYS.COLA_CORREOS, JSON.stringify(sinDuplicado.slice(0, 100)));
       }
-      return {
-        ok: false,
-        networkError: esErrorRed,
-        queued: !esReintento,
-        error: err && err.message ? err.message : "Encolado localmente"
-      };
+      return { ok: false, networkError: esErrorRed, queued: !esReintento, error: err && err.message ? err.message : "Encolado localmente" };
     }
   }
 
   async function procesarColaCorreos() {
     const colaRaw = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.COLA_CORREOS), []) || [];
-    if (!Array.isArray(colaRaw) || colaRaw.length === 0) {
-      return { enviados: 0, pendientes: 0 };
-    }
+    if (!Array.isArray(colaRaw) || colaRaw.length === 0) return { enviados: 0, pendientes: 0 };
     const pendientes = [];
     let enviados = 0;
     let cortarPorRed = false;
@@ -747,19 +738,12 @@
     for (let i = 0; i < colaRaw.length; i++) {
       const item = colaRaw[i];
       if (!item || typeof item !== "object" || !item.payload) continue;
-      if (cortarPorRed) {
-        pendientes.push(item);
-        continue;
-      }
+      if (cortarPorRed) { pendientes.push(item); continue; }
       const intentosActuales = Number(item.intentos || 1);
-      if (intentosActuales >= 8) {
-        pendientes.push(item);
-        continue;
-      }
+      if (intentosActuales >= 8) { pendientes.push(item); continue; }
       const res = await enviarCorreoPsico(item.payload, { esReintento: true });
-      if (res && res.ok) {
-        enviados++;
-      } else {
+      if (res && res.ok) enviados++;
+      else {
         pendientes.push({ ...item, intentos: intentosActuales + 1, ultimoError: res?.error || "Error" });
         if (res && res.networkError) cortarPorRed = true;
       }
