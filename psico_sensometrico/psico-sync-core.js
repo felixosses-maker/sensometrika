@@ -4,6 +4,7 @@
   const STORAGE_KEYS = {
     EMPRESA: "smk_psico_consola_empresa",
     NOMINA: "smk_psico_consola_nomina",
+    NOMINA_ENLACES: "smk_psico_nomina_enlaces_v1",
     ULTIMO_INFORME: "smk_psico_ultimo_informe",
     COLA_CORREOS: "smk_psico_cola_correos",
     ULTIMA_SESION: "smk_psico_ultima_sesion_emitida"
@@ -14,6 +15,12 @@
 
   function esNumeroFinito(val) {
     return typeof val === "number" && Number.isFinite(val);
+  }
+
+  function aNumeroONull(val) {
+    if (val === null || val === undefined || val === "") return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
   }
 
   function parseJsonSafe(raw, fallback = null) {
@@ -163,6 +170,40 @@
     };
   }
 
+  function actualizarListaNomina(storageKey, combinado, cRut, sId) {
+    const nomina = parseJsonSafe(localStorage.getItem(storageKey), null);
+    if (!Array.isArray(nomina)) return;
+    let huboCambio = false;
+    const actualizada = nomina.map((reg) => {
+      if (!reg || typeof reg !== "object") return reg;
+      const regSessionNorm = normalizarSessionId(reg.sessionId || reg.session, cRut);
+      const coincidePorSesion = Boolean(reg.sessionId || reg.session) && (reg.sessionId === sId || regSessionNorm === sId);
+      const coincidePorRutSinSesion = Boolean(!reg.sessionId && !reg.session && cRut && limpiarRut(reg.rut) === cRut);
+      if (!coincidePorSesion && !coincidePorRutSinSesion) return reg;
+      huboCambio = true;
+      const estReg = prioridadEstado(combinado.estado) >= prioridadEstado(reg.estado) ? combinado.estado : reg.estado;
+      const hdvLigero = combinado.hdv ? { ...(reg.hdv || {}), ...resumenLigeroHdv(combinado.hdv) } : reg.hdv;
+      return {
+        ...reg,
+        estado: estReg,
+        estadoEnlace: estReg,
+        informeListo: Boolean(combinado.informeListo || reg.informeListo || estReg === "EJECUTADO"),
+        enlaceInforme: combinado.enlaceInforme || reg.enlaceInforme || null,
+        hdv: hdvLigero,
+        ultimoFolio: combinado.folio || reg.ultimoFolio || null,
+        folio: combinado.folio || reg.folio || null,
+        ultimoDictamen: combinado.dictamen || reg.ultimoDictamen || null,
+        dictamen: combinado.dictamen || reg.dictamen || null,
+        pctRiesgoEvaluacion: aNumeroONull(combinado.pctRiesgoEvaluacion ?? reg.pctRiesgoEvaluacion),
+        indiceAptitudEvaluacion: aNumeroONull(combinado.indiceAptitudEvaluacion ?? reg.indiceAptitudEvaluacion),
+        pctCobertura: aNumeroONull(combinado.pctCobertura ?? reg.pctCobertura)
+      };
+    });
+    if (huboCambio) {
+      storageSetSafe(storageKey, JSON.stringify(actualizada));
+    }
+  }
+
   function leerEstadoConsolidado(rut, sessionId, runScope = "") {
     const cRut = limpiarRut(rut);
     const sId = normalizarSessionId(sessionId, cRut);
@@ -211,12 +252,12 @@
         folio: ultimoInf.folio ? normalizarFolio(ultimoInf.folio) : null,
         dictamen: ultimoInf.dictamen || null,
         estadoResumen: ultimoInf.estado || null,
-        pctRiesgoEvaluacion: esNumeroFinito(ultimoInf.pctRiesgoEvaluacion) ? ultimoInf.pctRiesgoEvaluacion : null,
-        indiceAptitudEvaluacion: esNumeroFinito(ultimoInf.indiceAptitudEvaluacion) ? ultimoInf.indiceAptitudEvaluacion : null,
-        pctCobertura: esNumeroFinito(ultimoInf.pctCobertura) ? ultimoInf.pctCobertura : null,
+        pctRiesgoEvaluacion: aNumeroONull(ultimoInf.pctRiesgoEvaluacion ?? ultimoInf.riesgoPct),
+        indiceAptitudEvaluacion: aNumeroONull(ultimoInf.indiceAptitudEvaluacion ?? ultimoInf.aptitudPct),
+        pctCobertura: aNumeroONull(ultimoInf.pctCobertura ?? ultimoInf.coberturaPct),
         vigenciaMeses: ultimoInf.vigenciaMeses || null,
-        fechaVencimiento: ultimoInf.fechaVencimiento || null,
-        hash: ultimoInf.hash || null,
+        fechaVencimiento: ultimoInf.fechaVencimiento || ultimoInf.venceFecha || null,
+        hash: ultimoInf.hash || ultimoInf.hashIntegridad || null,
         updatedAt: Date.now()
       };
     }
@@ -251,6 +292,9 @@
       informeListo: typeof payload.informeListo === "boolean"
         ? payload.informeListo
         : Boolean(previo.informeListo || estadoFinal === "EJECUTADO"),
+      pctRiesgoEvaluacion: aNumeroONull(payload.pctRiesgoEvaluacion ?? payload.riesgoPct ?? previo.pctRiesgoEvaluacion),
+      indiceAptitudEvaluacion: aNumeroONull(payload.indiceAptitudEvaluacion ?? payload.aptitudPct ?? previo.indiceAptitudEvaluacion),
+      pctCobertura: aNumeroONull(payload.pctCobertura ?? payload.coberturaPct ?? previo.pctCobertura),
       updatedAt: Date.now()
     };
 
@@ -258,32 +302,9 @@
       storageSetSafe(key, JSON.stringify(resumenLigeroHdv(combinado)));
     }
 
-    const nomina = parseJsonSafe(localStorage.getItem(STORAGE_KEYS.NOMINA), null);
-    if (Array.isArray(nomina)) {
-      let huboCambio = false;
-      const actualizada = nomina.map((reg) => {
-        if (!reg || typeof reg !== "object") return reg;
-        const regSessionNorm = normalizarSessionId(reg.sessionId || reg.session, cRut);
-        const coincidePorSesion = Boolean(reg.sessionId || reg.session) && (reg.sessionId === sId || regSessionNorm === sId);
-        const coincidePorRutSinSesion = Boolean(!reg.sessionId && !reg.session && cRut && limpiarRut(reg.rut) === cRut);
-        if (!coincidePorSesion && !coincidePorRutSinSesion) return reg;
-        huboCambio = true;
-        const estReg = prioridadEstado(combinado.estado) >= prioridadEstado(reg.estado) ? combinado.estado : reg.estado;
-        const hdvLigero = combinado.hdv ? { ...(reg.hdv || {}), ...resumenLigeroHdv(combinado.hdv) } : reg.hdv;
-        return {
-          ...reg,
-          estado: estReg,
-          informeListo: Boolean(combinado.informeListo || reg.informeListo || estReg === "EJECUTADO"),
-          enlaceInforme: combinado.enlaceInforme || reg.enlaceInforme || null,
-          hdv: hdvLigero,
-          ultimoFolio: combinado.folio || reg.ultimoFolio || null,
-          ultimoDictamen: combinado.dictamen || reg.ultimoDictamen || null
-        };
-      });
-      if (huboCambio) {
-        storageSetSafe(STORAGE_KEYS.NOMINA, JSON.stringify(actualizada));
-      }
-    }
+    // Actualiza tanto la nómina clásica como la nómina de enlaces de la consola
+    actualizarListaNomina(STORAGE_KEYS.NOMINA, combinado, cRut, sId);
+    actualizarListaNomina(STORAGE_KEYS.NOMINA_ENLACES, combinado, cRut, sId);
 
     return { ...combinado };
   }
@@ -412,15 +433,9 @@
     const folio = normalizarFolio(payload.folio);
     const informeListo = typeof payload.informeListo === "boolean" ? payload.informeListo : true;
 
-    const riesgoVal = esNumeroFinito(payload.riesgoPct)
-      ? payload.riesgoPct
-      : (esNumeroFinito(payload.pctRiesgoEvaluacion) ? payload.pctRiesgoEvaluacion : null);
-    const aptitudVal = esNumeroFinito(payload.aptitudPct)
-      ? payload.aptitudPct
-      : (esNumeroFinito(payload.indiceAptitudEvaluacion) ? payload.indiceAptitudEvaluacion : null);
-    const coberturaVal = esNumeroFinito(payload.coberturaPct)
-      ? payload.coberturaPct
-      : (esNumeroFinito(payload.pctCobertura) ? payload.pctCobertura : null);
+    const riesgoVal = aNumeroONull(payload.riesgoPct ?? payload.pctRiesgoEvaluacion);
+    const aptitudVal = aNumeroONull(payload.aptitudPct ?? payload.indiceAptitudEvaluacion);
+    const coberturaVal = aNumeroONull(payload.coberturaPct ?? payload.pctCobertura);
 
     const registro = {
       ...payload,
@@ -431,6 +446,12 @@
       session: sId,
       folio,
       informeListo,
+      riesgoPct: riesgoVal,
+      aptitudPct: aptitudVal,
+      coberturaPct: coberturaVal,
+      pctRiesgoEvaluacion: riesgoVal,
+      indiceAptitudEvaluacion: aptitudVal,
+      pctCobertura: coberturaVal,
       actualizadoEn: new Date().toISOString()
     };
 
@@ -529,6 +550,10 @@
     const rutLimpio = limpiarRut(registro.rut);
     const hashFinal = registro.hashIntegridad || registro.hash || `SMK-INT-${folioNorm.slice(-8)}`;
 
+    const riesgoVal = aNumeroONull(registro.riesgoPct ?? registro.pctRiesgoEvaluacion);
+    const aptitudVal = aNumeroONull(registro.aptitudPct ?? registro.indiceAptitudEvaluacion);
+    const coberturaVal = aNumeroONull(registro.coberturaPct ?? registro.pctCobertura);
+
     const filaCertificado = {
       folio: folioNorm,
       session_id: sessionNorm,
@@ -539,14 +564,40 @@
       perfil_cargo: registro.perfilCargo || "",
       empresa: registro.empresa || "",
       dictamen: registro.dictamen || "REGISTRADO",
-      riesgo_pct: registro.riesgoPct,
-      aptitud_pct: registro.aptitudPct,
-      cobertura_pct: registro.coberturaPct,
+      riesgo_pct: riesgoVal,
+      aptitud_pct: aptitudVal,
+      cobertura_pct: coberturaVal,
       vigencia_dias: registro.vigenciaDias,
       vence_fecha: registro.venceFecha,
       hash_integridad: hashFinal,
-      payload_json: { ...registro, folio: folioNorm, hashIntegridad: hashFinal },
+      payload_json: {
+        ...registro,
+        folio: folioNorm,
+        riesgoPct: riesgoVal,
+        aptitudPct: aptitudVal,
+        coberturaPct: coberturaVal,
+        hashIntegridad: hashFinal
+      },
       updated_at: new Date().toISOString()
+    };
+
+    const metricsEval = {
+      folio: folioNorm,
+      session_id: sessionNorm,
+      session_trabajador: sessionNorm,
+      rut_empresa: registro.rutEmpresa || registro.rut_empresa || null,
+      codigo_compra: registro.codigoCompra || registro.codigo_compra || null,
+      token_trabajador: registro.tokenTrabajador || registro.token_trabajador || null,
+      dictamen: registro.dictamen || "REGISTRADO",
+      pct_riesgo_evaluacion: riesgoVal,
+      indice_aptitud_evaluacion: aptitudVal,
+      pct_cobertura: coberturaVal,
+      vigencia_dias: registro.vigenciaDias || null,
+      vence_fecha: registro.venceFecha || null,
+      resumen_ejecutivo: registro.resumenEjecutivo || "",
+      modulos_completados: registro.modulosCompletados ?? null,
+      total_modulos: registro.totalModulos ?? null,
+      modulos_detalle: registro.modulosDetalle || {}
     };
 
     let certOk = false;
@@ -570,21 +621,7 @@
           evaluated_name: registro.nombre || "",
           module_code: "INFORME_PERICIAL_CONSOLIDADO",
           modality_code: registro.plan ? `PLAN_${String(registro.plan).toUpperCase()}` : "PSICOSENSOMETRICO",
-          metrics: {
-            folio: folioNorm,
-            session_id: sessionNorm,
-            session_trabajador: sessionNorm,
-            dictamen: registro.dictamen || "REGISTRADO",
-            pct_riesgo_evaluacion: registro.riesgoPct,
-            indice_aptitud_evaluacion: registro.aptitudPct,
-            pct_cobertura: registro.coberturaPct,
-            vigencia_dias: registro.vigenciaDias || null,
-            vence_fecha: registro.venceFecha || null,
-            resumen_ejecutivo: registro.resumenEjecutivo || "",
-            modulos_completados: registro.modulosCompletados ?? null,
-            total_modulos: registro.totalModulos ?? null,
-            modulos_detalle: registro.modulosDetalle || {}
-          },
+          metrics: metricsEval,
           integrity_hash: hashFinal,
           is_valid_test: true
         };
@@ -608,17 +645,7 @@
           evaluated_name: registro.nombre || "",
           module_code: "INFORME_PERICIAL_CONSOLIDADO",
           modality_code: "PSICOSENSOMETRICO",
-          metrics: {
-            folio: folioNorm,
-            session_id: sessionNorm,
-            dictamen: registro.dictamen || "REGISTRADO",
-            pct_riesgo_evaluacion: registro.riesgoPct,
-            indice_aptitud_evaluacion: registro.aptitudPct,
-            pct_cobertura: registro.coberturaPct,
-            vigencia_dias: registro.vigenciaDias || null,
-            vence_fecha: registro.venceFecha || null,
-            resumen_ejecutivo: registro.resumenEjecutivo || ""
-          },
+          metrics: metricsEval,
           integrity_hash: hashFinal,
           is_valid_test: true
         }));
@@ -659,7 +686,7 @@
         if (!error && Array.isArray(data)) rows = data;
       }
 
-      if (!rows.length && cRut) {
+      if (!rows.length && cRut && !folioLimpio && !variantes.length) {
         const { data, error } = await sb
           .from("certificados_folios")
           .select("payload_json, folio, session_id")
@@ -683,7 +710,6 @@
         }
       }
 
-      // Respaldo desde evaluaciones_pro_b2b si certificados_folios no tiene fila
       const { data: evalRows, error: evalErr } = await sb
         .from("evaluaciones_pro_b2b")
         .select("id, created_at, company_id, evaluated_rut, evaluated_name, module_code, integrity_hash, metrics")
@@ -692,16 +718,20 @@
         .limit(80);
 
       if (!evalErr && Array.isArray(evalRows)) {
-        const match = evalRows.find((r) => {
+        // 1. Prioridad exacta por folio o variante de session_id
+        let match = evalRows.find((r) => {
           const m = r && r.metrics && typeof r.metrics === "object" ? r.metrics : {};
           const fRow = normalizarFolio(m.folio || "");
           const sRow = String(m.session_id || m.session_trabajador || "").trim();
-          const rRow = limpiarRut(r.evaluated_rut || "");
           if (folioLimpio && fRow === folioLimpio) return true;
           if (variantes.length && variantes.includes(sRow)) return true;
-          if (cRut && rRow === cRut) return true;
           return false;
         });
+
+        // 2. Fallback por RUT solo si no venía folio ni sesión
+        if (!match && cRut && !folioLimpio && !variantes.length) {
+          match = evalRows.find((r) => limpiarRut(r.evaluated_rut || "") === cRut);
+        }
 
         if (match) {
           const m = match.metrics || {};
@@ -712,9 +742,9 @@
             nombre: match.evaluated_name || "",
             empresa: match.company_id || "",
             dictamen: m.dictamen || "REGISTRADO",
-            riesgoPct: esNumeroFinito(Number(m.pct_riesgo_evaluacion)) ? Number(m.pct_riesgo_evaluacion) : null,
-            aptitudPct: esNumeroFinito(Number(m.indice_aptitud_evaluacion)) ? Number(m.indice_aptitud_evaluacion) : null,
-            coberturaPct: esNumeroFinito(Number(m.pct_cobertura)) ? Number(m.pct_cobertura) : null,
+            riesgoPct: aNumeroONull(m.pct_riesgo_evaluacion),
+            aptitudPct: aNumeroONull(m.indice_aptitud_evaluacion),
+            coberturaPct: aNumeroONull(m.pct_cobertura),
             vigenciaDias: m.vigencia_dias || null,
             venceFecha: m.vence_fecha || null,
             resumenEjecutivo: m.resumen_ejecutivo || "",
@@ -846,6 +876,9 @@
     storageSetSafe(STORAGE_KEYS.COLA_CORREOS, JSON.stringify(pendientes.slice(0, 100)));
     return { enviados, pendientes: pendientes.length };
   }
+
+  // Reintenta cola de correos en segundo plano al cargar
+  setTimeout(() => { procesarColaCorreos().catch(() => {}); }, 2500);
 
   window.SmkPsicoSync = {
     STORAGE_KEYS,

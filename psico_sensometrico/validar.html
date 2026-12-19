@@ -253,7 +253,7 @@
         <div class="box"><span>Folio</span><strong id="vFolio">--</strong></div>
         <div class="box"><span>Sesión</span><strong id="vSession">--</strong></div>
         <div class="box"><span>Evaluado / RUT</span><strong id="vEvaluado">--</strong></div>
-        <div class="box"><span>Empresa</span><strong id="vEmpresa">--</strong></div>
+        <div class="box"><span>Empresa / Trazabilidad B2B</span><strong id="vEmpresa">--</strong></div>
         <div class="box"><span>Dictamen</span><strong id="vDictamen">--</strong></div>
         <div class="box"><span>Vigencia / Vencimiento</span><strong id="vVigencia">--</strong></div>
         <div class="box"><span>Riesgo / Aptitud / Cobertura</span><strong id="vMetricas">--</strong></div>
@@ -310,8 +310,8 @@
   <script>
     (async function () {
       const SyncCore = window.SmkPsicoSync || null;
-      const SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
-      const SUPABASE_ANON_KEY = "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711";
+      const DEFAULT_SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
+      const DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k";
 
       let cachedSupabaseClient = null;
 
@@ -330,13 +330,26 @@
       const inpQrImagen = document.getElementById("inpQrImagen");
       const videoQr = document.getElementById("videoQr");
 
+      function resolverCredenciales() {
+        const cfg = window.SMK_SUPABASE_CONFIG || window.__SMK_SUPABASE__ || null;
+        const tel = window.SmkSupabaseTelemetry || null;
+        const url = cfg?.url || window.SUPABASE_URL || tel?.url || tel?.supabaseUrl || DEFAULT_SUPABASE_URL;
+        const anonKey = cfg?.anonKey || cfg?.key || window.SUPABASE_ANON_KEY || tel?.anonKey || tel?.supabaseKey || DEFAULT_SUPABASE_ANON_KEY;
+        return { url: String(url || "").trim(), anonKey: String(anonKey || "").trim() };
+      }
+
       function obtenerSupabaseClient() {
+        if (SyncCore && typeof SyncCore.obtenerClienteSupabase === "function") {
+          const c = SyncCore.obtenerClienteSupabase();
+          if (c) return c;
+        }
         if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
           return window.SmkSupabaseTelemetry.client;
         }
         if (cachedSupabaseClient) return cachedSupabaseClient;
-        if (window.supabase && typeof window.supabase.createClient === "function") {
-          cachedSupabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        const { url, anonKey } = resolverCredenciales();
+        if (window.supabase && typeof window.supabase.createClient === "function" && url && anonKey) {
+          cachedSupabaseClient = window.supabase.createClient(url, anonKey);
           return cachedSupabaseClient;
         }
         return null;
@@ -497,21 +510,24 @@
           let query = client
             .from("evaluaciones_pro_b2b")
             .select("*")
-            .order("id", { ascending: false })
-            .limit(250);
+            .order("created_at", { ascending: false })
+            .limit(200);
 
-          if (rutClean && !folioNorm && !sesNorm) {
-            query = query.eq("evaluated_rut", rut.trim());
+          if (folioNorm) {
+            query = query.eq("metrics->>folio", folioNorm);
+          } else if (rutClean) {
+            const baseRut = rutClean.length > 1 ? rutClean.slice(0, -1) : rutClean;
+            query = query.ilike("evaluated_rut", `%${baseRut}%`);
           }
 
           let { data: evRows, error: evErr } = await query;
 
-          if (!evErr && (!Array.isArray(evRows) || evRows.length === 0) && rutClean && !folioNorm && !sesNorm) {
+          if (!evErr && (!Array.isArray(evRows) || evRows.length === 0) && folioNorm) {
             const fallback = await client
               .from("evaluaciones_pro_b2b")
               .select("*")
-              .order("id", { ascending: false })
-              .limit(250);
+              .order("created_at", { ascending: false })
+              .limit(200);
             evRows = fallback.data;
             evErr = fallback.error;
           }
@@ -550,6 +566,8 @@
               nombre: coincidencia.evaluated_name || m.trabajador_nombre || "--",
               rut: coincidencia.evaluated_rut || rut || "--",
               empresa: coincidencia.company_id || m.empresa || "--",
+              rutEmpresa: m.rut_empresa || "",
+              codigoCompra: m.codigo_compra || "",
               dictamen: m.dictamen || m.veredicto || m.estado_resumen || "REGISTRADO",
               estado: m.estado_resumen || m.veredicto || "REGISTRO VÁLIDO",
               resumenEjecutivo: m.resumen_ejecutivo || "--",
@@ -665,10 +683,12 @@
         descEl.textContent = d.dictamen || "Registro localizado en el sistema de verificación Sensometrika.";
 
         const sessionFinal = normalizarSessionLocal(d.sessionId || s, d.rut || r) || d.sessionId || s || "--";
+        const trazabilidadB2B = [d.empresa, d.rutEmpresa, d.codigoCompra].filter(Boolean).join(" · ") || "--";
+
         document.getElementById("vFolio").textContent = d.folio || f || "--";
         document.getElementById("vSession").textContent = sessionFinal;
         document.getElementById("vEvaluado").textContent = `${d.nombre || "Evaluado"} · ${d.rut || r || "--"}`;
-        document.getElementById("vEmpresa").textContent = d.empresa || "--";
+        document.getElementById("vEmpresa").textContent = trazabilidadB2B;
         document.getElementById("vDictamen").textContent = d.dictamen || d.estado || "--";
         document.getElementById("vVigencia").textContent = `${d.vigenciaMeses ? d.vigenciaMeses + " meses" : "--"} · Vence: ${venceRaw || "--"}${estaVencido ? " (VENCIDO)" : ""}`;
         document.getElementById("vMetricas").textContent = `Riesgo: ${d.riesgoPct ?? "--"}% · Aptitud: ${d.aptitudPct ?? "--"}% · Cobertura: ${d.coberturaPct ?? "--"}%`;
@@ -679,6 +699,9 @@
         urlInf.searchParams.set("folio", d.folio || f);
         if (sessionFinal && sessionFinal !== "--") urlInf.searchParams.set("session", sessionFinal);
         if (d.rut || r) urlInf.searchParams.set("rut", d.rut || r);
+        if (d.empresa) urlInf.searchParams.set("empresa", d.empresa);
+        if (d.rutEmpresa) urlInf.searchParams.set("rutEmpresa", d.rutEmpresa);
+        if (d.codigoCompra) urlInf.searchParams.set("codigoCompra", d.codigoCompra);
         urlInf.searchParams.set("cerrada", "1");
         urlInf.searchParams.set("postInforme", "1");
         btnAbrirInforme.href = urlInf.toString();
