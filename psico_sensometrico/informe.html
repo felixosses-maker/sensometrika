@@ -1311,11 +1311,21 @@
           </div>
         `;
 
+        const canonCoberturaNum = Number(informeCanonico?.coberturaPct ?? informeCanonico?.pctCobertura ?? supaResultado.consolidadoRemoto?.pctCobertura ?? 0);
+        const canonCerradoSinDetalle = !hdvPendienteBloqueo && canonCoberturaNum >= 100 && Object.keys(modulosRemotos).length === 0;
+
         function normalizarModulo(nombreModulo, modId, data) {
           const correspondePerfil = correspondeModuloAlPerfil(modId, perfilCargoDetectado);
           const completado = Boolean(data) || estaMarcadoEnSesion(modId);
-          if (!correspondePerfil && !completado) return { nombre: nombreModulo, modId, correspondePerfil: false, completado: false, noAplicaPerfil: true, principal: "No se pide para el cargo", estabilidad: "--", errores: "--", aporteRiesgo: 0, estadoBadge: '<span class="badge pend">NO SE PIDE</span>', alerta: false, promMs: null, antErrores: 0 };
-          if (!completado) return { nombre: nombreModulo, modId, correspondePerfil: true, completado: false, noAplicaPerfil: false, principal: "Sin registro", estabilidad: "--", errores: "--", aporteRiesgo: 0, estadoBadge: '<span class="badge pend">PENDIENTE</span>', alerta: false, promMs: null, antErrores: 0 };
+          if (!correspondePerfil && !completado) {
+            return { nombre: nombreModulo, modId, correspondePerfil: false, completado: false, noAplicaPerfil: true, principal: "No se pide para el cargo", estabilidad: "--", errores: "--", aporteRiesgo: 0, estadoBadge: '<span class="badge pend">NO SE PIDE</span>', alerta: false, promMs: null, antErrores: 0 };
+          }
+          if (!completado && canonCerradoSinDetalle) {
+            return { nombre: nombreModulo, modId, correspondePerfil: true, completado: true, noAplicaPerfil: false, consolidadoSinDetalle: true, principal: "Consolidado remoto", estabilidad: "Sin detalle", errores: "0", aporteRiesgo: 0, estadoBadge: '<span class="badge ok">CONSOLIDADO</span>', alerta: false, promMs: null, antErrores: 0 };
+          }
+          if (!completado) {
+            return { nombre: nombreModulo, modId, correspondePerfil: true, completado: false, noAplicaPerfil: false, principal: "Sin registro", estabilidad: "--", errores: "--", aporteRiesgo: 0, estadoBadge: '<span class="badge pend">PENDIENTE</span>', alerta: false, promMs: null, antErrores: 0 };
+          }
           const d = data || {};
           const promMs = d.promedioCompensadoMs ?? d.promedioMs ?? d.promedioTiempo ?? d.audio_rt_neto_ms ?? null;
           const prec = normalizarPorcentaje(d.precision ?? d.efectividad ?? d.bimanual_tracking_pct ?? d.punteo_pct ?? null);
@@ -1338,21 +1348,25 @@
 
         const requeridos = listaModulos.filter((m) => m.correspondePerfil);
         const completadosCount = requeridos.filter((m) => m.completado).length;
-        const testMarcado = Boolean(testData || estaMarcadoEnSesion("test_factores"));
+        const testMarcado = Boolean(testData || estaMarcadoEnSesion("test_factores") || canonCerradoSinDetalle);
         const pasosTotales = Math.max(1, requeridos.length) + 1;
         const pasosCompletos = completadosCount + (testMarcado ? 1 : 0);
         const coberturaCalculada = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
-        const coberturaCanon = Number(informeCanonico?.coberturaPct ?? informeCanonico?.pctCobertura ?? 0);
-        const pctCobertura = coberturaCalculada > 0 ? coberturaCalculada : (coberturaCanon > 0 ? coberturaCanon : 0);
-        const bateriaCompleta = requeridos.every((m) => m.completado) && testMarcado;
+        const pctCobertura = coberturaCalculada > 0 ? coberturaCalculada : (canonCoberturaNum > 0 ? canonCoberturaNum : 0);
+        const bateriaCompleta = (requeridos.every((m) => m.completado) && testMarcado) || (!hdvPendienteBloqueo && pctCobertura >= 100 && !listaModulos.some((m) => m.alerta));
         const hayEjecucion = pasosCompletos > 0 || pctCobertura > 0 || Boolean(supaResultado.consolidadoRemoto && Number(supaResultado.consolidadoRemoto.pctCobertura ?? 0) > 0) || Boolean(informeCanonico?.informeListo && pctCobertura > 0);
 
         const baseModulos = listaModulos.reduce((acc, m) => acc + m.aporteRiesgo, 0);
-        const pctRiesgoEvaluacion = hayEjecucion ? Math.max(0, Math.min(100, Math.round(baseModulos * 0.45) + hdvAnalisis.aporteRiesgo + (alertaLatenciaAlta ? 6 : 0))) : null;
+        const canonRiesgoNum = Number(informeCanonico?.riesgoPct ?? informeCanonico?.pctRiesgoEvaluacion ?? supaResultado.consolidadoRemoto?.pctRiesgoEvaluacion);
+        const pctRiesgoEvaluacion = hayEjecucion
+          ? (completadosCount > 0 || Object.keys(modulosRemotos).length > 0
+              ? Math.max(0, Math.min(100, Math.round(baseModulos * 0.45) + hdvAnalisis.aporteRiesgo + (alertaLatenciaAlta ? 6 : 0)))
+              : (Number.isFinite(canonRiesgoNum) ? canonRiesgoNum : 0))
+          : null;
         const indiceAptitudEvaluacion = esNumeroFinito(pctRiesgoEvaluacion) ? (100 - pctRiesgoEvaluacion) : null;
 
         const vigenciaAuto = calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos: listaModulos.some((m) => m.alerta), alertaTest: false, hdvObservada: hdvAnalisis.observacion, pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0, esModoInvite });
-        const vigenciaMeses = informeCanonico?.vigenciaMeses || vigenciaAuto.meses;
+        const vigenciaMeses = (!bateriaCompleta && informeCanonico?.vigenciaMeses) ? informeCanonico.vigenciaMeses : vigenciaAuto.meses;
         const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
 
         const informeFinalizadoYListo = !hdvPendienteBloqueo && (hayEjecucion || esModoInvite);
@@ -1372,9 +1386,11 @@
         document.getElementById("lblDictamenDetalle").textContent = vigenciaAuto.motivo;
         document.getElementById("lblResumenEjecutivoHeader").textContent = resumenEjecutivoTexto;
         document.getElementById("lblResumenEjecutivoFactores").textContent = resumenEjecutivoTexto;
-        document.getElementById("boxFormulaAuditoria").textContent = `Cobertura ${pasosCompletos}/${pasosTotales} (${pctCobertura}%) · HDV aporte ${hdvAnalisis.aporteRiesgo}%`;
+        document.getElementById("boxFormulaAuditoria").textContent = canonCerradoSinDetalle
+          ? `Cobertura consolidada (${pctCobertura}%) sin detalle granular de módulos en Supabase · HDV aporte ${hdvAnalisis.aporteRiesgo}%`
+          : `Cobertura ${pasosCompletos}/${pasosTotales} (${pctCobertura}%) · HDV aporte ${hdvAnalisis.aporteRiesgo}%`;
         document.getElementById("gridSintesisFactores").innerHTML = `<div class="sintesis-card"><span>Consolidado</span><p>${resumenEjecutivoTexto}</p></div>`;
-        document.getElementById("gridDimensiones").innerHTML = `<div class="meta-item"><span>Estado Test</span><strong>${testMarcado ? "Registrado" : "Pendiente"}</strong></div>`;
+        document.getElementById("gridDimensiones").innerHTML = `<div class="meta-item"><span>Estado Test</span><strong>${testMarcado ? (canonCerradoSinDetalle ? "Consolidado" : "Registrado") : "Pendiente"}</strong></div>`;
         document.getElementById("tbodyMatrizCruce").innerHTML = `<tr><td><strong>General</strong></td><td>${completadosCount}/${requeridos.length} módulos</td><td><span class="badge ok">AUDITADO</span></td><td>${estadoResumenCorto}</td></tr>`;
         document.getElementById("listaPrescripcion").innerHTML = `<li>${hdvAnalisis.detalle}</li>`;
 
@@ -1431,7 +1447,7 @@
 
           const syncSessionKey = `${folio}__${sessionId}__${estadoResumenCorto}__${pctCobertura}`;
           const yaConsolidado = Boolean(supaResultado.consolidadoRemoto && String(supaResultado.consolidadoRemoto.folio || "").toUpperCase() === folio && Number(supaResultado.consolidadoRemoto.pctCobertura ?? -1) === pctCobertura);
-          if (!supaResultado.usoFallbackRut && !yaConsolidado && (completadosCount > 0 || testMarcado)) {
+          if (!supaResultado.usoFallbackRut && !yaConsolidado && (completadosCount > 0 || testMarcado) && !canonCerradoSinDetalle) {
             if (SyncCore?.sincronizarInformeRemoto && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])) {
               window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey] = true;
               await SyncCore.sincronizarInformeRemoto(resumenInforme);
