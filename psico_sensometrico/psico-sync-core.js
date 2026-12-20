@@ -552,6 +552,44 @@
     return window.__smkPsicoSbClient;
   }
 
+  async function upsertCertificadoSeguro(sb, filaCertificado) {
+    const folioNorm = normalizarFolio(filaCertificado.folio);
+    try {
+      const { error } = await sb
+        .from("certificados_folios")
+        .upsert(filaCertificado, { onConflict: "folio" });
+      if (!error) return true;
+    } catch (_e) {}
+
+    // Fallback sin on_conflict (evita 400 si folio no es UNIQUE o faltan columnas en el esquema)
+    try {
+      const payloadMinimo = {
+        folio: folioNorm,
+        session_id: filaCertificado.session_id,
+        payload_json: filaCertificado.payload_json
+      };
+      const { data: existentes, error: selErr } = await sb
+        .from("certificados_folios")
+        .select("folio")
+        .eq("folio", folioNorm)
+        .limit(1);
+
+      if (!selErr && Array.isArray(existentes) && existentes.length > 0) {
+        const { error: updErr } = await sb
+          .from("certificados_folios")
+          .update(payloadMinimo)
+          .eq("folio", folioNorm);
+        return !updErr;
+      }
+      const { error: insErr } = await sb
+        .from("certificados_folios")
+        .insert(payloadMinimo);
+      return !insErr;
+    } catch (_e) {
+      return false;
+    }
+  }
+
   async function sincronizarInformeRemoto(registro) {
     const sb = obtenerClienteSupabase();
     const folioNorm = normalizarFolio(registro && registro.folio);
@@ -565,6 +603,17 @@
     const riesgoVal = aNumeroONull(registro.riesgoPct ?? registro.pctRiesgoEvaluacion);
     const aptitudVal = aNumeroONull(registro.aptitudPct ?? registro.indiceAptitudEvaluacion);
     const coberturaVal = aNumeroONull(registro.coberturaPct ?? registro.pctCobertura);
+
+    const modulosArr = Array.isArray(registro.modulos) ? registro.modulos : [];
+    const payloadJsonFinal = {
+      ...registro,
+      folio: folioNorm,
+      riesgoPct: riesgoVal,
+      aptitudPct: aptitudVal,
+      coberturaPct: coberturaVal,
+      hashIntegridad: hashFinal,
+      modulos: modulosArr
+    };
 
     const filaCertificado = {
       folio: folioNorm,
@@ -582,14 +631,7 @@
       vigencia_dias: registro.vigenciaDias,
       vence_fecha: registro.venceFecha,
       hash_integridad: hashFinal,
-      payload_json: {
-        ...registro,
-        folio: folioNorm,
-        riesgoPct: riesgoVal,
-        aptitudPct: aptitudVal,
-        coberturaPct: coberturaVal,
-        hashIntegridad: hashFinal
-      },
+      payload_json: payloadJsonFinal,
       updated_at: new Date().toISOString()
     };
 
@@ -609,21 +651,14 @@
       resumen_ejecutivo: registro.resumenEjecutivo || "",
       modulos_completados: registro.modulosCompletados ?? null,
       total_modulos: registro.totalModulos ?? null,
-      modulos_detalle: registro.modulosDetalle || {}
+      modulos_detalle: modulosArr.length > 0 ? modulosArr : (registro.modulosDetalle || [])
     };
 
     let certOk = false;
     let evalOk = false;
 
     if (sb) {
-      try {
-        const { error } = await sb
-          .from("certificados_folios")
-          .upsert(filaCertificado, { onConflict: "folio" });
-        certOk = !error;
-      } catch (_e) {
-        certOk = false;
-      }
+      certOk = await upsertCertificadoSeguro(sb, filaCertificado);
 
       try {
         const payloadEval = {
@@ -702,7 +737,6 @@
           .from("certificados_folios")
           .select("payload_json, folio, session_id")
           .in("session_id", variantes)
-          .order("updated_at", { ascending: false })
           .limit(1);
         if (!error && Array.isArray(data)) rows = data;
       }
@@ -711,8 +745,7 @@
         const { data, error } = await sb
           .from("certificados_folios")
           .select("payload_json, folio, session_id")
-          .eq("rut_limpio", cRut)
-          .order("updated_at", { ascending: false })
+          .ilike("payload_json->>rutLimpio", cRut)
           .limit(1);
         if (!error && Array.isArray(data)) rows = data;
       }
@@ -771,6 +804,7 @@
             vigenciaDias: m.vigencia_dias || null,
             venceFecha: m.vence_fecha || null,
             resumenEjecutivo: m.resumen_ejecutivo || "",
+            modulos: Array.isArray(m.modulos_detalle) ? m.modulos_detalle : [],
             hashIntegridad: match.integrity_hash || "",
             informeListo: true
           };
