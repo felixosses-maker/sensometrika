@@ -7,6 +7,38 @@
   <link rel="icon" type="image/jpeg" href="modulos/sensometrika.jpg">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    (function () {
+      if (!window.supabase || typeof window.supabase.createClient !== "function") return;
+      if (window.__smkCreateClientPatched) return;
+      window.__smkCreateClientPatched = true;
+      const origCreateClient = window.supabase.createClient.bind(window.supabase);
+      window.__smkSupabaseClientsMap = window.__smkSupabaseClientsMap || {};
+      window.supabase.createClient = function (url, key, options) {
+        const cleanUrl = String(url || "").trim();
+        const cleanKey = String(key || "").trim();
+        const opts = Object.assign(
+          {
+            auth: {
+              persistSession: false,
+              autoRefreshToken: false,
+              detectSessionInUrl: false,
+              storageKey: "smk_psico_auth_v1"
+            }
+          },
+          options || {}
+        );
+        const mapKey = `${cleanUrl}__${opts.auth?.storageKey || "default"}`;
+        if (window.__smkSupabaseClientsMap[mapKey]) {
+          return window.__smkSupabaseClientsMap[mapKey];
+        }
+        const client = origCreateClient(cleanUrl, cleanKey, opts);
+        window.__smkSupabaseClientsMap[mapKey] = client;
+        window.__smkSupabaseSingleton = window.__smkSupabaseSingleton || client;
+        return client;
+      };
+    })();
+  </script>
   <script src="../supabase-telemetry.js" defer></script>
   <script src="../invite-demo-guard.js" defer></script>
   <script src="psico-sync-core.js"></script>
@@ -541,20 +573,34 @@
 
       function obtenerClienteSupabaseInforme() {
         if (window.__smkInformeSbClient) return window.__smkInformeSbClient;
+        if (window.__smkSupabaseSingleton) {
+          window.__smkInformeSbClient = window.__smkSupabaseSingleton;
+          return window.__smkInformeSbClient;
+        }
         if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
           window.__smkInformeSbClient = window.SmkSupabaseTelemetry.client;
+          window.__smkSupabaseSingleton = window.__smkInformeSbClient;
           return window.__smkInformeSbClient;
         }
         if (SyncCore && typeof SyncCore.obtenerClienteSupabase === "function") {
           const c = SyncCore.obtenerClienteSupabase();
           if (c) {
             window.__smkInformeSbClient = c;
+            window.__smkSupabaseSingleton = c;
             return c;
           }
         }
         const { urlSupa, keySupa } = resolverCredencialesSupabase();
         if (!window.supabase || typeof window.supabase.createClient !== "function" || !urlSupa || !keySupa) return null;
-        window.__smkInformeSbClient = window.supabase.createClient(urlSupa, keySupa);
+        window.__smkInformeSbClient = window.supabase.createClient(urlSupa, keySupa, {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+            storageKey: "smk_psico_auth_v1"
+          }
+        });
+        window.__smkSupabaseSingleton = window.__smkInformeSbClient;
         return window.__smkInformeSbClient;
       }
 
