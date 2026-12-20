@@ -768,7 +768,6 @@
       const perfilCargo = (obtenerParamSeguro("perfilCargo") || idSesionConfirmado.perfilCargo || (usrPsicoCoincide ? usrPsico.perfilCargo : "") || "conductor").toLowerCase();
       const cupos = obtenerParamSeguro("cupos") || idSesionConfirmado.cupos || (usrPsicoCoincide ? usrPsico.cupos : "") || "";
 
-      // Trazabilidad B2B alineada para consola y telemetría
       const rutEmpresaParam = obtenerParamSeguro("rutEmpresa") || idSesionConfirmado.rutEmpresa || (usrPsicoCoincide ? usrPsico.rutEmpresa : "") || "";
       const codigoCompraParam = obtenerParamSeguro("codigoCompra") || idSesionConfirmado.codigoCompra || (usrPsicoCoincide ? usrPsico.codigoCompra : "") || "";
       const tokenTrabajadorParam = obtenerParamSeguro("token") || idSesionConfirmado.token || (usrPsicoCoincide ? usrPsico.token : "") || "";
@@ -1210,18 +1209,51 @@
         return nuevoFolio;
       }
 
-      function extraerMetricasModulosSesion() {
+      function leerMetricaModuloDetalle(modId) {
+        const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
         const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
-        const modulosObj = (sesGlobal && typeof sesGlobal.modulos === "object") ? sesGlobal.modulos : {};
-        const testObj = modulosObj.test_factores || modulosObj.factores_humanos || {};
+        const modGlobal = (sesGlobal && typeof sesGlobal.modulos === "object") ? sesGlobal.modulos : {};
+
+        for (const cid of candidatosId) {
+          for (const pref of prefijosScope) {
+            const raw = parseJsonSafe(localStorage.getItem(`${pref}_modulo_${cid}`));
+            if (raw && typeof raw === "object") return raw;
+          }
+          if (modGlobal[cid] && typeof modGlobal[cid] === "object") return modGlobal[cid];
+        }
+        return null;
+      }
+
+      function extraerMetricasModulosSesion() {
+        const modulosDetalle = {};
+        const modulosLista = estadosModulosActuales.map((m) => {
+          const raw = leerMetricaModuloDetalle(m.id) || {};
+          const inner = (raw.data && typeof raw.data === "object") ? { ...raw.data, ...raw } : raw;
+          modulosDetalle[m.id] = inner;
+          const promMs = inner.promedioCompensadoMs ?? inner.promedioMs ?? inner.promedioTiempo ?? inner.audio_rt_neto_ms ?? null;
+          const prec = inner.precision ?? inner.efectividad ?? inner.bimanual_tracking_pct ?? inner.punteo_pct ?? null;
+          const errores = Number(inner.anticipaciones ?? inner.toques ?? inner.errores ?? inner.falsas_alarmas_audio ?? 0) || 0;
+          const metrica = esNumeroValido(promMs) ? `${promMs} ms` : (esNumeroValido(prec) ? `${prec}%` : (m.tieneTelemetria ? "Registrado" : "Pendiente"));
+          return {
+            modId: m.id,
+            nombre: `${m.num}. ${m.titulo}`,
+            metrica,
+            precision: esNumeroValido(prec) ? `${prec}%` : (m.tieneTelemetria ? "Registrado" : "--"),
+            errores: String(errores),
+            estado: m.tieneTelemetria ? "EJECUTADO" : "PENDIENTE"
+          };
+        });
+
+        const testObj = modulosDetalle.test_factores || {};
         const riesgoRaw = Number(testObj.riesgoOperacionalPct ?? testObj.indiceRiesgoPct);
         const riesgoPct = Number.isFinite(riesgoRaw) ? Math.max(0, Math.min(100, Math.round(riesgoRaw * 10) / 10)) : null;
         const aptitudPct = riesgoPct !== null ? Math.max(0, Math.min(100, Math.round((100 - riesgoPct) * 10) / 10)) : null;
-        return { modulosObj, riesgoPct, aptitudPct };
+        const firmaDataUrl = idSesionConfirmado.firma || idSesionConfirmado.firmaDataUrl || (usrPsicoCoincide ? (usrPsico.firma || usrPsico.firmaDataUrl || "") : "") || null;
+        return { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl };
       }
 
       async function persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado) {
-        const { modulosObj, riesgoPct, aptitudPct } = extraerMetricasModulosSesion();
+        const { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl } = extraerMetricasModulosSesion();
         const coberturaPct = totalRequeridosActual > 0 ? Math.round((conTelemetriaCountActual / totalRequeridosActual) * 100) : 0;
         const ahora = new Date();
         const vigenciaDias = 180;
@@ -1248,7 +1280,10 @@
           venceFecha,
           modulosCompletados: conTelemetriaCountActual,
           totalModulos: totalRequeridosActual,
-          modulosDetalle: modulosObj,
+          modulos: modulosLista,
+          modulosDetalle,
+          firma: firmaDataUrl,
+          firmaPresente: Boolean(firmaDataUrl),
           resumenEjecutivo: `Batería ${etiquetaPerfil} con ${conTelemetriaCountActual}/${totalRequeridosActual} módulos con telemetría (${coberturaPct}%).`,
           hashIntegridad: hashPericial,
           enlaceInforme: enlaceInformeAbs,
@@ -1257,7 +1292,7 @@
 
         if (SyncCore && typeof SyncCore.guardarInformeCanonico === "function") SyncCore.guardarInformeCanonico(registroCanon);
         if (SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function") await SyncCore.sincronizarInformeRemoto(registroCanon);
-        return { registroCanon, coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial };
+        return { registroCanon, coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl };
       }
 
       async function sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs) {
@@ -1284,7 +1319,7 @@
           if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") SyncCore.guardarEstadoConsolidado(payloadEstado);
         } catch (_e) {}
 
-        const { coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial } = await persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado);
+        const { coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl } = await persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado);
 
         await dispararEventoMenu("INFORME_PERICIAL_EMITIDO_B2B", {
           estado: "EJECUTADO",
@@ -1298,7 +1333,10 @@
           integrity_hash: hashPericial,
           enlace_informe_pericial: enlaceInformeAbs,
           modulos_completados: conTelemetriaCountActual,
-          total_modulos: totalRequeridosActual
+          total_modulos: totalRequeridosActual,
+          modulos_detalle: modulosLista,
+          firma_presente: Boolean(firmaDataUrl),
+          firma_data_url: firmaDataUrl || null
         });
       }
 
@@ -1307,13 +1345,14 @@
         const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
         const enlaceTrabajadorAbs = new URL(construirUrlDestinoTrabajador(), window.location.href).toString();
 
-        await sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
-
         if (localStorage.getItem(keyAutoEnvio) === "ENVIADO") {
           estadoEnvioEl.textContent = correoEncargadoEmpresa ? `✓ Informe pericial enviado automáticamente a ${correoEncargadoEmpresa}` : "✓ Batería completa con telemetría e informe pericial registrados para la empresa";
           estadoEnvioEl.className = "estado-envio-informe ok";
           return true;
         }
+
+        await sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
+
         if (enviandoInformeEnCurso) return false;
         if (!forzarIntento && localStorage.getItem(keyIntentoEnvio) === "1") {
           estadoEnvioEl.textContent = correoEncargadoEmpresa ? `Aviso registrado para ${correoEncargadoEmpresa} (respaldo local activo)` : "Batería completada con telemetría (sin correo de encargado configurado en la sesión)";
