@@ -13,6 +13,9 @@
   const PREFIX_CANON_SESION = "smk_psico_canon_sesion_";
   const PREFIX_CANON_FOLIO = "smk_psico_canon_folio_";
 
+  const DEFAULT_SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
+  const DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k";
+
   function esNumeroFinito(val) {
     return typeof val === "number" && Number.isFinite(val);
   }
@@ -89,11 +92,14 @@
   function variantesSessionId(rawSession, rut) {
     const base = normalizarSessionId(rawSession, rut);
     const original = String(rawSession || "").trim();
-    const set = new Set([base, original].filter(Boolean));
-    if (base.startsWith("SESION_PSICO_")) {
-      const sufijo = base.slice("SESION_PSICO_".length);
-      set.add(`SESION_B2B_${sufijo}`);
-      set.add(`SESION_PRO_${sufijo}`);
+    const sinSufijoRama = base.replace(/_[A-Z0-9]{3,8}$/i, "");
+    const set = new Set([base, original, sinSufijoRama].filter(Boolean));
+    for (const item of Array.from(set)) {
+      if (item.startsWith("SESION_PSICO_")) {
+        const sufijo = item.slice("SESION_PSICO_".length);
+        set.add(`SESION_B2B_${sufijo}`);
+        set.add(`SESION_PRO_${sufijo}`);
+      }
     }
     return Array.from(set);
   }
@@ -302,7 +308,6 @@
       storageSetSafe(key, JSON.stringify(resumenLigeroHdv(combinado)));
     }
 
-    // Actualiza tanto la nómina clásica como la nómina de enlaces de la consola
     actualizarListaNomina(STORAGE_KEYS.NOMINA, combinado, cRut, sId);
     actualizarListaNomina(STORAGE_KEYS.NOMINA_ENLACES, combinado, cRut, sId);
 
@@ -525,8 +530,15 @@
   function obtenerClienteSupabase() {
     if (!window.supabase || typeof window.supabase.createClient !== "function") return null;
     const cfg = window.SMK_SUPABASE_CONFIG || window.__SMK_SUPABASE__ || window.SMK_ENV || null;
-    const url = cfg?.url || cfg?.supabaseUrl || window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ || "";
-    const key = cfg?.anonKey || cfg?.key || cfg?.supabaseAnonKey || window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ || "";
+    const tel = window.SmkSupabaseTelemetry || null;
+    const url = String(
+      cfg?.url || cfg?.supabaseUrl || window.SUPABASE_URL || window.__SMK_SUPABASE_URL__ ||
+      tel?.url || tel?.supabaseUrl || DEFAULT_SUPABASE_URL
+    ).trim();
+    const key = String(
+      cfg?.anonKey || cfg?.key || cfg?.supabaseAnonKey || window.SUPABASE_ANON_KEY || window.__SMK_SUPABASE_ANON_KEY__ ||
+      tel?.anonKey || tel?.supabaseKey || DEFAULT_SUPABASE_ANON_KEY
+    ).trim();
     if (!url || !key) return null;
     if (
       !window.__smkPsicoSbClient ||
@@ -658,12 +670,21 @@
     return certOk || evalOk;
   }
 
+  function puntajeCompletitudCanon(canon) {
+    if (!canon || typeof canon !== "object") return -1;
+    const cov = Number(canon.coberturaPct ?? canon.pctCobertura ?? 0) || 0;
+    const mods = Array.isArray(canon.modulos) ? canon.modulos.length : 0;
+    return cov * 100 + mods;
+  }
+
   async function consultarInformeRemoto({ sessionId = "", folio = "", rut = "" } = {}) {
     const sb = obtenerClienteSupabase();
     const cRut = limpiarRut(rut);
     const folioLimpio = normalizarFolio(folio);
     const variantes = sessionId ? variantesSessionId(sessionId, cRut) : [];
     if (!sb || (!folioLimpio && !variantes.length && !cRut)) return null;
+
+    let mejorCanon = null;
 
     try {
       let rows = [];
@@ -700,13 +721,11 @@
         const row = rows[0];
         const rawPayload = parseJsonSafe(row.payload_json, null);
         if (rawPayload && typeof rawPayload === "object") {
-          const canon = {
+          mejorCanon = {
             ...rawPayload,
             folio: normalizarFolio(rawPayload.folio || row.folio),
             sessionId: normalizarSessionId(rawPayload.sessionId || row.session_id, cRut)
           };
-          guardarInformeCanonico(canon);
-          return canon;
         }
       }
 
@@ -715,10 +734,9 @@
         .select("id, created_at, company_id, evaluated_rut, evaluated_name, module_code, integrity_hash, metrics")
         .eq("module_code", "INFORME_PERICIAL_CONSOLIDADO")
         .order("id", { ascending: false })
-        .limit(80);
+        .limit(120);
 
       if (!evalErr && Array.isArray(evalRows)) {
-        // 1. Prioridad exacta por folio o variante de session_id
         let match = evalRows.find((r) => {
           const m = r && r.metrics && typeof r.metrics === "object" ? r.metrics : {};
           const fRow = normalizarFolio(m.folio || "");
@@ -728,19 +746,24 @@
           return false;
         });
 
-        // 2. Fallback por RUT solo si no venía folio ni sesión
-        if (!match && cRut && !folioLimpio && !variantes.length) {
-          match = evalRows.find((r) => limpiarRut(r.evaluated_rut || "") === cRut);
+        if (!match && cRut) {
+          const baseRut = cRut.length > 1 ? cRut.slice(0, -1) : cRut;
+          match = evalRows.find((r) => {
+            const rClean = limpiarRut(r.evaluated_rut || "");
+            return rClean === cRut || (baseRut && rClean.startsWith(baseRut));
+          });
         }
 
         if (match) {
           const m = match.metrics || {};
-          const canon = {
+          const canonEval = {
             folio: normalizarFolio(m.folio || folioLimpio),
             sessionId: normalizarSessionId(m.session_id || sessionId, cRut),
             rut: formatearRutChileno(match.evaluated_rut || rut),
             nombre: match.evaluated_name || "",
             empresa: match.company_id || "",
+            rutEmpresa: m.rut_empresa || "",
+            codigoCompra: m.codigo_compra || "",
             dictamen: m.dictamen || "REGISTRADO",
             riesgoPct: aNumeroONull(m.pct_riesgo_evaluacion),
             aptitudPct: aNumeroONull(m.indice_aptitud_evaluacion),
@@ -751,14 +774,21 @@
             hashIntegridad: match.integrity_hash || "",
             informeListo: true
           };
-          guardarInformeCanonico(canon);
-          return canon;
+
+          if (!mejorCanon || puntajeCompletitudCanon(canonEval) >= puntajeCompletitudCanon(mejorCanon)) {
+            mejorCanon = { ...(mejorCanon || {}), ...canonEval };
+          }
         }
+      }
+
+      if (mejorCanon) {
+        guardarInformeCanonico(mejorCanon);
+        return mejorCanon;
       }
 
       return null;
     } catch (_e) {
-      return null;
+      return mejorCanon;
     }
   }
 
@@ -877,7 +907,6 @@
     return { enviados, pendientes: pendientes.length };
   }
 
-  // Reintenta cola de correos en segundo plano al cargar
   setTimeout(() => { procesarColaCorreos().catch(() => {}); }, 2500);
 
   window.SmkPsicoSync = {
