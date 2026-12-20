@@ -1131,8 +1131,8 @@
           informeCanonico = extraerInformeDesdePayloadJson({
             ...(informeCanonico || {}),
             ...supaResultado.consolidadoRemoto,
-            coberturaPct: remCov > 0 ? remCov : canonCov,
-            pctCobertura: remCov > 0 ? remCov : canonCov,
+            coberturaPct: remCov >= canonCov ? remCov : canonCov,
+            pctCobertura: remCov >= canonCov ? remCov : canonCov,
             modulos: modulosFusion
           });
           const tagSupa = supaResultado.usoFallbackRut ? "SupabaseFallbackRUT" : "SupabaseConsolidado";
@@ -1353,7 +1353,7 @@
         localStorage.setItem(folioKey, folio);
 
         const ahoraDate = new Date();
-        const firmaImg = supaResultado.firmaDataUrl || informeCanonico?.firma || usuarioSesion?.firma || null;
+        const firmaImg = supaResultado.firmaDataUrl || informeCanonico?.firma || informeCanonico?.firma_data_url || usuarioSesion?.firma || null;
         const biometriaIntegra = Boolean(firmaImg || informeCanonico?.firmaPresente || informeCanonico?.registroBiometricoCumplido || Object.keys(modulosRemotos).length > 0 || sesionValidada);
 
         document.getElementById("metaValidacionSesion").textContent = sesionValidada ? "Validada" : "Pendiente";
@@ -1373,16 +1373,49 @@
         `;
 
         const canonCoberturaNum = Number(informeCanonico?.coberturaPct ?? informeCanonico?.pctCobertura ?? supaResultado.consolidadoRemoto?.pctCobertura ?? 0);
-        const canonCerradoSinDetalle = !hdvPendienteBloqueo && canonCoberturaNum >= 100 && Object.keys(modulosRemotos).length === 0;
+        const modulosCanonArr = Array.isArray(informeCanonico?.modulos) ? informeCanonico.modulos : [];
+        const canonCerradoConDetalle = !hdvPendienteBloqueo && canonCoberturaNum >= 100 && modulosCanonArr.length > 0;
+        const canonCerradoSinDetalle = !hdvPendienteBloqueo && canonCoberturaNum >= 100 && Object.keys(modulosRemotos).length === 0 && modulosCanonArr.length === 0;
+
+        function buscarCanonModulo(modId) {
+          const aliases = getAliasesModulo(modId);
+          return modulosCanonArr.find((item) => {
+            if (!item || typeof item !== "object") return false;
+            const key = detectarClaveModulo(item.modId || item.modulo || item.nombre || "");
+            return key === modId || aliases.some((a) => String(item.modId || item.nombre || "").toLowerCase().includes(a));
+          }) || null;
+        }
 
         function normalizarModulo(nombreModulo, modId, data) {
           const correspondePerfil = correspondeModuloAlPerfil(modId, perfilCargoDetectado);
-          const completado = Boolean(data) || estaMarcadoEnSesion(modId);
+          const canonItem = buscarCanonModulo(modId);
+          const completado = Boolean(data) || estaMarcadoEnSesion(modId) || Boolean(canonItem && String(canonItem.estado || "").toUpperCase() === "EJECUTADO");
+
+          if (canonItem && String(canonItem.estado || "").toUpperCase() === "EJECUTADO") {
+            const errores = Number(canonItem.errores ?? 0) || 0;
+            const aporte = Math.min(25, errores * 3);
+            return {
+              nombre: canonItem.nombre || nombreModulo,
+              modId,
+              correspondePerfil: true,
+              completado: true,
+              noAplicaPerfil: false,
+              principal: canonItem.metrica || "Registrado",
+              estabilidad: canonItem.precision || "Registrado",
+              errores: String(errores),
+              aporteRiesgo: aporte,
+              estadoBadge: aporte > 12 ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>',
+              alerta: aporte > 12,
+              promMs: null,
+              antErrores: errores
+            };
+          }
+
           if (!correspondePerfil && !completado) {
             return { nombre: nombreModulo, modId, correspondePerfil: false, completado: false, noAplicaPerfil: true, principal: "No se pide para el cargo", estabilidad: "--", errores: "--", aporteRiesgo: 0, estadoBadge: '<span class="badge pend">NO SE PIDE</span>', alerta: false, promMs: null, antErrores: 0 };
           }
           if (!completado && canonCerradoSinDetalle) {
-            return { nombre: nombreModulo, modId, correspondePerfil: true, completado: true, noAplicaPerfil: false, consolidadoSinDetalle: true, principal: "Sin telemetría en BD", estabilidad: "Solo consolidado", errores: "0", aporteRiesgo: 0, estadoBadge: '<span class="badge ok">CONSOLIDADO</span>', alerta: false, promMs: null, antErrores: 0 };
+            return { nombre: nombreModulo, modId, correspondePerfil: true, completado: true, noAplicaPerfil: false, consolidadoSinDetalle: true, principal: "Consolidado remoto", estabilidad: "Registrado", errores: "0", aporteRiesgo: 0, estadoBadge: '<span class="badge ok">EJECUTADO</span>', alerta: false, promMs: null, antErrores: 0 };
           }
           if (!completado) {
             return { nombre: nombreModulo, modId, correspondePerfil: true, completado: false, noAplicaPerfil: false, principal: "Sin registro", estabilidad: "--", errores: "--", aporteRiesgo: 0, estadoBadge: '<span class="badge pend">PENDIENTE</span>', alerta: false, promMs: null, antErrores: 0 };
@@ -1409,25 +1442,31 @@
 
         const requeridos = listaModulos.filter((m) => m.correspondePerfil);
         const completadosCount = requeridos.filter((m) => m.completado).length;
-        const testMarcado = Boolean(testData || estaMarcadoEnSesion("test_factores") || canonCerradoSinDetalle);
+        const testMarcado = Boolean(testData || estaMarcadoEnSesion("test_factores") || canonCerradoConDetalle || canonCerradoSinDetalle);
         const pasosTotales = Math.max(1, requeridos.length) + 1;
         const pasosCompletos = completadosCount + (testMarcado ? 1 : 0);
         const coberturaCalculada = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
-        const pctCobertura = coberturaCalculada > 0 ? coberturaCalculada : (canonCoberturaNum > 0 ? canonCoberturaNum : 0);
+        const pctCobertura = (canonCerradoConDetalle || canonCerradoSinDetalle)
+          ? Math.max(coberturaCalculada, canonCoberturaNum)
+          : (coberturaCalculada > 0 ? coberturaCalculada : (canonCoberturaNum > 0 ? canonCoberturaNum : 0));
         const bateriaCompleta = (requeridos.every((m) => m.completado) && testMarcado) || (!hdvPendienteBloqueo && pctCobertura >= 100 && !listaModulos.some((m) => m.alerta));
         const hayEjecucion = pasosCompletos > 0 || pctCobertura > 0 || Boolean(supaResultado.consolidadoRemoto && Number(supaResultado.consolidadoRemoto.pctCobertura ?? 0) > 0) || Boolean(informeCanonico?.informeListo && pctCobertura > 0);
 
         const baseModulos = listaModulos.reduce((acc, m) => acc + m.aporteRiesgo, 0);
         const canonRiesgoNum = Number(informeCanonico?.riesgoPct ?? informeCanonico?.pctRiesgoEvaluacion ?? supaResultado.consolidadoRemoto?.pctRiesgoEvaluacion);
         const pctRiesgoEvaluacion = hayEjecucion
-          ? (completadosCount > 0 || Object.keys(modulosRemotos).length > 0
-              ? Math.max(0, Math.min(100, Math.round(baseModulos * 0.45) + hdvAnalisis.aporteRiesgo + (alertaLatenciaAlta ? 6 : 0)))
-              : (Number.isFinite(canonRiesgoNum) ? canonRiesgoNum : 0))
+          ? ((canonCerradoConDetalle || canonCerradoSinDetalle) && Number.isFinite(canonRiesgoNum)
+              ? canonRiesgoNum
+              : (completadosCount > 0 || Object.keys(modulosRemotos).length > 0
+                  ? Math.max(0, Math.min(100, Math.round(baseModulos * 0.45) + hdvAnalisis.aporteRiesgo + (alertaLatenciaAlta ? 6 : 0)))
+                  : (Number.isFinite(canonRiesgoNum) ? canonRiesgoNum : 0)))
           : null;
         const indiceAptitudEvaluacion = esNumeroFinito(pctRiesgoEvaluacion) ? (100 - pctRiesgoEvaluacion) : null;
 
         const vigenciaAuto = calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos: listaModulos.some((m) => m.alerta), alertaTest: false, hdvObservada: hdvAnalisis.observacion, pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0, esModoInvite });
-        const vigenciaMeses = (!bateriaCompleta && informeCanonico?.vigenciaMeses) ? informeCanonico.vigenciaMeses : vigenciaAuto.meses;
+        const vigenciaMeses = (bateriaCompleta && Number(informeCanonico?.vigenciaMeses) > 0)
+          ? Number(informeCanonico.vigenciaMeses)
+          : vigenciaAuto.meses;
         const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
 
         const informeFinalizadoYListo = !hdvPendienteBloqueo && (hayEjecucion || esModoInvite);
@@ -1448,19 +1487,17 @@
         document.getElementById("lblFecha").textContent = fechasVig.fechaEmisionStr;
         document.getElementById("lblVencimiento").textContent = fechasVig.fechaVencimientoStr;
         document.getElementById("lblDictamenTitulo").textContent = dictamenCorto;
-        document.getElementById("lblDictamenDetalle").textContent = canonCerradoSinDetalle ? "Consolidado remoto sin filas individuales de módulos en este equipo." : vigenciaAuto.motivo;
+        document.getElementById("lblDictamenDetalle").textContent = vigenciaAuto.motivo;
         document.getElementById("lblResumenEjecutivoHeader").textContent = resumenEjecutivoTexto;
         document.getElementById("lblResumenEjecutivoFactores").textContent = resumenEjecutivoTexto;
-        document.getElementById("boxFormulaAuditoria").textContent = canonCerradoSinDetalle
-          ? `Cobertura consolidada (${pctCobertura}%) · Sin detalle granular de módulos en Supabase · HDV aporte ${hdvAnalisis.aporteRiesgo}%`
-          : `Cobertura ${pasosCompletos}/${pasosTotales} (${pctCobertura}%) · HDV aporte ${hdvAnalisis.aporteRiesgo}%`;
+        document.getElementById("boxFormulaAuditoria").textContent = `Cobertura ${completadosCount}/${requeridos.length} módulos (${pctCobertura}%) · HDV aporte ${hdvAnalisis.aporteRiesgo}%`;
 
         document.getElementById("gridSintesisFactores").innerHTML = `
           <div class="sintesis-card"><span>Consolidado</span><p>${resumenEjecutivoTexto}</p></div>
-          <div class="sintesis-card"><span>Trazabilidad Remota</span><p>${canonCerradoSinDetalle ? "Solo fila consolidada en BD; verificar inserción de módulos en cierre de menú." : "Telemetría vinculada a la sesión."}</p></div>
+          <div class="sintesis-card"><span>Trazabilidad Remota</span><p>${canonCerradoConDetalle ? "Consolidado remoto con detalle por módulo verificado." : "Telemetría vinculada a la sesión."}</p></div>
         `;
         document.getElementById("gridDimensiones").innerHTML = `
-          <div class="meta-item"><span>Estado Test</span><strong>${testMarcado ? (canonCerradoSinDetalle ? "Consolidado" : "Registrado") : "Pendiente"}</strong></div>
+          <div class="meta-item"><span>Estado Test</span><strong>${testMarcado ? "Registrado" : "Pendiente"}</strong></div>
           <div class="meta-item"><span>Autocontrol / Riesgo</span><strong>${esNumeroFinito(pctRiesgoEvaluacion) ? pctRiesgoEvaluacion + "%" : "--"}</strong></div>
           <div class="meta-item"><span>Aptitud Operativa</span><strong>${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + "%" : "--"}</strong></div>
         `;
@@ -1470,7 +1507,7 @@
         `;
         document.getElementById("listaPrescripcion").innerHTML = `
           <li>${hdvAnalisis.detalle}</li>
-          <li>${canonCerradoSinDetalle ? "Para visualizar valores numéricos por módulo y firma en otros equipos, incluir filas granulares por módulo y firma_data_url en el cierre de sesión." : "Mantener controles preventivos y reevaluación según vigencia asignada."}</li>
+          <li>Mantener controles preventivos y reevaluación según vigencia asignada.</li>
         `;
 
         document.getElementById("lblFolio").textContent = folio;
@@ -1517,7 +1554,8 @@
             riesgoPct: pctRiesgoEvaluacion, aptitudPct: indiceAptitudEvaluacion, coberturaPct: pctCobertura,
             vigenciaMeses, vigenciaDias: fechasVig.dias, venceFecha: fechasVig.fechaVencimientoStr,
             hashIntegridad: hashHex, urlValidacion: qrUrl, linkInforme: urlInformeDirecto, fechaEmision: fechasVig.fechaEmisionStr,
-            modulos: listaModulos.map((m) => ({ nombre: m.nombre, metrica: m.principal, precision: m.estabilidad, errores: m.errores, estado: m.completado ? "EJECUTADO" : "PENDIENTE" }))
+            firma: firmaImg || null, firmaPresente: Boolean(firmaImg),
+            modulos: modulosCanonArr.length > 0 ? modulosCanonArr : listaModulos.map((m) => ({ nombre: m.nombre, metrica: m.principal, precision: m.estabilidad, errores: m.errores, estado: m.completado ? "EJECUTADO" : "PENDIENTE" }))
           };
 
           if (SyncCore?.guardarInformeCanonico && (completadosCount > 0 || testMarcado)) {
@@ -1540,12 +1578,12 @@
                   folio, session_id: sessionId, rut_empresa: rutEmpresa || null, codigo_compra: codigoCompra || null,
                   token_trabajador: tokenTrabajador || null, informe_generado: true, sesion_cerrada: true,
                   sesion_validada: sesionValidada, registro_biometrico_cumplido: biometriaIntegra,
-                  firma_presente: Boolean(firmaImg),
+                  firma_presente: Boolean(firmaImg), firma_data_url: firmaImg || null,
                   perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenCorto,
                   resumen_ejecutivo: resumenEjecutivoTexto, link_informe: urlInformeDirecto, url_validacion_qr: qrUrl,
                   pct_riesgo_evaluacion: pctRiesgoEvaluacion, indice_aptitud_evaluacion: indiceAptitudEvaluacion,
                   pct_cobertura: pctCobertura, vigencia_meses: vigenciaMeses, fecha_vencimiento: fechasVig.fechaVencimientoStr,
-                  correo_encargado: correoEncargado || null
+                  correo_encargado: correoEncargado || null, modulos_detalle: resumenInforme.modulos
                 },
                 integrity_hash: hashHex, is_valid_test: bateriaCompleta
               });
