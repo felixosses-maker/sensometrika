@@ -764,6 +764,8 @@
           modulos: {},
           metaRemota: null,
           consolidadoRemoto: null,
+          firmaDataUrl: null,
+          modulosDetalle: null,
           origen: null,
           usoFallbackRut: false,
           diagnostico: ""
@@ -848,7 +850,9 @@
             venceFecha: mMetrics.fecha_vencimiento || null,
             sesionValidada: Boolean(mMetrics.sesion_validada),
             registroBiometricoCumplido: Boolean(mMetrics.registro_biometrico_cumplido),
-            firmaPresente: Boolean(mMetrics.firma_presente),
+            firmaPresente: Boolean(mMetrics.firma_presente || mMetrics.firma_data_url),
+            firma: mMetrics.firma_data_url || mMetrics.firma || null,
+            modulos: Array.isArray(mMetrics.modulos_detalle) ? mMetrics.modulos_detalle : [],
             hashIntegridad: row.integrity_hash || null
           });
 
@@ -888,6 +892,12 @@
                   folio: rowFolio || folioNorm || null,
                   sessionId: rowSession || sessionActual || null
                 };
+              }
+              if (!resultado.firmaDataUrl && (mMetrics.firma_data_url || mMetrics.firma)) {
+                resultado.firmaDataUrl = mMetrics.firma_data_url || mMetrics.firma;
+              }
+              if (!resultado.modulosDetalle && Array.isArray(mMetrics.modulos_detalle) && mMetrics.modulos_detalle.length > 0) {
+                resultado.modulosDetalle = mMetrics.modulos_detalle;
               }
 
               if (codeNorm === "INFORME_PERICIAL_CONSOLIDADO") {
@@ -1057,13 +1067,18 @@
         ].filter(Boolean)));
 
         const supaResultado = await hidratarModulosDesdeSupabase(cleanRutBase, rutBase, sesionesCandidatasBase, sessionIdBase, folioUrl || informeCanonico?.folio || "");
-        const modulosDesdeCanon = mapearArregloModulosCanon(informeCanonico?.modulos);
+        const modulosArrFuente = (Array.isArray(supaResultado.modulosDetalle) && supaResultado.modulosDetalle.length > 0)
+          ? supaResultado.modulosDetalle
+          : (informeCanonico?.modulos || []);
+        const modulosDesdeCanon = mapearArregloModulosCanon(modulosArrFuente);
         const modulosRemotos = { ...modulosDesdeCanon, ...(supaResultado.modulos || {}) };
         const metaRemota = supaResultado.metaRemota || null;
 
         if (supaResultado.consolidadoRemoto) {
           const prevModulos = Array.isArray(informeCanonico?.modulos) ? informeCanonico.modulos : [];
-          const remModulos = Array.isArray(supaResultado.consolidadoRemoto.modulos) ? supaResultado.consolidadoRemoto.modulos : [];
+          const remModulos = Array.isArray(supaResultado.consolidadoRemoto.modulos) && supaResultado.consolidadoRemoto.modulos.length > 0
+            ? supaResultado.consolidadoRemoto.modulos
+            : (supaResultado.modulosDetalle || []);
           const modulosFusion = remModulos.length > 0 ? remModulos : prevModulos;
           const remCov = Number(supaResultado.consolidadoRemoto.pctCobertura ?? 0);
           const canonCov = Number(informeCanonico?.coberturaPct ?? informeCanonico?.pctCobertura ?? 0);
@@ -1292,15 +1307,15 @@
         localStorage.setItem(folioKey, folio);
 
         const ahoraDate = new Date();
-        const firmaImg = usuarioSesion?.firma || informeCanonico?.firma || null;
-        const biometriaIntegra = Boolean(firmaImg || informeCanonico?.registroBiometricoCumplido || Object.keys(modulosRemotos).length > 0 || sesionValidada);
+        const firmaImg = supaResultado.firmaDataUrl || informeCanonico?.firma || usuarioSesion?.firma || null;
+        const biometriaIntegra = Boolean(firmaImg || informeCanonico?.firmaPresente || informeCanonico?.registroBiometricoCumplido || Object.keys(modulosRemotos).length > 0 || sesionValidada);
 
         document.getElementById("metaValidacionSesion").textContent = sesionValidada ? "Validada" : "Pendiente";
         document.getElementById("metaBioCumplimiento").textContent = biometriaIntegra ? "Cumplido" : "Pendiente";
         document.getElementById("gridFirmaValidacion").innerHTML = `
           <div class="firma-card">
             <span class="firma-card-tag">Firma Digital del Evaluado</span>
-            <div class="firma-box ${firmaImg ? "has-img" : ""}">${firmaImg ? `<img src="${firmaImg}" alt="Firma">` : `<span>${biometriaIntegra ? "Firma registrada en sesión" : "Sin firma"}</span>`}</div>
+            <div class="firma-box ${firmaImg ? "has-img" : ""}">${firmaImg ? `<img src="${firmaImg}" alt="Firma">` : `<span>${biometriaIntegra ? "Respaldo de sesión sin imagen en este PC" : "Sin firma"}</span>`}</div>
             <span class="firma-ts">${firmaImg ? "Firmado ✓" : "Verificación de sesión"}</span>
           </div>
           <div class="validacion-sesion-panel">
@@ -1321,7 +1336,7 @@
             return { nombre: nombreModulo, modId, correspondePerfil: false, completado: false, noAplicaPerfil: true, principal: "No se pide para el cargo", estabilidad: "--", errores: "--", aporteRiesgo: 0, estadoBadge: '<span class="badge pend">NO SE PIDE</span>', alerta: false, promMs: null, antErrores: 0 };
           }
           if (!completado && canonCerradoSinDetalle) {
-            return { nombre: nombreModulo, modId, correspondePerfil: true, completado: true, noAplicaPerfil: false, consolidadoSinDetalle: true, principal: "Consolidado remoto", estabilidad: "Sin detalle", errores: "0", aporteRiesgo: 0, estadoBadge: '<span class="badge ok">CONSOLIDADO</span>', alerta: false, promMs: null, antErrores: 0 };
+            return { nombre: nombreModulo, modId, correspondePerfil: true, completado: true, noAplicaPerfil: false, consolidadoSinDetalle: true, principal: "Sin telemetría en BD", estabilidad: "Solo consolidado", errores: "0", aporteRiesgo: 0, estadoBadge: '<span class="badge ok">CONSOLIDADO</span>', alerta: false, promMs: null, antErrores: 0 };
           }
           if (!completado) {
             return { nombre: nombreModulo, modId, correspondePerfil: true, completado: false, noAplicaPerfil: false, principal: "Sin registro", estabilidad: "--", errores: "--", aporteRiesgo: 0, estadoBadge: '<span class="badge pend">PENDIENTE</span>', alerta: false, promMs: null, antErrores: 0 };
@@ -1374,6 +1389,10 @@
         const dictamenCorto = `DICTAMEN PERICIAL · ${estadoResumenCorto}`;
         const resumenEjecutivoTexto = `Evaluado ${nombre} (RUT ${rut}, empresa ${empresa}${rutEmpresa ? " / " + rutEmpresa : ""}) · Cobertura ${pctCobertura}% · Riesgo ${pctRiesgoEvaluacion ?? "--"}% · Aptitud ${indiceAptitudEvaluacion ?? "--"}%.`;
 
+        const bannerEl = document.getElementById("bannerDictamen");
+        bannerEl.classList.remove("apto", "proceso", "observado", "alerta");
+        bannerEl.classList.add(estadoResumenCorto === "APROBADO" ? "apto" : (estadoResumenCorto === "PENDIENTE HDV" ? "alerta" : (estadoResumenCorto === "CON OBSERVACIONES" ? "observado" : "proceso")));
+
         document.getElementById("lblCompletitudPill").textContent = `COBERTURA: ${pctCobertura}%`;
         document.getElementById("kpiPctRiesgo").textContent = esNumeroFinito(pctRiesgoEvaluacion) ? `${pctRiesgoEvaluacion}%` : "--%";
         document.getElementById("kpiIndiceAptitud").textContent = esNumeroFinito(indiceAptitudEvaluacion) ? `${indiceAptitudEvaluacion}%` : "--%";
@@ -1383,16 +1402,30 @@
         document.getElementById("lblFecha").textContent = fechasVig.fechaEmisionStr;
         document.getElementById("lblVencimiento").textContent = fechasVig.fechaVencimientoStr;
         document.getElementById("lblDictamenTitulo").textContent = dictamenCorto;
-        document.getElementById("lblDictamenDetalle").textContent = vigenciaAuto.motivo;
+        document.getElementById("lblDictamenDetalle").textContent = canonCerradoSinDetalle ? "Consolidado remoto sin filas individuales de módulos en este equipo." : vigenciaAuto.motivo;
         document.getElementById("lblResumenEjecutivoHeader").textContent = resumenEjecutivoTexto;
         document.getElementById("lblResumenEjecutivoFactores").textContent = resumenEjecutivoTexto;
         document.getElementById("boxFormulaAuditoria").textContent = canonCerradoSinDetalle
-          ? `Cobertura consolidada (${pctCobertura}%) sin detalle granular de módulos en Supabase · HDV aporte ${hdvAnalisis.aporteRiesgo}%`
+          ? `Cobertura consolidada (${pctCobertura}%) · Sin detalle granular de módulos en Supabase · HDV aporte ${hdvAnalisis.aporteRiesgo}%`
           : `Cobertura ${pasosCompletos}/${pasosTotales} (${pctCobertura}%) · HDV aporte ${hdvAnalisis.aporteRiesgo}%`;
-        document.getElementById("gridSintesisFactores").innerHTML = `<div class="sintesis-card"><span>Consolidado</span><p>${resumenEjecutivoTexto}</p></div>`;
-        document.getElementById("gridDimensiones").innerHTML = `<div class="meta-item"><span>Estado Test</span><strong>${testMarcado ? (canonCerradoSinDetalle ? "Consolidado" : "Registrado") : "Pendiente"}</strong></div>`;
-        document.getElementById("tbodyMatrizCruce").innerHTML = `<tr><td><strong>General</strong></td><td>${completadosCount}/${requeridos.length} módulos</td><td><span class="badge ok">AUDITADO</span></td><td>${estadoResumenCorto}</td></tr>`;
-        document.getElementById("listaPrescripcion").innerHTML = `<li>${hdvAnalisis.detalle}</li>`;
+
+        document.getElementById("gridSintesisFactores").innerHTML = `
+          <div class="sintesis-card"><span>Consolidado</span><p>${resumenEjecutivoTexto}</p></div>
+          <div class="sintesis-card"><span>Trazabilidad Remota</span><p>${canonCerradoSinDetalle ? "Solo fila consolidada en BD; verificar inserción de módulos en cierre de menú." : "Telemetría vinculada a la sesión."}</p></div>
+        `;
+        document.getElementById("gridDimensiones").innerHTML = `
+          <div class="meta-item"><span>Estado Test</span><strong>${testMarcado ? (canonCerradoSinDetalle ? "Consolidado" : "Registrado") : "Pendiente"}</strong></div>
+          <div class="meta-item"><span>Autocontrol / Riesgo</span><strong>${esNumeroFinito(pctRiesgoEvaluacion) ? pctRiesgoEvaluacion + "%" : "--"}</strong></div>
+          <div class="meta-item"><span>Aptitud Operativa</span><strong>${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + "%" : "--"}</strong></div>
+        `;
+        document.getElementById("tbodyMatrizCruce").innerHTML = `
+          <tr><td><strong>General</strong></td><td>${completadosCount}/${requeridos.length} módulos</td><td><span class="badge ok">AUDITADO</span></td><td>${estadoResumenCorto}</td></tr>
+          <tr><td><strong>Antecedentes HDV</strong></td><td>${hdvAnalisis.resumenCorto}</td><td><span class="badge ${hdvAnalisis.observacion ? "warn" : "ok"}">${hdvAnalisis.observacion ? "OBSERVADO" : "SIN ALERTA"}</span></td><td>${hdvAnalisis.detalle}</td></tr>
+        `;
+        document.getElementById("listaPrescripcion").innerHTML = `
+          <li>${hdvAnalisis.detalle}</li>
+          <li>${canonCerradoSinDetalle ? "Para visualizar valores numéricos por módulo y firma en otros equipos, incluir filas granulares por módulo y firma_data_url en el cierre de sesión." : "Mantener controles preventivos y reevaluación según vigencia asignada."}</li>
+        `;
 
         document.getElementById("lblFolio").textContent = folio;
         document.getElementById("lblSession").textContent = sessionId;
@@ -1461,6 +1494,7 @@
                   folio, session_id: sessionId, rut_empresa: rutEmpresa || null, codigo_compra: codigoCompra || null,
                   token_trabajador: tokenTrabajador || null, informe_generado: true, sesion_cerrada: true,
                   sesion_validada: sesionValidada, registro_biometrico_cumplido: biometriaIntegra,
+                  firma_presente: Boolean(firmaImg),
                   perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenCorto,
                   resumen_ejecutivo: resumenEjecutivoTexto, link_informe: urlInformeDirecto, url_validacion_qr: qrUrl,
                   pct_riesgo_evaluacion: pctRiesgoEvaluacion, indice_aptitud_evaluacion: indiceAptitudEvaluacion,
