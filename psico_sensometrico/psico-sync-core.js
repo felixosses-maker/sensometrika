@@ -553,7 +553,10 @@
   }
 
   async function upsertCertificadoSeguro(sb, filaCertificado) {
+    if (window.__smkCertFoliosDisabled) return false;
     const folioNorm = normalizarFolio(filaCertificado.folio);
+    if (!folioNorm) return false;
+
     try {
       const { error } = await sb
         .from("certificados_folios")
@@ -561,13 +564,16 @@
       if (!error) return true;
     } catch (_e) {}
 
-    // Fallback sin on_conflict (evita 400 si folio no es UNIQUE o faltan columnas en el esquema)
     try {
       const payloadMinimo = {
         folio: folioNorm,
-        session_id: filaCertificado.session_id,
-        payload_json: filaCertificado.payload_json
+        session_id: filaCertificado.session_id || null,
+        evaluado: filaCertificado.nombre || filaCertificado.evaluado || "Evaluado",
+        rut: filaCertificado.rut || "SIN-RUT",
+        dictamen: filaCertificado.dictamen || "REGISTRADO",
+        payload_json: filaCertificado.payload_json || {}
       };
+
       const { data: existentes, error: selErr } = await sb
         .from("certificados_folios")
         .select("folio")
@@ -581,6 +587,7 @@
           .eq("folio", folioNorm);
         return !updErr;
       }
+
       const { error: insErr } = await sb
         .from("certificados_folios")
         .insert(payloadMinimo);
@@ -596,7 +603,7 @@
     if (!registro || !folioNorm) return false;
 
     const sessionNorm = normalizarSessionId(registro.sessionId, registro.rut);
-    const rutFormateado = formatearRutChileno(registro.rut) || registro.rut || "";
+    const rutFormateado = formatearRutChileno(registro.rut) || registro.rut || "SIN-RUT";
     const rutLimpio = limpiarRut(registro.rut);
     const hashFinal = registro.hashIntegridad || registro.hash || `SMK-INT-${folioNorm.slice(-8)}`;
 
@@ -618,6 +625,7 @@
     const filaCertificado = {
       folio: folioNorm,
       session_id: sessionNorm,
+      evaluado: registro.nombre || "Evaluado",
       rut: rutFormateado,
       rut_limpio: rutLimpio,
       nombre: registro.nombre || "",
