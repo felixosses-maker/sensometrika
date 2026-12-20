@@ -505,7 +505,6 @@
       const MAX_FOTOS_HDV = 3;
       const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
       const UMBRAL_RIESGO_VIGENCIA = 30;
-      const PESO_TEST_RIESGO = 0.35;
       const DEFAULT_SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
       const DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k";
       const SyncCore = window.SmkPsicoSync || null;
@@ -541,14 +540,22 @@
       }
 
       function obtenerClienteSupabaseInforme() {
+        if (window.__smkInformeSbClient) return window.__smkInformeSbClient;
+        if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
+          window.__smkInformeSbClient = window.SmkSupabaseTelemetry.client;
+          return window.__smkInformeSbClient;
+        }
         if (SyncCore && typeof SyncCore.obtenerClienteSupabase === "function") {
           const c = SyncCore.obtenerClienteSupabase();
-          if (c) return c;
+          if (c) {
+            window.__smkInformeSbClient = c;
+            return c;
+          }
         }
-        if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) return window.SmkSupabaseTelemetry.client;
         const { urlSupa, keySupa } = resolverCredencialesSupabase();
         if (!window.supabase || typeof window.supabase.createClient !== "function" || !urlSupa || !keySupa) return null;
-        return window.supabase.createClient(urlSupa, keySupa);
+        window.__smkInformeSbClient = window.supabase.createClient(urlSupa, keySupa);
+        return window.__smkInformeSbClient;
       }
 
       function normalizarSearchParams(rawSearch) {
@@ -602,7 +609,8 @@
       const sanitizarParteClave = (val) => String(val || "").replace(/[^A-Za-z0-9_-]/g, "_");
       const normalizarSessionBase = (s) => String(s || "").trim()
         .replace(/^SESION_B2B_/, "SESION_PSICO_")
-        .replace(/^SESION_PRO_/, "SESION_PSICO_");
+        .replace(/^SESION_PRO_/, "SESION_PSICO_")
+        .replace(/_[A-Z0-9]{3,8}$/i, (m) => (/_B\d+$/i.test(m) ? "" : m));
 
       const modeParamInicial = (obtenerParamSeguro("mode") || "b2b").toLowerCase();
       const esModoB2C = modeParamInicial === "b2c" || modeParamInicial === "particular";
@@ -656,6 +664,14 @@
         return [modId];
       }
 
+      function detectarClaveModulo(rawNombre) {
+        const s = String(rawNombre || "").toLowerCase();
+        for (const modKey of ["reactimetro", "palancas", "punteo", "vigilancia", "cargadual", "test_factores"]) {
+          if (getAliasesModulo(modKey).some((a) => s.includes(a))) return modKey;
+        }
+        return null;
+      }
+
       function esPayloadModuloValido(obj) {
         if (!obj || typeof obj !== "object") return false;
         const clavesMetricas = [
@@ -667,7 +683,7 @@
           "promedioMs", "promedioTiempo", "latenciaPromedioMs", "promedioCompensadoMs",
           "toques", "contactos", "roces", "anticipaciones", "errores", "lapsos",
           "dimensiones", "subescalasRiesgo", "puntaje", "score", "resultado",
-          "resumen", "metricas"
+          "resumen", "metricas", "metrica"
         ];
         return clavesMetricas.some((k) => k in obj && obj[k] !== undefined && obj[k] !== null);
       }
@@ -696,6 +712,51 @@
           return { ...remoto, ...pj, modulos: modulosValidos };
         }
         return remoto;
+      }
+
+      function mapearArregloModulosCanon(modulosArr) {
+        const mapa = {};
+        if (!Array.isArray(modulosArr)) return mapa;
+        for (const item of modulosArr) {
+          if (!item || typeof item !== "object") continue;
+          const estadoUpper = String(item.estado || "").toUpperCase();
+          if (estadoUpper === "PENDIENTE" || estadoUpper === "NO SE PIDE") continue;
+          const modKey = detectarClaveModulo(item.modId || item.modulo || item.nombre || "");
+          if (!modKey) continue;
+          mapa[modKey] = {
+            completado: true,
+            estado: "completado",
+            precision: item.precision,
+            efectividad: item.precision,
+            errores: item.errores,
+            resumen: item.metrica || item.principal || "Registrado"
+          };
+        }
+        return mapa;
+      }
+
+      async function consultarCertificadoPorFolioDirecto(folioNorm, cleanRut) {
+        if (!folioNorm) return null;
+        try {
+          const client = obtenerClienteSupabaseInforme();
+          if (!client) return null;
+          const { data, error } = await client
+            .from("certificados_folios")
+            .select("folio, session_id, payload_json")
+            .eq("folio", folioNorm)
+            .limit(1);
+          if (error || !Array.isArray(data) || !data.length) return null;
+          const row = data[0];
+          const pj = parseJsonSafe(row.payload_json);
+          if (!pj || typeof pj !== "object") return null;
+          return extraerInformeDesdePayloadJson({
+            ...pj,
+            folio: pj.folio || row.folio,
+            sessionId: pj.sessionId || row.session_id || (cleanRut ? `SESION_PSICO_${cleanRut}` : "")
+          });
+        } catch (_e) {
+          return null;
+        }
       }
 
       async function hidratarModulosDesdeSupabase(cleanRut, rutTexto, sesionesCandidatas, sessionId, folioRef) {
@@ -793,6 +854,7 @@
 
           const recuperadosExactos = {};
           const recuperadosFallback = {};
+          let candidatoConsolidadoExacto = null;
           let candidatoUltimoConsolidado = null;
           let metaFallback = null;
 
@@ -812,7 +874,7 @@
                 (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual)));
             const coincideRut = Boolean(cleanRut && rowRutClean && rowRutClean === cleanRut);
 
-            if (coincideFolio || coincideSes || (!folioNorm && !sessionNormActual && coincideRut)) {
+            if (coincideFolio || coincideSes || coincideRut) {
               if (!resultado.metaRemota) {
                 resultado.metaRemota = {
                   nombre: row.evaluated_name || mMetrics.trabajador_nombre || null,
@@ -830,66 +892,66 @@
 
               if (codeNorm === "INFORME_PERICIAL_CONSOLIDADO") {
                 const cand = mapRowAConsolidado(row, mMetrics, rowSession, rowFolio);
-                const prevCov = Number(resultado.consolidadoRemoto?.pctCobertura ?? -1);
                 const currCov = Number(cand.pctCobertura ?? -1);
-                if (!resultado.consolidadoRemoto || currCov > prevCov) {
-                  resultado.consolidadoRemoto = cand;
-                  resultado.origen = "SupabaseConsolidado";
+                if (coincideFolio || coincideSes) {
+                  const prevCov = Number(candidatoConsolidadoExacto?.pctCobertura ?? -1);
+                  if (!candidatoConsolidadoExacto || currCov > prevCov) {
+                    candidatoConsolidadoExacto = cand;
+                  }
+                } else if (!esModoInvite && currCov > 0) {
+                  const prevCov = Number(candidatoUltimoConsolidado?.pctCobertura ?? -1);
+                  if (!candidatoUltimoConsolidado || currCov > prevCov) {
+                    candidatoUltimoConsolidado = cand;
+                  }
                 }
                 continue;
               }
 
               for (const modKey of ["reactimetro", "palancas", "punteo", "vigilancia", "cargadual", "test_factores"]) {
-                if (recuperadosExactos[modKey]) continue;
                 const codes = getAliasesModulo(modKey);
                 if (codes.some((c) => codeLower.includes(c))) {
                   const extraido = extraerMetricasDeRegistro({ ...mMetrics, completado: true, estado: "completado" });
-                  if (extraido) {
-                    recuperadosExactos[modKey] = extraido;
-                    if (!resultado.origen) resultado.origen = "Supabase";
+                  if (!extraido) continue;
+                  if (coincideFolio || coincideSes) {
+                    if (!recuperadosExactos[modKey]) recuperadosExactos[modKey] = extraido;
+                  } else if (!esModoInvite && !recuperadosFallback[modKey]) {
+                    recuperadosFallback[modKey] = extraido;
                   }
                 }
               }
-            } else if (!esModoInvite && coincideRut) {
-              if (!metaFallback) {
-                metaFallback = {
-                  nombre: row.evaluated_name || mMetrics.trabajador_nombre || null,
-                  empresa: row.company_id || null,
-                  rutEmpresa: mMetrics.rut_empresa || null,
-                  codigoCompra: mMetrics.codigo_compra || null,
-                  tokenTrabajador: mMetrics.token_trabajador || null,
-                  cargo: mMetrics.cargo || null,
-                  perfilCargo: mMetrics.perfil_cargo || null,
-                  correoEncargado: mMetrics.correo_encargado || null,
-                  folio: rowFolio || null,
-                  sessionId: rowSession || null
-                };
-              }
-              if (codeNorm === "INFORME_PERICIAL_CONSOLIDADO" && (Number(mMetrics.pct_cobertura || 0) > 0 || mMetrics.firma_presente)) {
-                const cand = mapRowAConsolidado(row, mMetrics, rowSession, rowFolio);
-                const prevCov = Number(candidatoUltimoConsolidado?.pctCobertura ?? -1);
-                const currCov = Number(cand.pctCobertura ?? -1);
-                if (!candidatoUltimoConsolidado || currCov > prevCov) candidatoUltimoConsolidado = cand;
-              }
-              for (const modKey of ["reactimetro", "palancas", "punteo", "vigilancia", "cargadual", "test_factores"]) {
-                if (recuperadosFallback[modKey]) continue;
-                const codes = getAliasesModulo(modKey);
-                if (codes.some((c) => codeLower.includes(c))) {
-                  const extraido = extraerMetricasDeRegistro({ ...mMetrics, completado: true, estado: "completado" });
-                  if (extraido) recuperadosFallback[modKey] = extraido;
-                }
-              }
+            } else if (!esModoInvite && coincideRut && !metaFallback) {
+              metaFallback = {
+                nombre: row.evaluated_name || mMetrics.trabajador_nombre || null,
+                empresa: row.company_id || null,
+                rutEmpresa: mMetrics.rut_empresa || null,
+                codigoCompra: mMetrics.codigo_compra || null,
+                tokenTrabajador: mMetrics.token_trabajador || null,
+                cargo: mMetrics.cargo || null,
+                perfilCargo: mMetrics.perfil_cargo || null,
+                correoEncargado: mMetrics.correo_encargado || null,
+                folio: rowFolio || null,
+                sessionId: rowSession || null
+              };
             }
           }
 
-          if (Object.keys(recuperadosExactos).length > 0 || resultado.consolidadoRemoto) {
+          if (Object.keys(recuperadosExactos).length > 0) {
             resultado.modulos = recuperadosExactos;
-          } else if (candidatoUltimoConsolidado || Object.keys(recuperadosFallback).length > 0) {
+            resultado.consolidadoRemoto = candidatoConsolidadoExacto || candidatoUltimoConsolidado;
+            resultado.origen = "Supabase";
+          } else if (candidatoConsolidadoExacto && Number(candidatoConsolidadoExacto.pctCobertura ?? 0) > 0) {
             resultado.modulos = recuperadosFallback;
-            resultado.consolidadoRemoto = candidatoUltimoConsolidado;
+            resultado.consolidadoRemoto = candidatoConsolidadoExacto;
+            resultado.origen = "SupabaseConsolidado";
+          } else if (Object.keys(recuperadosFallback).length > 0 || candidatoUltimoConsolidado) {
+            resultado.modulos = recuperadosFallback;
+            resultado.consolidadoRemoto = candidatoUltimoConsolidado || candidatoConsolidadoExacto;
             resultado.metaRemota = resultado.metaRemota || metaFallback;
             resultado.origen = "SupabaseFallbackRUT";
             resultado.usoFallbackRut = true;
+          } else if (candidatoConsolidadoExacto) {
+            resultado.consolidadoRemoto = candidatoConsolidadoExacto;
+            resultado.origen = "SupabaseConsolidado";
           } else {
             resultado.diagnostico = `Supabase: ${data.length} filas sin coincidencia`;
           }
@@ -964,6 +1026,14 @@
           }
         }
 
+        if ((!informeCanonico || !Array.isArray(informeCanonico.modulos) || informeCanonico.modulos.length === 0) && folioUrl) {
+          const certDirecto = await consultarCertificadoPorFolioDirecto(folioUrl.toUpperCase(), cleanRutUrl);
+          if (certDirecto) {
+            informeCanonico = { ...(informeCanonico || {}), ...certDirecto };
+            if (!fuentesDetectadas.includes("CertificadosFolio")) fuentesDetectadas.push("CertificadosFolio");
+          }
+        }
+
         const rutBase = obtenerParamSeguro("rut") || informeCanonico?.rut || usuarioSesion.rut || sesionObj?.trabajador?.rut || "No Informado";
         const cleanRutBase = SyncCore && typeof SyncCore.limpiarRut === "function" ? SyncCore.limpiarRut(rutBase) : limpiarRutFallback(rutBase);
         const modeParam = obtenerParamSeguro("mode") || usuarioSesion.mode || "b2b";
@@ -987,14 +1057,23 @@
         ].filter(Boolean)));
 
         const supaResultado = await hidratarModulosDesdeSupabase(cleanRutBase, rutBase, sesionesCandidatasBase, sessionIdBase, folioUrl || informeCanonico?.folio || "");
-        const modulosRemotos = supaResultado.modulos || {};
+        const modulosDesdeCanon = mapearArregloModulosCanon(informeCanonico?.modulos);
+        const modulosRemotos = { ...modulosDesdeCanon, ...(supaResultado.modulos || {}) };
         const metaRemota = supaResultado.metaRemota || null;
 
         if (supaResultado.consolidadoRemoto) {
           const prevModulos = Array.isArray(informeCanonico?.modulos) ? informeCanonico.modulos : [];
           const remModulos = Array.isArray(supaResultado.consolidadoRemoto.modulos) ? supaResultado.consolidadoRemoto.modulos : [];
           const modulosFusion = remModulos.length > 0 ? remModulos : prevModulos;
-          informeCanonico = extraerInformeDesdePayloadJson({ ...supaResultado.consolidadoRemoto, ...(informeCanonico || {}), modulos: modulosFusion });
+          const remCov = Number(supaResultado.consolidadoRemoto.pctCobertura ?? 0);
+          const canonCov = Number(informeCanonico?.coberturaPct ?? informeCanonico?.pctCobertura ?? 0);
+          informeCanonico = extraerInformeDesdePayloadJson({
+            ...(informeCanonico || {}),
+            ...supaResultado.consolidadoRemoto,
+            coberturaPct: remCov > 0 ? remCov : canonCov,
+            pctCobertura: remCov > 0 ? remCov : canonCov,
+            modulos: modulosFusion
+          });
           const tagSupa = supaResultado.usoFallbackRut ? "SupabaseFallbackRUT" : "SupabaseConsolidado";
           if (!fuentesDetectadas.includes(tagSupa)) fuentesDetectadas.push(tagSupa);
         }
@@ -1242,7 +1321,7 @@
           const prec = normalizarPorcentaje(d.precision ?? d.efectividad ?? d.bimanual_tracking_pct ?? d.punteo_pct ?? null);
           const errores = Number(d.anticipaciones ?? d.toques ?? d.errores ?? d.falsas_alarmas_audio ?? 0) || 0;
           const aporte = Math.min(25, errores * 3 + (esNumeroFinito(prec) && prec < 75 ? 10 : 0));
-          return { nombre: nombreModulo, modId, correspondePerfil, completado: true, noAplicaPerfil: false, principal: esNumeroFinito(promMs) ? `${promMs} ms` : (esNumeroFinito(prec) ? `${prec}%` : "Ejecutado"), estabilidad: esNumeroFinito(prec) ? `${prec}%` : "Registrado", errores: String(errores), aporteRiesgo: aporte, estadoBadge: aporte > 12 ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>', alerta: aporte > 12, promMs: esNumeroFinito(promMs) ? promMs : null, antErrores: errores };
+          return { nombre: nombreModulo, modId, correspondePerfil, completado: true, noAplicaPerfil: false, principal: esNumeroFinito(promMs) ? `${promMs} ms` : (esNumeroFinito(prec) ? `${prec}%` : (d.resumen || "Ejecutado")), estabilidad: esNumeroFinito(prec) ? `${prec}%` : "Registrado", errores: String(errores), aporteRiesgo: aporte, estadoBadge: aporte > 12 ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>', alerta: aporte > 12, promMs: esNumeroFinito(promMs) ? promMs : null, antErrores: errores };
         }
 
         const listaModulos = [
@@ -1262,9 +1341,11 @@
         const testMarcado = Boolean(testData || estaMarcadoEnSesion("test_factores"));
         const pasosTotales = Math.max(1, requeridos.length) + 1;
         const pasosCompletos = completadosCount + (testMarcado ? 1 : 0);
-        const pctCobertura = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
+        const coberturaCalculada = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
+        const coberturaCanon = Number(informeCanonico?.coberturaPct ?? informeCanonico?.pctCobertura ?? 0);
+        const pctCobertura = coberturaCalculada > 0 ? coberturaCalculada : (coberturaCanon > 0 ? coberturaCanon : 0);
         const bateriaCompleta = requeridos.every((m) => m.completado) && testMarcado;
-        const hayEjecucion = pasosCompletos > 0 || Boolean(supaResultado.consolidadoRemoto) || Boolean(informeCanonico?.informeListo);
+        const hayEjecucion = pasosCompletos > 0 || pctCobertura > 0 || Boolean(supaResultado.consolidadoRemoto && Number(supaResultado.consolidadoRemoto.pctCobertura ?? 0) > 0) || Boolean(informeCanonico?.informeListo && pctCobertura > 0);
 
         const baseModulos = listaModulos.reduce((acc, m) => acc + m.aporteRiesgo, 0);
         const pctRiesgoEvaluacion = hayEjecucion ? Math.max(0, Math.min(100, Math.round(baseModulos * 0.45) + hdvAnalisis.aporteRiesgo + (alertaLatenciaAlta ? 6 : 0))) : null;
@@ -1344,7 +1425,9 @@
             modulos: listaModulos.map((m) => ({ nombre: m.nombre, metrica: m.principal, precision: m.estabilidad, errores: m.errores, estado: m.completado ? "EJECUTADO" : "PENDIENTE" }))
           };
 
-          if (SyncCore?.guardarInformeCanonico) SyncCore.guardarInformeCanonico(resumenInforme);
+          if (SyncCore?.guardarInformeCanonico && (completadosCount > 0 || testMarcado)) {
+            SyncCore.guardarInformeCanonico(resumenInforme);
+          }
 
           const syncSessionKey = `${folio}__${sessionId}__${estadoResumenCorto}__${pctCobertura}`;
           const yaConsolidado = Boolean(supaResultado.consolidadoRemoto && String(supaResultado.consolidadoRemoto.folio || "").toUpperCase() === folio && Number(supaResultado.consolidadoRemoto.pctCobertura ?? -1) === pctCobertura);
