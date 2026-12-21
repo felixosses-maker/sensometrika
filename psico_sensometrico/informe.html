@@ -300,6 +300,18 @@
     .resumen-ejecutivo-tag { font-size: 0.65rem; font-weight: 900; text-transform: uppercase; letter-spacing: 0.7px; color: var(--accent-cyan); }
     .resumen-ejecutivo-texto { font-size: 0.78rem; color: var(--text-main); line-height: 1.48; overflow-wrap: anywhere; }
 
+    .peritaje-rapido-box {
+      background: rgba(7, 13, 23, 0.9);
+      border-left: 3px solid var(--accent-cyan);
+      border-radius: 9px;
+      padding: 9px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .peritaje-rapido-tag { font-size: 0.62rem; font-weight: 900; text-transform: uppercase; letter-spacing: 0.7px; color: var(--accent-cyan); }
+    .peritaje-rapido-texto { font-size: 0.77rem; color: var(--text-secondary); line-height: 1.42; overflow-wrap: anywhere; }
+
     .kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 4px; }
     .kpi-box { background: rgba(7, 13, 23, 0.9); border: 1px solid var(--card-border); border-radius: 10px; padding: 9px 11px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
     .kpi-box span { font-size: 0.6rem; font-weight: 800; text-transform: uppercase; color: var(--text-muted); }
@@ -369,10 +381,10 @@
     @media print {
       body { background: #ffffff; color: #0f172a; padding: 0; }
       .action-bar, .footer-contact, .no-print, .hdv-bloqueo-box { display: none !important; }
-      .pericial-doc, .section-card, .meta-item, .firma-card, .firma-box, .validacion-sesion-panel, .table-wrap, th, td, .folio-box, .dictamen-banner, .dictamen-pill, .hash-code, .legal-box, .kpi-box, .formula-box, .prescripcion-box, .resumen-ejecutivo-box, .sintesis-pericial-box, .sintesis-card {
+      .pericial-doc, .section-card, .meta-item, .firma-card, .firma-box, .validacion-sesion-panel, .table-wrap, th, td, .folio-box, .dictamen-banner, .dictamen-pill, .hash-code, .legal-box, .kpi-box, .formula-box, .prescripcion-box, .resumen-ejecutivo-box, .peritaje-rapido-box, .sintesis-pericial-box, .sintesis-card {
         background: #ffffff !important; color: #0f172a !important; border-color: #cbd5e1 !important; box-shadow: none !important;
       }
-      .section-title, .section-subtitle, .firma-card-tag, .doc-title-wrap p, .folio-box strong, .hash-code, .kpi-box strong, .resumen-ejecutivo-tag, .sintesis-card span {
+      .section-title, .section-subtitle, .firma-card-tag, .doc-title-wrap p, .folio-box strong, .hash-code, .kpi-box strong, .resumen-ejecutivo-tag, .peritaje-rapido-tag, .sintesis-card span {
         color: #0f172a !important;
       }
     }
@@ -425,6 +437,10 @@
         <div class="resumen-ejecutivo-box">
           <span class="resumen-ejecutivo-tag">Resumen Ejecutivo del Dictamen</span>
           <p class="resumen-ejecutivo-texto" id="lblResumenEjecutivoHeader">--</p>
+        </div>
+        <div class="peritaje-rapido-box">
+          <span class="peritaje-rapido-tag">Peritaje Rápido (Lectura Inmediata)</span>
+          <p class="peritaje-rapido-texto" id="lblPeritajeRapido">--</p>
         </div>
         <div class="kpi-strip">
           <div class="kpi-box"><span>Deducción Total (100%)</span><strong id="kpiPctRiesgo">--%</strong></div>
@@ -533,6 +549,7 @@
     window.__SMK_ENVIO_CORREO_EN_CURSO__ = window.__SMK_ENVIO_CORREO_EN_CURSO__ || {};
     window.__SMK_SYNC_REMOTO_HECHO__ = window.__SMK_SYNC_REMOTO_HECHO__ || {};
     window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__ = window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__ || {};
+    window.__SMK_CONSOLIDADO_EN_CURSO__ = window.__SMK_CONSOLIDADO_EN_CURSO__ || {};
 
     (async function () {
       const MODELO_CALCULO = "ADITIVO_PERICIAL_V1";
@@ -943,6 +960,8 @@
             registroBiometricoCumplido: Boolean(mMetrics.registro_biometrico_cumplido),
             firmaPresente: Boolean(mMetrics.firma_presente || mMetrics.firma_data_url),
             firma: mMetrics.firma_data_url || mMetrics.firma || null,
+            dimensiones: mMetrics.dimensiones || null,
+            subescalasRiesgo: mMetrics.subescalas_riesgo || mMetrics.subescalasRiesgo || null,
             modulos: Array.isArray(mMetrics.modulos_detalle) ? mMetrics.modulos_detalle : [],
             hashIntegridad: row.integrity_hash || null
           });
@@ -1318,13 +1337,32 @@
           return planTexto.includes("semestral") || planTexto.includes("6m") || planTexto.includes("6_meses") || planTexto.includes("basico") || planTexto.includes("básico");
         }
 
-        function calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos, alertaTest, hdvObservada, deduccionTotal, esModoInvite }) {
-          if (esModoInvite) return { meses: 12, dias: 365, motivo: "Asignación automática (vista demo ejecutiva)" };
+        function calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos, alertaTest, hayDiscrepancia, hdvObservada, deduccionTotal, esModoInvite }) {
+          if (esModoInvite) return { meses: 12, dias: 365, motivo: "Asignación automática (vista demo ejecutiva)", causas: [] };
           const dedNum = esNumeroFinito(deduccionTotal) ? deduccionTotal : 0;
-          if (!bateriaCompleta || tieneAlertasModulos || alertaTest || hdvObservada || dedNum > UMBRAL_DEDUCCION_VIGENCIA || planPrefiereSemestral()) {
-            return { meses: 6, dias: 180, motivo: "Vigencia semestral por criterio de cobertura, deducción (>30%), discrepancia o HDV" };
+          const causas = [];
+          if (!bateriaCompleta) causas.push("cobertura incompleta");
+          if (dedNum > UMBRAL_DEDUCCION_VIGENCIA) causas.push(`deducción -${dedNum}% (>30%)`);
+          if (tieneAlertasModulos) causas.push("módulo observado");
+          if (hayDiscrepancia) causas.push("discrepancia test ↔ telemetría");
+          else if (alertaTest) causas.push("alerta en test de factores humanos");
+          if (hdvObservada) causas.push("observación HDV");
+          if (planPrefiereSemestral()) causas.push("plan semestral");
+
+          if (causas.length > 0) {
+            return {
+              meses: 6,
+              dias: 180,
+              motivo: `Vigencia semestral por: ${causas.join(" · ")}`,
+              causas
+            };
           }
-          return { meses: 12, dias: 365, motivo: "Vigencia anual: batería completa, HDV limpia y deducción dentro de rango" };
+          return {
+            meses: 12,
+            dias: 365,
+            motivo: "Vigencia anual: batería completa, HDV limpia y deducción dentro de rango",
+            causas: []
+          };
         }
 
         function calcularFechasVigencia(fechaBaseDate, meses) {
@@ -1613,6 +1651,7 @@
 
         const subescalasTest = extraerSubescalasTest(testData, informeCanonico);
         const tieneDesgloseTest = subescalasTest.length > 0;
+        const dimsConsolidado = testData?.dimensiones || testData?.subescalasRiesgo || informeCanonico?.dimensiones || informeCanonico?.subescalasRiesgo || null;
         const alertaTest = Boolean(modMap.test_factores?.alerta || (testData && (testData.alerta || testData.riesgoAlto)));
 
         const erroresImpulso = (modMap.reactimetro?.antErrores || 0) + (modMap.punteo?.antErrores || 0);
@@ -1637,11 +1676,20 @@
         const cruceGlobal = !testMarcado
           ? { clasif: "PENDIENTE", dictamen: "Cierre incompleto." }
           : ((pctRiesgoEvaluacion ?? 0) > UMBRAL_DEDUCCION_VIGENCIA || listaModulos.some((m) => m.alerta))
-            ? { clasif: "OBSERVADO", dictamen: `Deducción aditiva ${pctRiesgoEvaluacion ?? "--"}% sobre 100% (módulos -${sumaModulos}%, HDV -${hdvAnalisis.deduccionPct}%, latencia -${deduccionLatencia}%).` }
+            ? { clasif: "OBSERVADO", dictamen: `Deducción aditiva -${pctRiesgoEvaluacion ?? "--"}% sobre 100% (módulos -${sumaModulos}%, HDV -${hdvAnalisis.deduccionPct}%, latencia -${deduccionLatencia}%).` }
             : { clasif: "COHERENTE", dictamen: `Dictamen consistente con cobertura ${pctCobertura}% y aptitud ${indiceAptitudEvaluacion ?? "--"}%.` };
 
         const hayDiscrepancia = [cruceImpulso.clasif, cruceFatiga.clasif].includes("DISCREPANCIA");
-        const vigenciaAuto = calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos: listaModulos.some((m) => m.alerta), alertaTest: alertaTest || hayDiscrepancia, hdvObservada: hdvAnalisis.observacion, deduccionTotal: pctRiesgoEvaluacion ?? 0, esModoInvite });
+        const tieneAlertasModulos = listaModulos.some((m) => m.alerta);
+        const vigenciaAuto = calcularVigenciaAutomatica({
+          bateriaCompleta,
+          tieneAlertasModulos,
+          alertaTest,
+          hayDiscrepancia,
+          hdvObservada: hdvAnalisis.observacion,
+          deduccionTotal: pctRiesgoEvaluacion ?? 0,
+          esModoInvite
+        });
         const vigenciaMeses = (bateriaCompleta && !hayDiscrepancia && Number(informeCanonico?.vigenciaMeses) > 0)
           ? Number(informeCanonico.vigenciaMeses)
           : vigenciaAuto.meses;
@@ -1656,11 +1704,21 @@
               ? "NO APTO / REVISIÓN"
               : (!bateriaCompleta
                 ? "PARCIAL"
-                : ((pctRiesgoEvaluacion ?? 0) > UMBRAL_DEDUCCION_VIGENCIA || hayDiscrepancia
+                : ((pctRiesgoEvaluacion ?? 0) > UMBRAL_DEDUCCION_VIGENCIA || hayDiscrepancia || tieneAlertasModulos
                   ? "CON OBSERVACIONES"
                   : "APROBADO"))));
         const dictamenCorto = `DICTAMEN PERICIAL · ${estadoResumenCorto}`;
-        const resumenEjecutivoTexto = `Evaluado ${nombre} (RUT ${rut}, empresa ${empresa}${rutEmpresa ? " / " + rutEmpresa : ""}) · Cobertura ${pctCobertura}% · Deducción ${pctRiesgoEvaluacion ?? "--"}% · Aptitud ${indiceAptitudEvaluacion ?? "--"}%.`;
+        const resumenEjecutivoTexto = `Evaluado ${nombre} (RUT ${rut}, empresa ${empresa}${rutEmpresa ? " / " + rutEmpresa : ""}) · Cobertura ${pctCobertura}% · Deducción ${esNumeroFinito(pctRiesgoEvaluacion) ? "-" + pctRiesgoEvaluacion + "%" : "--%"} · Aptitud ${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + "%" : "--%"}.`;
+
+        const accionSugerida = hdvPendienteBloqueo
+          ? "Bloquear habilitación hasta adjuntar HDV"
+          : (hdvAnalisis.alertaCritica
+            ? "Revisión pericial / jefatura obligatoria"
+            : (estadoResumenCorto === "CON OBSERVACIONES"
+              ? "Entrevista de retroalimentación y control inicial"
+              : (estadoResumenCorto === "PARCIAL" ? "Completar módulos pendientes" : "Habilitar según vigencia asignada")));
+        const causaSemaforo = vigenciaAuto.causas.length > 0 ? vigenciaAuto.causas.join(", ") : "Sin alertas activas";
+        const peritajeRapidoTexto = `${estadoResumenCorto} (${vigenciaMeses === 6 ? "6 meses" : "1 año"}) · Acción: ${accionSugerida} · Causa: ${causaSemaforo} · HDV: ${hdvAnalisis.resumenCorto} (-${hdvAnalisis.deduccionPct}%).`;
 
         const bannerEl = document.getElementById("bannerDictamen");
         bannerEl.classList.remove("apto", "proceso", "observado", "alerta");
@@ -1677,6 +1735,7 @@
         document.getElementById("lblDictamenTitulo").textContent = dictamenCorto;
         document.getElementById("lblDictamenDetalle").textContent = vigenciaAuto.motivo;
         document.getElementById("lblResumenEjecutivoHeader").textContent = resumenEjecutivoTexto;
+        document.getElementById("lblPeritajeRapido").textContent = peritajeRapidoTexto;
         document.getElementById("lblResumenEjecutivoFactores").textContent = resumenEjecutivoTexto;
         const extraTexto = extrasCompletadosCount > 0 ? ` (+${extrasCompletadosCount} adicionales registrados)` : "";
         document.getElementById("boxFormulaAuditoria").textContent = `[${MODELO_CALCULO}] Perfil: ${completadosCount}/${requeridos.length} módulos${extraTexto} · Test: ${testMarcado ? "OK" : "Pend."} · Módulos -${sumaModulos}% + HDV -${hdvAnalisis.deduccionPct}% + Latencia -${deduccionLatencia}% = Deducción -${pctRiesgoEvaluacion ?? "--"}% → Aptitud 100% − ${pctRiesgoEvaluacion ?? "--"}% = ${indiceAptitudEvaluacion ?? "--"}%`;
@@ -1763,6 +1822,8 @@
               latencia: deduccionLatencia,
               total: pctRiesgoEvaluacion
             },
+            dimensiones: dimsConsolidado,
+            subescalasRiesgo: dimsConsolidado,
             vigenciaMeses, vigenciaDias: fechasVig.dias, venceFecha: fechasVig.fechaVencimientoStr,
             hashIntegridad: hashHex, urlValidacion: qrUrl, linkInforme: urlInformeDirecto, fechaEmision: fechasVig.fechaEmisionStr,
             firma: firmaImg || null, firmaPresente: Boolean(firmaImg),
@@ -1773,38 +1834,46 @@
             SyncCore.guardarInformeCanonico(resumenInforme);
           }
 
-          const syncSessionKey = `${folio}__${sessionId}__${estadoResumenCorto}__${pctCobertura}__${pctRiesgoEvaluacion}`;
+          const lockKey = `${folio}__${sessionId}`;
+          const syncSessionKey = `${folio}__${sessionId}__${MODELO_CALCULO}`;
           const yaConsolidado = Boolean(
             supaResultado.consolidadoRemoto &&
             String(supaResultado.consolidadoRemoto.folio || "").toUpperCase() === folio &&
-            String(supaResultado.consolidadoRemoto.modeloCalculo || "").toUpperCase() === MODELO_CALCULO &&
-            Number(supaResultado.consolidadoRemoto.pctCobertura ?? -1) === pctCobertura &&
-            Number(supaResultado.consolidadoRemoto.pctRiesgoEvaluacion ?? -1) === pctRiesgoEvaluacion
+            String(supaResultado.consolidadoRemoto.modeloCalculo || "").toUpperCase() === MODELO_CALCULO
           );
-          if (!supaResultado.usoFallbackRut && !yaConsolidado && (completadosCount > 0 || testMarcado) && !canonCerradoSinDetalle) {
-            if (SyncCore?.sincronizarInformeRemoto && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])) {
-              window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey] = true;
-              await SyncCore.sincronizarInformeRemoto(resumenInforme);
-            }
-            if (window.SmkSupabaseTelemetry?.registrarTelemetria && (forzarRemoto || !window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey])) {
-              window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey] = true;
-              await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
-                company_id: empresa, evaluator_id: "INFORME_PERICIAL_PSICO", evaluated_rut: rut, evaluated_name: nombre,
-                module_code: "INFORME_PERICIAL_CONSOLIDADO", modality_code: "PSICOSENSOMETRICO_B2B",
-                metrics: {
-                  folio, session_id: sessionId, modelo_calculo: MODELO_CALCULO, rut_empresa: rutEmpresa || null, codigo_compra: codigoCompra || null,
-                  token_trabajador: tokenTrabajador || null, informe_generado: true, sesion_cerrada: true,
-                  sesion_validada: sesionValidada, registro_biometrico_cumplido: biometriaIntegra,
-                  firma_presente: Boolean(firmaImg), firma_data_url: firmaImg || null,
-                  perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenCorto,
-                  resumen_ejecutivo: resumenEjecutivoTexto, link_informe: urlInformeDirecto, url_validacion_qr: qrUrl,
-                  pct_riesgo_evaluacion: pctRiesgoEvaluacion, indice_aptitud_evaluacion: indiceAptitudEvaluacion,
-                  pct_cobertura: pctCobertura, gates_periciales: resumenInforme.gatesPericiales, desglose_deduccion: resumenInforme.desgloseDeduccion,
-                  vigencia_meses: vigenciaMeses, fecha_vencimiento: fechasVig.fechaVencimientoStr,
-                  correo_encargado: correoEncargado || null, modulos_detalle: resumenInforme.modulos
-                },
-                integrity_hash: hashHex, is_valid_test: bateriaCompleta
-              });
+          const haySubescalasNuevas = Boolean(dimsConsolidado && !supaResultado.consolidadoRemoto?.dimensiones);
+          const debePersistir = !supaResultado.usoFallbackRut && !canonCerradoSinDetalle && (completadosCount > 0 || testMarcado) && (!yaConsolidado || (forzarRemoto && haySubescalasNuevas));
+
+          if (debePersistir && !window.__SMK_CONSOLIDADO_EN_CURSO__[lockKey]) {
+            window.__SMK_CONSOLIDADO_EN_CURSO__[lockKey] = true;
+            try {
+              if (SyncCore?.sincronizarInformeRemoto && !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey]) {
+                window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey] = true;
+                await SyncCore.sincronizarInformeRemoto(resumenInforme);
+              }
+              if (window.SmkSupabaseTelemetry?.registrarTelemetria && !window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey]) {
+                window.__SMK_TELEMETRIA_CONSOLIDADA_HECHA__[syncSessionKey] = true;
+                await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+                  company_id: empresa, evaluator_id: "INFORME_PERICIAL_PSICO", evaluated_rut: rut, evaluated_name: nombre,
+                  module_code: "INFORME_PERICIAL_CONSOLIDADO", modality_code: "PSICOSENSOMETRICO_B2B",
+                  metrics: {
+                    folio, session_id: sessionId, modelo_calculo: MODELO_CALCULO, rut_empresa: rutEmpresa || null, codigo_compra: codigoCompra || null,
+                    token_trabajador: tokenTrabajador || null, informe_generado: true, sesion_cerrada: true,
+                    sesion_validada: sesionValidada, registro_biometrico_cumplido: biometriaIntegra,
+                    firma_presente: Boolean(firmaImg), firma_data_url: firmaImg || null,
+                    perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenCorto,
+                    resumen_ejecutivo: resumenEjecutivoTexto, link_informe: urlInformeDirecto, url_validacion_qr: qrUrl,
+                    pct_riesgo_evaluacion: pctRiesgoEvaluacion, indice_aptitud_evaluacion: indiceAptitudEvaluacion,
+                    pct_cobertura: pctCobertura, gates_periciales: resumenInforme.gatesPericiales, desglose_deduccion: resumenInforme.desgloseDeduccion,
+                    dimensiones: dimsConsolidado, subescalas_riesgo: dimsConsolidado,
+                    vigencia_meses: vigenciaMeses, fecha_vencimiento: fechasVig.fechaVencimientoStr,
+                    correo_encargado: correoEncargado || null, modulos_detalle: resumenInforme.modulos
+                  },
+                  integrity_hash: hashHex, is_valid_test: bateriaCompleta
+                });
+              }
+            } finally {
+              window.__SMK_CONSOLIDADO_EN_CURSO__[lockKey] = false;
             }
           }
           syncEl.innerHTML = `Activo (${fuentesDetectadas.join("+")}) · <a href="${urlInformeDirecto}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:700;">Link Informe</a>`;
