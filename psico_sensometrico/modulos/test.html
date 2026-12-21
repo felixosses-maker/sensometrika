@@ -611,7 +611,7 @@
         const payload = {
           company_id: empresa,
           evaluator_id: "MODULO_FACTORES_HUMANOS",
-          evaluated_rut: rut,
+          evaluated_rut: cleanRut || rut,
           evaluated_name: nombre,
           module_code: moduleCode,
           modality_code: "PSICOSENSOMETRICO_B2B",
@@ -646,6 +646,25 @@
           encolarPendienteSupabase(payload);
           return false;
         }
+      }
+
+      async function drenarColaSupabase() {
+        const colaKey = "smk_psico_cola_supabase_v1";
+        const cola = parseJsonSafe(localStorage.getItem(colaKey)) || [];
+        if (!Array.isArray(cola) || cola.length === 0) return;
+        const sdkListo = await esperarTelemetrySdk(2500);
+        if (!sdkListo) return;
+        const restantes = [];
+        for (const item of cola) {
+          try {
+            const { queuedAt, ...payload } = item;
+            const ok = await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", payload);
+            if (ok === false) restantes.push(item);
+          } catch (_e) {
+            restantes.push(item);
+          }
+        }
+        localStorage.setItem(colaKey, JSON.stringify(restantes.slice(-25)));
       }
 
       const PERFILES_META = {
@@ -958,6 +977,8 @@
         const sesionConsolidada = parseJsonSafe(localStorage.getItem(sesionScopedKey)) || {};
         sesionConsolidada.sessionId = sessionId;
         sesionConsolidada.rut = rut;
+        sesionConsolidada.folio = folioActual;
+        sesionConsolidada.actualizadoEn = new Date(finMs).toISOString();
         sesionConsolidada.modulos = sesionConsolidada.modulos || {};
         sesionConsolidada.modulos.test_factores = payloadTest;
         sesionConsolidada.perfilCargo = perfilCargo;
@@ -973,10 +994,10 @@
         const telemetriaOk = await enviarTelemetriaSupabase("FACTORES_HUMANOS_RIESGO", {
           folio: folioActual,
           trabajador_nombre: nombre,
-          trabajador_rut: rut,
+          trabajador_rut: cleanRut || rut,
           total_items: todosItems.length,
           dimensiones: dimensionesObj,
-          subescalas_riesgo: payloadTest.subescalasRiesgo,
+          subescalas_riesgo: { presionPct, entornoPct, fatigaPct },
           subescalas_test: Object.entries(dimensionesObj).map(([label, puntaje]) => ({ label, puntaje })),
           indice_propension_riesgo: indicePropensionRiesgo,
           ro_presion_pct: presionPct,
@@ -1013,6 +1034,7 @@
 
       renderizarPreguntas();
       actualizarProgreso();
+      drenarColaSupabase();
     })();
   </script>
 </body>
