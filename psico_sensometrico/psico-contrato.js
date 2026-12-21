@@ -2,8 +2,8 @@
   "use strict";
 
   const SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
-  // Reemplaza por tu anon public JWT (eyJ...) si tu despliegue rechaza el formato sb_publishable_.
-  const SUPABASE_ANON_KEY = "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711";
+  const SUPABASE_ANON_KEY =
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k";
 
   let cachedClient = null;
 
@@ -33,14 +33,31 @@
   }
 
   function obtenerSupabaseClient() {
+    if (global.__smkSupabaseSingleton) {
+      cachedClient = global.__smkSupabaseSingleton;
+      return cachedClient;
+    }
     if (global.SmkSupabaseTelemetry && global.SmkSupabaseTelemetry.client) {
-      return global.SmkSupabaseTelemetry.client;
+      cachedClient = global.SmkSupabaseTelemetry.client;
+      return cachedClient;
+    }
+    if (global.SmkPsicoSync && typeof global.SmkPsicoSync.obtenerClienteSupabase === "function") {
+      const syncClient = global.SmkPsicoSync.obtenerClienteSupabase();
+      if (syncClient) {
+        cachedClient = syncClient;
+        return cachedClient;
+      }
     }
     if (cachedClient) return cachedClient;
     if (global.supabase && typeof global.supabase.createClient === "function") {
-      const url = global.SUPABASE_URL || SUPABASE_URL;
-      const key = global.SUPABASE_ANON_KEY || SUPABASE_ANON_KEY;
-      cachedClient = global.supabase.createClient(url, key);
+      cachedClient = global.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+          storageKey: "smk_psico_auth_v1"
+        }
+      });
       return cachedClient;
     }
     return null;
@@ -51,7 +68,7 @@
     const origen = global.location && global.location.origin
       ? global.location.origin
       : "https://www.sensometrika.com";
-    const url = new URL("/psico_sensometrico/validar_v2.html", origen);
+    const url = new URL("/psico_sensometrico/validar.html", origen);
     if (o.folio) url.searchParams.set("folio", normalizarFolio(o.folio));
     if (o.session) url.searchParams.set("session", String(o.session).trim());
     if (o.rut) url.searchParams.set("rut", formatearRut(o.rut) || String(o.rut).trim());
@@ -64,7 +81,7 @@
     const origen = global.location && global.location.origin
       ? global.location.origin
       : "https://www.sensometrika.com";
-    const url = new URL("/psico_sensometrico/informe_v2.html", origen);
+    const url = new URL("/psico_sensometrico/informe.html", origen);
     const params = {
       env: "psicosensometrico",
       mode: "b2b",

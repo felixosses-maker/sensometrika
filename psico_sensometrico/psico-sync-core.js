@@ -43,6 +43,29 @@
     }
   }
 
+  function extraerDimensionesTest(fuente) {
+    if (!fuente || typeof fuente !== "object") return null;
+    const candidatos = [
+      fuente.dimensiones,
+      fuente.subescalas_riesgo,
+      fuente.subescalasRiesgo,
+      fuente.test_dimensiones,
+      fuente.testFactores?.dimensiones,
+      fuente.factoresHumanos?.dimensiones,
+      fuente.metrics?.dimensiones,
+      fuente.metrics?.subescalas_riesgo,
+      fuente.metrics?.test_dimensiones
+    ];
+    for (const c of candidatos) {
+      const parsed = typeof c === "string" ? parseJsonSafe(c, null) : c;
+      if (parsed && typeof parsed === "object") {
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (!Array.isArray(parsed) && Object.keys(parsed).length > 0) return parsed;
+      }
+    }
+    return null;
+  }
+
   function storageSetSafe(key, value) {
     try {
       localStorage.setItem(key, value);
@@ -454,6 +477,9 @@
     const folio = normalizarFolio(payload.folio);
     const informeListo = typeof payload.informeListo === "boolean" ? payload.informeListo : true;
 
+    const prevCanon = leerInformeCanonico({ sessionId: sId, folio, rut: cRut }) || {};
+    const dimsFinales = extraerDimensionesTest(payload) || extraerDimensionesTest(prevCanon);
+
     const riesgoVal = clampPct(payload.riesgoPct ?? payload.pctRiesgoEvaluacion);
     const aptitudVal = clampPct(
       payload.aptitudPct ?? payload.indiceAptitudEvaluacion,
@@ -462,10 +488,12 @@
     const coberturaVal = clampPct(payload.coberturaPct ?? payload.pctCobertura);
 
     const registro = {
+      ...prevCanon,
       ...payload,
-      modeloCalculo: payload.modeloCalculo || "ADITIVO_PERICIAL_V1",
-      runScope: scope,
-      rut: formatearRutChileno(payload.rut) || payload.rut || "",
+      ...(dimsFinales ? { dimensiones: dimsFinales, subescalas_riesgo: dimsFinales } : {}),
+      modeloCalculo: payload.modeloCalculo || prevCanon.modeloCalculo || "ADITIVO_PERICIAL_V1",
+      runScope: scope || prevCanon.runScope || "",
+      rut: formatearRutChileno(payload.rut) || payload.rut || prevCanon.rut || "",
       rutLimpio: cRut,
       sessionId: sId,
       session: sId,
@@ -636,8 +664,11 @@
     const coberturaVal = clampPct(registro.coberturaPct ?? registro.pctCobertura);
 
     const modulosArr = Array.isArray(registro.modulos) ? registro.modulos : [];
+    const dimsFinales = extraerDimensionesTest(registro);
+
     const payloadJsonFinal = {
       ...registro,
+      ...(dimsFinales ? { dimensiones: dimsFinales, subescalas_riesgo: dimsFinales } : {}),
       modeloCalculo: registro.modeloCalculo || "ADITIVO_PERICIAL_V1",
       folio: folioNorm,
       riesgoPct: riesgoVal,
@@ -685,6 +716,7 @@
       resumen_ejecutivo: registro.resumenEjecutivo || "",
       gates_periciales: registro.gatesPericiales || null,
       desglose_deduccion: registro.desgloseDeduccion || null,
+      ...(dimsFinales ? { dimensiones: dimsFinales, subescalas_riesgo: dimsFinales, test_dimensiones: dimsFinales } : {}),
       modulos_completados: registro.modulosCompletados ?? null,
       total_modulos: registro.totalModulos ?? null,
       modulos_detalle: modulosArr.length > 0 ? modulosArr : (registro.modulosDetalle || [])
@@ -745,7 +777,8 @@
     if (!canon || typeof canon !== "object") return -1;
     const cov = Number(canon.coberturaPct ?? canon.pctCobertura ?? 0) || 0;
     const mods = Array.isArray(canon.modulos) ? canon.modulos.length : 0;
-    return cov * 100 + mods;
+    const dims = extraerDimensionesTest(canon) ? 10 : 0;
+    return cov * 100 + mods + dims;
   }
 
   async function consultarInformeRemoto({ sessionId = "", folio = "", rut = "" } = {}) {
@@ -790,8 +823,10 @@
         const row = rows[0];
         const rawPayload = parseJsonSafe(row.payload_json, null);
         if (rawPayload && typeof rawPayload === "object") {
+          const dimsCert = extraerDimensionesTest(rawPayload);
           mejorCanon = {
             ...rawPayload,
+            ...(dimsCert ? { dimensiones: dimsCert, subescalas_riesgo: dimsCert } : {}),
             folio: normalizarFolio(rawPayload.folio || row.folio),
             sessionId: normalizarSessionId(rawPayload.sessionId || row.session_id, cRut)
           };
@@ -827,6 +862,7 @@
           const m = match.metrics || {};
           const riesgoEval = clampPct(m.pct_riesgo_evaluacion);
           const aptitudEval = clampPct(m.indice_aptitud_evaluacion, riesgoEval !== null ? clampPct(100 - riesgoEval) : null);
+          const dimsEval = extraerDimensionesTest(m) || extraerDimensionesTest(mejorCanon);
           const canonEval = {
             folio: normalizarFolio(m.folio || folioLimpio),
             sessionId: normalizarSessionId(m.session_id || sessionId, cRut),
@@ -845,6 +881,7 @@
             resumenEjecutivo: m.resumen_ejecutivo || "",
             gatesPericiales: m.gates_periciales || null,
             desgloseDeduccion: m.desglose_deduccion || null,
+            ...(dimsEval ? { dimensiones: dimsEval, subescalas_riesgo: dimsEval } : {}),
             modulos: Array.isArray(m.modulos_detalle) ? m.modulos_detalle : [],
             hashIntegridad: match.integrity_hash || "",
             informeListo: true

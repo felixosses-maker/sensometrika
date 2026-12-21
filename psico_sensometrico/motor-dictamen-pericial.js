@@ -93,6 +93,27 @@
     return Math.max(min, Math.min(max, Math.round(n)));
   }
 
+  function normalizarDimensiones(rawDims) {
+    if (!rawDims) return [];
+    if (Array.isArray(rawDims)) {
+      return rawDims
+        .filter((d) => d && typeof d === "object")
+        .map((d) => ({
+          nombre: String(d.nombre || d.label || d.eje || d.codigo || "Dimensión").trim(),
+          porcentaje: numSafe(d.porcentaje ?? d.puntaje ?? d.valor ?? d.score ?? d.pct, 0)
+        }));
+    }
+    if (typeof rawDims === "object") {
+      return Object.entries(rawDims).map(([k, v]) => ({
+        nombre: k,
+        porcentaje: typeof v === "object" && v !== null
+          ? numSafe(v.porcentaje ?? v.puntaje ?? v.valor ?? v.score ?? v.pct, 0)
+          : numSafe(v, 0)
+      }));
+    }
+    return [];
+  }
+
   function resolverConfigPerfil(perfilRaw, cargoRaw) {
     const txt = `${String(perfilRaw || "")} ${String(cargoRaw || "")}`.toLowerCase();
     if (txt.includes("bus") || txt.includes("interurbano")) return UMBRALES_POR_PERFIL.bus_interurbano;
@@ -102,9 +123,6 @@
     return UMBRALES_POR_PERFIL.conductor;
   }
 
-  /**
-   * 1. Auditoría de Cadena de Custodia Biométrica (CP1, CP2, CP3, Firma, Latencia)
-   */
   function analizarBiometria(biometria = {}) {
     const bio = biometria && typeof biometria === "object" ? biometria : {};
     const hallazgos = [];
@@ -163,9 +181,6 @@
     };
   }
 
-  /**
-   * 2. Evaluación de Módulos Psicosensométricos y Cognitivos
-   */
   function analizarModulos(modulos = {}, limites) {
     const mods = modulos && typeof modulos === "object" ? modulos : {};
     const detalle = [];
@@ -174,7 +189,6 @@
     const scoresPsicomotriz = [];
     const scoresCognitivo = [];
 
-    // A) Reactímetro
     if (mods.reactimetro && typeof mods.reactimetro === "object") {
       const m = mods.reactimetro;
       const ms = Math.max(0, numSafe(m.promedioMs ?? m.rtNetoMs, 0));
@@ -198,10 +212,9 @@
       });
     }
 
-    // B) Palancas Bimanual
     if (mods.palancas && typeof mods.palancas === "object") {
       const m = mods.palancas;
-      const pct = Math.max(0, numSafe(m.precisionPct ?? m.efectividad, 0));
+      const pct = Math.max(0, numSafe(m.precisionPct ?? m.efectividad ?? m.precision, 0));
       const fueraPista = Math.max(0, numSafe(m.errores ?? m.salidasPista, 0));
       const ok = pct >= limites.palancasMinPct;
       const score = clamp(pct - Math.min(15, fueraPista * 1.5));
@@ -218,10 +231,9 @@
       });
     }
 
-    // C) Punteo Visomotriz
     if (mods.punteo && typeof mods.punteo === "object") {
       const m = mods.punteo;
-      const pct = Math.max(0, numSafe(m.precisionPct ?? m.efectividad, 0));
+      const pct = Math.max(0, numSafe(m.precisionPct ?? m.efectividad ?? m.precision, 0));
       const ok = pct >= limites.punteoMinPct;
       const score = clamp(pct);
       scoresPsicomotriz.push(score);
@@ -237,7 +249,6 @@
       });
     }
 
-    // D) Vigilancia y Fatiga (PVT)
     if (mods.vigilancia && typeof mods.vigilancia === "object") {
       const m = mods.vigilancia;
       const ms = Math.max(0, numSafe(m.promedioMs ?? m.rtNetoMs, 0));
@@ -260,10 +271,10 @@
       });
     }
 
-    // E) Carga Dual Cognitiva
-    if (mods.carga_dual && typeof mods.carga_dual === "object") {
-      const m = mods.carga_dual;
-      const rutaPct = Math.max(0, numSafe(m.bimanual_tracking_pct ?? m.precisionPct, 0));
+    const dualMod = mods.carga_dual || mods.cargadual;
+    if (dualMod && typeof dualMod === "object") {
+      const m = dualMod;
+      const rutaPct = Math.max(0, numSafe(m.bimanual_tracking_pct ?? m.precisionPct ?? m.precision, 0));
       const audioMs = Math.max(0, numSafe(m.audio_rt_neto_ms ?? m.promedioMs, 0));
       const falsas = Math.max(0, numSafe(m.falsas_alarmas_audio, 0));
       const okRuta = rutaPct >= limites.cargaDualMinPct;
@@ -297,9 +308,6 @@
     };
   }
 
-  /**
-   * 3. Evaluación del Test de Factores Humanos y Conducta (28 Ítems)
-   */
   function analizarTestFactores(testData = null, minGlobalPct = 70) {
     if (!testData || typeof testData !== "object") {
       return {
@@ -312,11 +320,12 @@
       };
     }
 
-    const dimensiones = Array.isArray(testData.dimensiones) ? testData.dimensiones : [];
+    const rawDims = testData.dimensiones ?? testData.subescalas_riesgo ?? testData.subescalasRiesgo ?? [];
+    const dimensiones = normalizarDimensiones(rawDims);
     const promedioDims = dimensiones.length
-      ? dimensiones.reduce((acc, d) => acc + numSafe(d && (d.porcentaje ?? d.score), 0), 0) / dimensiones.length
+      ? dimensiones.reduce((acc, d) => acc + numSafe(d.porcentaje, 0), 0) / dimensiones.length
       : 0;
-    const rawGlobal = testData.puntajeGlobalPct ?? testData.scoreGlobal;
+    const rawGlobal = testData.puntajeGlobalPct ?? testData.scoreGlobal ?? testData.puntaje;
     const globalPct = rawGlobal !== undefined && rawGlobal !== null && Number.isFinite(Number(rawGlobal))
       ? Number(rawGlobal)
       : promedioDims;
@@ -326,8 +335,7 @@
     const observaciones = [];
 
     dimensiones.forEach((d) => {
-      if (!d || typeof d !== "object") return;
-      const pct = numSafe(d.porcentaje ?? d.score, 0);
+      const pct = numSafe(d.porcentaje, 0);
       const nomDim = d.nombre || "Dimensión";
       if (pct < 60) {
         alertasCriticas.push(`Dimensión conductual crítica: ${nomDim} (${pct}%).`);
@@ -353,9 +361,6 @@
     };
   }
 
-  /**
-   * 4. Evaluación Documental de Hoja de Vida del Conductor (HDV)
-   */
   function analizarHdv(hdv = null, requiereHdv = false) {
     const doc = hdv && typeof hdv === "object" ? hdv : null;
 
@@ -432,9 +437,6 @@
     };
   }
 
-  /**
-   * 5. Síntesis y Resolución del Dictamen Pericial Final
-   */
   function generarDictamen(entrada = {}) {
     const src = entrada && typeof entrada === "object" ? entrada : {};
     const config = resolverConfigPerfil(src.perfilCargo, src.cargo);
@@ -454,14 +456,14 @@
     const indiceGlobalAptitud = pesoTotal > 0 ? clamp(sumaPonderada / pesoTotal) : 0;
 
     const alertasCriticas = [
-      ...bio.alertas.filter(a => a.includes("CP1") || a.includes("Firma")),
+      ...bio.alertas.filter((a) => a.includes("CP1") || a.includes("Firma")),
       ...mods.alertasCriticas,
       ...test.alertasCriticas,
       ...hdv.alertasCriticas
     ];
 
     const observaciones = [
-      ...bio.alertas.filter(a => !a.includes("CP1") && !a.includes("Firma")),
+      ...bio.alertas.filter((a) => !a.includes("CP1") && !a.includes("Firma")),
       ...mods.observaciones,
       ...test.observaciones,
       ...hdv.observaciones

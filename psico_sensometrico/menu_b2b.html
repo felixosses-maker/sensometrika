@@ -699,7 +699,12 @@
       const planScope = sanitizarParteClave([modeEfectivo, planEfectivo, ordenEfectiva, blocksEfectivos, maxModEfectivo].filter(Boolean).join("_") || "DEFAULT");
       const runScope = `${rutKey}_${planScope}_${sanitizarParteClave(sessionId)}`;
 
-      const sesionesEstricas = Array.from(new Set([sessionId, rawSessionId, sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_")].filter(Boolean)));
+      const sesionesEstricas = Array.from(new Set([
+        sessionId,
+        rawSessionId,
+        sessionId.replace(/^SESION_PSICO_/, "SESION_B2B_"),
+        sessionId.replace(/^SESION_PSICO_/, "SESION_PRO_")
+      ].filter(Boolean)));
       const scopesEstricos = Array.from(new Set([
         runScope, `${rutKey}_${sessionId}`, sessionId,
         ...sesionesEstricas.flatMap((sKey) => [`${rutKey}_${planScope}_${sanitizarParteClave(sKey)}`, `${rutKey}_${sKey}`, `${planScope}_${sanitizarParteClave(sKey)}`, `b2b_DEFAULT_${sanitizarParteClave(sKey)}`, sKey])
@@ -1271,16 +1276,17 @@
         const riesgoRaw = Number(testObj.indicePropensionRiesgo ?? testObj.riesgoOperacionalPct ?? testObj.indiceRiesgoPct);
         const riesgoPct = Number.isFinite(riesgoRaw) ? Math.max(0, Math.min(100, Math.round(riesgoRaw * 10) / 10)) : null;
         const aptitudPct = riesgoPct !== null ? Math.max(0, Math.min(100, Math.round((100 - riesgoPct) * 10) / 10)) : null;
-        const subescalasTest = testObj.dimensiones && typeof testObj.dimensiones === "object"
-          ? Object.entries(testObj.dimensiones).map(([label, puntaje]) => ({ label, puntaje }))
+        const dimsRaw = (testObj.dimensiones && typeof testObj.dimensiones === "object") ? testObj.dimensiones : null;
+        const subescalasTest = dimsRaw
+          ? Object.entries(dimsRaw).map(([label, puntaje]) => ({ label, puntaje }))
           : [];
         const testFactoresPresente = Boolean(modulosDetalle.test_factores && tieneTelemetriaRealObjeto("test_factores", modulosDetalle.test_factores));
         const firmaDataUrl = idSesionConfirmado.firma || idSesionConfirmado.firmaDataUrl || (usrPsicoCoincide ? (usrPsico.firma || usrPsico.firmaDataUrl || "") : "") || null;
-        return { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl, subescalasTest, testFactoresPresente };
+        return { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl, subescalasTest, dimsRaw, testFactoresPresente };
       }
 
       async function persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado) {
-        const { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl, subescalasTest, testFactoresPresente } = extraerMetricasModulosSesion();
+        const { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl, subescalasTest, dimsRaw, testFactoresPresente } = extraerMetricasModulosSesion();
         const coberturaPct = totalRequeridosActual > 0 ? Math.round((conTelemetriaCountActual / totalRequeridosActual) * 100) : 0;
         const ahora = new Date();
         const vigenciaDias = 180;
@@ -1305,6 +1311,7 @@
           coberturaPct,
           testFactoresPresente,
           subescalasTest,
+          ...(dimsRaw ? { dimensiones: dimsRaw, subescalas_riesgo: dimsRaw } : {}),
           vigenciaDias,
           venceFecha,
           modulosCompletados: conTelemetriaCountActual,
@@ -1321,7 +1328,7 @@
 
         if (SyncCore && typeof SyncCore.guardarInformeCanonico === "function") SyncCore.guardarInformeCanonico(registroCanon);
         if (SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function") await SyncCore.sincronizarInformeRemoto(registroCanon);
-        return { registroCanon, coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl, subescalasTest, testFactoresPresente };
+        return { registroCanon, coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl, subescalasTest, dimsRaw, testFactoresPresente };
       }
 
       async function sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs) {
@@ -1348,7 +1355,7 @@
           if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") SyncCore.guardarEstadoConsolidado(payloadEstado);
         } catch (_e) {}
 
-        const { coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl, subescalasTest, testFactoresPresente } = await persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado);
+        const { coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl, subescalasTest, dimsRaw, testFactoresPresente } = await persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado);
 
         await dispararEventoMenu("INFORME_PERICIAL_EMITIDO_B2B", {
           estado: "EJECUTADO",
@@ -1361,6 +1368,7 @@
           test_factores_presente: testFactoresPresente,
           subescalas_count: subescalasTest.length,
           subescalas_test: subescalasTest,
+          ...(dimsRaw ? { dimensiones: dimsRaw, subescalas_riesgo: dimsRaw } : {}),
           vence_fecha: venceFecha,
           integrity_hash: hashPericial,
           enlace_informe_pericial: enlaceInformeAbs,

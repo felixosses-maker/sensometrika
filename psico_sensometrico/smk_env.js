@@ -148,9 +148,12 @@
 
     function marcarModuloCompletado(moduloId, payloadResultado = {}) {
       if (!moduloId) return;
+      const basePayload = payloadResultado && typeof payloadResultado === "object"
+        ? payloadResultado
+        : { valor: payloadResultado };
       try {
         global.localStorage.setItem(claveSesion(`modulo_${moduloId}`), JSON.stringify({
-          ...(payloadResultado && typeof payloadResultado === "object" ? payloadResultado : { valor: payloadResultado }),
+          ...basePayload,
           env: cfg.id,
           sessionId,
           rut,
@@ -161,6 +164,10 @@
         const actual = obtenerRendidos();
         actual[moduloId] = true;
         global.localStorage.setItem(claveSesion("modulos_rendidos"), JSON.stringify(actual));
+
+        if (global.SmkPsicoSync && typeof global.SmkPsicoSync.guardarModuloSesion === "function") {
+          global.SmkPsicoSync.guardarModuloSesion(cleanRut, sessionId, moduloId, basePayload);
+        }
       } catch (_e) {}
     }
 
