@@ -602,7 +602,7 @@
     <section class="eval-card">
       <button type="button" id="btnGuardarTest" class="btn-submit">Guardar Evaluación y Volver al Menú →</button>
       <div class="resultado-box" id="boxResultado">
-        <div class="grupo-titulo">Resumen Orientativo Registrado · Redirigiendo al menú...</div>
+        <div class="grupo-titulo" id="lblResultadoTitulo">Resumen Orientativo Registrado · Redirigiendo al menú...</div>
         <div class="metrics-grid-3" id="gridResumen"></div>
         <a href="../menu_b2b.html" id="btnIrMenuDirecto" class="btn-submit" style="display:flex;align-items:center;justify-content:center;text-decoration:none;background:var(--blue-btn);">
           Volver ahora al Menú Psicosensométrico →
@@ -744,9 +744,25 @@
       document.getElementById("lblTrazaCargo").textContent = cargo;
       document.getElementById("lblTrazaToken").textContent = tokenAcceso || codigoCompra || sessionId.slice(-8);
 
+      async function esperarTelemetrySdk(timeoutMs = 1500) {
+        const inicio = Date.now();
+        while (Date.now() - inicio < timeoutMs) {
+          if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+            return true;
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return Boolean(window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function");
+      }
+
       async function enviarTelemetriaSupabase(moduleCode, metrics = {}, isValid = true) {
-        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+        const sdkListo = await esperarTelemetrySdk(1500);
+        if (!sdkListo) {
+          console.warn("[FACTORES_HUMANOS] SmkSupabaseTelemetry no disponible.");
+          return false;
+        }
+        try {
+          const res = await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
             company_id: empresa,
             evaluator_id: "MODULO_FACTORES_HUMANOS",
             evaluated_rut: rut,
@@ -767,6 +783,10 @@
             integrity_hash: "SHA256_FACTORES_HUMANOS_OK",
             is_valid_test: isValid
           });
+          return res !== false;
+        } catch (err) {
+          console.warn("[FACTORES_HUMANOS] Error al registrar telemetría:", err);
+          return false;
         }
       }
 
@@ -1199,12 +1219,21 @@
         const efectividad = Math.max(0, Math.min(100, 100 - indicePropensionRiesgo));
         const aprobado = !inconsistenciaAlerta && indicePropensionRiesgo <= 55;
 
+        const folioActual = (
+          urlParams.get("folio") ||
+          usrGuardado.folio ||
+          sesionGuardada.folio ||
+          localStorage.getItem(`sensometrika_folio_${rutKey}_${sessionId}`) ||
+          ""
+        ).trim().toUpperCase() || null;
+
         const payloadTest = {
           modulo: "test_factores",
           estado: "completado",
           completado: true,
           aprobado,
           efectividad,
+          folio: folioActual,
           perfilCargo,
           perfilEtiqueta: PERFILES_META[perfilCargo].etiqueta,
           cargo,
@@ -1277,23 +1306,23 @@
           });
         }
 
-        try {
-          await enviarTelemetriaSupabase("FACTORES_HUMANOS_RIESGO", {
-            trabajador_nombre: nombre,
-            trabajador_rut: rut,
-            total_items: todosItems.length,
-            dimensiones: payloadTest.dimensiones,
-            indice_propension_riesgo: indicePropensionRiesgo,
-            ro_presion_pct: presionPct,
-            ro_entorno_pct: entornoPct,
-            ro_fatiga_pct: fatigaPct,
-            efectividad,
-            aprobado,
-            inconsistencia_alerta: inconsistenciaAlerta,
-            alerta_consistencia: inconsistenciaAlerta,
-            trazabilidad: payloadTest.trazabilidad
-          }, aprobado);
-        } catch (_e) {}
+        const telemetriaOk = await enviarTelemetriaSupabase("FACTORES_HUMANOS_RIESGO", {
+          folio: folioActual,
+          trabajador_nombre: nombre,
+          trabajador_rut: rut,
+          total_items: todosItems.length,
+          dimensiones: payloadTest.dimensiones,
+          subescalas_riesgo: payloadTest.subescalasRiesgo,
+          indice_propension_riesgo: indicePropensionRiesgo,
+          ro_presion_pct: presionPct,
+          ro_entorno_pct: entornoPct,
+          ro_fatiga_pct: fatigaPct,
+          efectividad,
+          aprobado,
+          inconsistencia_alerta: inconsistenciaAlerta,
+          alerta_consistencia: inconsistenciaAlerta,
+          trazabilidad: payloadTest.trazabilidad
+        }, aprobado);
 
         const grid = document.getElementById("gridResumen");
         grid.innerHTML = `
@@ -1304,6 +1333,9 @@
           <div class="metric-cell"><span>Eje Cargo (RO)</span><strong>${ro}/5</strong></div>
           <div class="metric-cell"><span>Riesgo Op.</span><strong>${indicePropensionRiesgo}% ${inconsistenciaAlerta ? "⚠" : "✓"}</strong></div>
         `;
+        document.getElementById("lblResultadoTitulo").textContent = telemetriaOk
+          ? "Resumen Orientativo Registrado (BD OK) · Redirigiendo al menú..."
+          : "Resumen Guardado en Local (BD pendiente) · Redirigiendo al menú...";
         document.getElementById("boxResultado").style.display = "flex";
         btnGuardar.textContent = "✓ Evaluación Guardada · Volviendo al Menú...";
 
