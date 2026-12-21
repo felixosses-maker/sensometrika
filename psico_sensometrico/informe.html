@@ -772,16 +772,28 @@
 
       function extraerMetricasDeRegistro(rawObj) {
         if (!rawObj || typeof rawObj !== "object") return null;
-        if (rawObj.data && typeof rawObj.data === "object" && esPayloadModuloValido(rawObj.data)) {
-          return { ...rawObj.data, completado: true, estado: rawObj.data.estado || "completado" };
+        const base = (rawObj.data && typeof rawObj.data === "object" && esPayloadModuloValido(rawObj.data))
+          ? { ...rawObj.data }
+          : (rawObj.resumen && typeof rawObj.resumen === "object")
+            ? { ...rawObj.resumen, ...rawObj }
+            : (rawObj.metricas && typeof rawObj.metricas === "object")
+              ? { ...rawObj.metricas, ...rawObj }
+              : { ...rawObj };
+
+        if (!esPayloadModuloValido(base)) return null;
+
+        for (const k of [
+          "dimensiones", "subescalasRiesgo", "subescalas_riesgo",
+          "subescalas", "factores", "scores", "detalle", "respuestas", "items",
+          "presionPct", "entornoPct", "fatigaPct", "puntaje", "score", "resultado"
+        ]) {
+          if (rawObj[k] !== undefined && base[k] === undefined) base[k] = rawObj[k];
+          if (rawObj.metrics && rawObj.metrics[k] !== undefined && base[k] === undefined) {
+            base[k] = rawObj.metrics[k];
+          }
         }
-        const inner = (rawObj.resumen && typeof rawObj.resumen === "object")
-          ? { ...rawObj.resumen, ...rawObj }
-          : (rawObj.metricas && typeof rawObj.metricas === "object")
-            ? { ...rawObj.metricas, ...rawObj }
-            : rawObj;
-        if (esPayloadModuloValido(inner)) return { ...inner, completado: true, estado: inner.estado || "completado" };
-        return null;
+
+        return { ...base, completado: true, estado: base.estado || "completado" };
       }
 
       function extraerInformeDesdePayloadJson(remoto) {
@@ -1064,7 +1076,7 @@
         }
       }
 
-      function extraerSubescalasTest(testData, canonObj) {
+      function extraerSubescalasTest(testData, canonObj, modMapRef) {
         const fuentes = [
           testData,
           testData?.metrics,
@@ -1081,14 +1093,21 @@
         const items = [];
         const vistos = new Set();
         const claves = [
-          "dimensiones",
-          "subescalasRiesgo",
-          "subescalas_riesgo",
-          "subescalas",
-          "factores",
-          "scores",
-          "detalle"
+          "dimensiones", "subescalasRiesgo", "subescalas_riesgo",
+          "subescalas", "factores", "scores", "detalle", "items"
         ];
+
+        const agregarItem = (label, rawVal, origen) => {
+          const cleanLabel = String(label || "").trim();
+          if (!cleanLabel || vistos.has(cleanLabel)) return;
+          if (rawVal === null || rawVal === undefined || rawVal === "") return;
+          const valorStr = typeof rawVal === "object"
+            ? String(rawVal.puntaje ?? rawVal.valor ?? rawVal.score ?? rawVal.pct ?? "")
+            : String(rawVal);
+          if (!valorStr) return;
+          vistos.add(cleanLabel);
+          items.push({ label: cleanLabel, valor: valorStr, origen });
+        };
 
         for (const src of fuentes) {
           for (const campo of claves) {
@@ -1099,26 +1118,34 @@
             if (Array.isArray(dims)) {
               for (const d of dims) {
                 if (!d || typeof d !== "object") continue;
-                const label = String(d.nombre || d.label || d.eje || d.codigo || "").trim();
-                if (!label || vistos.has(label)) continue;
-                const val = d.puntaje ?? d.valor ?? d.score ?? d.pct ?? null;
-                if (val === null || val === undefined || val === "") continue;
-                vistos.add(label);
-                items.push({ label, valor: String(val) });
+                const label = d.nombre || d.label || d.eje || d.codigo || d.pregunta || "";
+                const val = d.puntaje ?? d.valor ?? d.score ?? d.pct ?? d.respuesta ?? null;
+                agregarItem(label, val, "Autoreporte registrado");
               }
             } else {
               for (const [k, v] of Object.entries(dims)) {
-                if (v === null || v === undefined || v === "" || vistos.has(k)) continue;
-                vistos.add(k);
-                const valorStr =
-                  typeof v === "object"
-                    ? String(v.puntaje ?? v.valor ?? v.score ?? v.pct ?? "")
-                    : String(v);
-                if (valorStr) items.push({ label: k, valor: valorStr });
+                agregarItem(k, v, "Autoreporte registrado");
               }
             }
           }
+
+          for (const [k, v] of Object.entries(src)) {
+            if (/^(d[1-4]|ro|vc|presion|entorno|fatiga|autocontrol|impulsividad|disciplina)/i.test(k) && typeof v !== "object") {
+              agregarItem(k, v, "Indicador test");
+            }
+          }
         }
+
+        if (items.length === 0 && Array.isArray(canonObj?.modulos)) {
+          const filaTest = canonObj.modulos.find((m) => detectarClaveModulo(m?.modId || m?.nombre || "") === "test_factores");
+          if (filaTest?.metrica) agregarItem("Índice Global Test", filaTest.metrica, "Consolidado");
+          if (filaTest?.precision) agregarItem("Estabilidad / Consistencia", filaTest.precision, "Consolidado");
+        }
+
+        if (items.length === 0 && modMapRef?.test_factores?.completado) {
+          agregarItem("Puntaje Test Factores", modMapRef.test_factores.principal, "Sin subescalas en BD");
+        }
+
         return items;
       }
 
@@ -1640,8 +1667,9 @@
           ? Math.max(0, Math.min(100, Math.round((100 - pctRiesgoEvaluacion) * 10) / 10))
           : null;
 
-        const subescalasTest = extraerSubescalasTest(testData, informeCanonico);
-        const tieneDesgloseTest = subescalasTest.length > 0;
+        const subescalasTest = extraerSubescalasTest(testData, informeCanonico, modMap);
+        const tieneDesgloseReal = subescalasTest.some((s) => s.origen !== "Sin subescalas en BD");
+        const tieneDesgloseTest = tieneDesgloseReal;
         const alertaTest = Boolean(modMap.test_factores?.alerta || (testData && (testData.alerta || testData.riesgoAlto)));
 
         const erroresImpulso = (modMap.reactimetro?.antErrores || 0) + (modMap.punteo?.antErrores || 0);
@@ -1712,15 +1740,16 @@
 
         document.getElementById("gridSintesisFactores").innerHTML = `
           <div class="sintesis-card"><span>Consolidado</span><p>${resumenEjecutivoTexto}</p></div>
-          <div class="sintesis-card"><span>Triangulación Test ↔ Módulos</span><p>${tieneDesgloseTest ? `${subescalasTest.length} subescalas verificadas en el test.` : "Test registrado sin subescalas detalladas; cruce apoyado en telemetría de sesión."}</p></div>
+          <div class="sintesis-card"><span>Triangulación Test ↔ Módulos</span><p>${tieneDesgloseReal ? `${subescalasTest.length} indicadores verificados en el test.` : "Test registrado sin subescalas detalladas; cruce apoyado en telemetría de sesión."}</p></div>
         `;
 
-        document.getElementById("gridDimensiones").innerHTML = tieneDesgloseTest
-          ? subescalasTest.map((s) => `<div class="meta-item"><span>${s.label}</span><strong>${s.valor}</strong><small>Autoreporte registrado</small></div>`).join("")
+        document.getElementById("gridDimensiones").innerHTML = tieneDesgloseReal
+          ? subescalasTest.map((s) => `<div class="meta-item"><span>${s.label}</span><strong>${s.valor}</strong><small>${s.origen}</small></div>`).join("")
           : `
-            <div class="meta-item"><span>Estado Test</span><strong>${modMap.test_factores?.principal || (testMarcado ? "Registrado" : "Pendiente")}</strong><small>${testMarcado ? "Sin desglose en BD" : "No ejecutado"}</small></div>
-            <div class="meta-item"><span>Impulsividad / Reacción</span><strong>${cruceImpulso.clasif}</strong><small>Reactímetro + Punteo</small></div>
-            <div class="meta-item"><span>Fatiga / Vigilancia</span><strong>${cruceFatiga.clasif}</strong><small>PVT + Carga Dual</small></div>
+            <div class="meta-item"><span>Puntaje Global Test</span><strong>${modMap.test_factores?.principal || (testMarcado ? "Registrado" : "Pendiente")}</strong><small>${testMarcado ? "Sin subescalas en BD" : "No ejecutado"}</small></div>
+            <div class="meta-item"><span>Control Impulsos (Est.)</span><strong>${modMap.reactimetro?.estabilidad ?? "--"}</strong><small>Reactímetro · ${modMap.reactimetro?.errores ?? "--"} err</small></div>
+            <div class="meta-item"><span>Precisión Motora (Est.)</span><strong>${modMap.punteo?.estabilidad ?? "--"}</strong><small>Punteo · ${modMap.punteo?.errores ?? "--"} err</small></div>
+            <div class="meta-item"><span>Vigilancia / Fatiga</span><strong>${modMap.vigilancia?.principal ?? "--"}</strong><small>${cruceFatiga.clasif}</small></div>
             <div class="meta-item"><span>Deducción Total</span><strong>${esNumeroFinito(pctRiesgoEvaluacion) ? "-" + pctRiesgoEvaluacion + "%" : "--"}</strong><small>Módulos -${sumaModulos}% · HDV -${hdvAnalisis.deduccionPct}%</small></div>
             <div class="meta-item"><span>Aptitud (100% − Ded.)</span><strong>${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + "%" : "--"}</strong><small>100% − ${pctRiesgoEvaluacion ?? "--"}%</small></div>
           `;
