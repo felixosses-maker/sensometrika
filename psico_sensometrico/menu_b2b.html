@@ -381,10 +381,6 @@
       font-weight: 700;
     }
 
-    .footer-contact a:hover {
-      text-decoration: underline;
-    }
-
     .guia-overlay {
       position: fixed;
       inset: 0;
@@ -784,7 +780,14 @@
               : parsed;
 
         if (modId === "test_factores") {
-          return Boolean((inner.dimensiones && typeof inner.dimensiones === "object" && Object.keys(inner.dimensiones).length > 0) || esNumeroValido(inner.riesgoOperacionalPct) || esNumeroValido(inner.indiceRiesgoPct) || esNumeroValido(inner.scoreGlobal));
+          return Boolean(
+            (inner.dimensiones && typeof inner.dimensiones === "object" && Object.keys(inner.dimensiones).length > 0)
+            || esNumeroValido(inner.indicePropensionRiesgo)
+            || esNumeroValido(inner.riesgoOperacionalPct)
+            || esNumeroValido(inner.indiceRiesgoPct)
+            || esNumeroValido(inner.efectividad)
+            || esNumeroValido(inner.scoreGlobal)
+          );
         }
         if (modId === "carga_dual") {
           return Boolean(esNumeroValido(inner.bimanual_tracking_pct) || esNumeroValido(inner.precisionRuta) || esNumeroValido(inner.ruta_pct) || esNumeroValido(inner.target_click_pct) || esNumeroValido(inner.aciertosBlancos) || esNumeroValido(inner.audio_rt_neto_ms) || esNumeroValido(inner.tiempoReaccionAudio) || esNumeroValido(inner.precision) || esNumeroValido(inner.efectividad));
@@ -794,6 +797,12 @@
 
       function moduloTieneTelemetriaEnSesion(modId) {
         const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
+        const sesScoped = parseJsonSafe(localStorage.getItem(`sensometrika_psico_sesion_${rutKey}_${sessionId}`));
+        if (sesScoped && sesScoped.modulos && typeof sesScoped.modulos === "object") {
+          for (const cid of candidatosId) {
+            if (tieneTelemetriaRealObjeto(modId, sesScoped.modulos[cid])) return true;
+          }
+        }
         const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"));
         if (sesGlobal && sesGlobal.modulos && typeof sesGlobal.modulos === "object" && sesionesEstricas.includes(String(sesGlobal.session || sesGlobal.sessionId || "").trim())) {
           for (const cid of candidatosId) {
@@ -1127,7 +1136,8 @@
       const estadoEnvioEl = document.getElementById("estadoEnvioInforme");
       const keyAutoEnvio = `smk_psico_auto_envio_apr_${runScope}`;
       const keyIntentoEnvio = `smk_psico_intento_envio_apr_${runScope}`;
-      const keyFolioSesion = `smk_psico_folio_${runScope}`;
+      const keyFolioMenu = `smk_psico_folio_${runScope}`;
+      const keyFolioInforme = `sensometrika_folio_${rutKey}_${sessionId}`;
       const boxHdvMenu = document.getElementById("boxHdvMenu");
       const lblHdvMenuTitulo = document.getElementById("lblHdvMenuTitulo");
       const lblHdvMenuTexto = document.getElementById("lblHdvMenuTexto");
@@ -1168,8 +1178,28 @@
         }).join("");
       }
 
+      function obtenerOFijarFolioSesion() {
+        const previoCanon = SyncCore?.leerInformeCanonico ? SyncCore.leerInformeCanonico({ sessionId, rut: cleanRut }) : null;
+        const folioExistente = (previoCanon?.folio || localStorage.getItem(keyFolioInforme) || localStorage.getItem(keyFolioMenu) || "").trim().toUpperCase();
+        if (folioExistente) {
+          try {
+            localStorage.setItem(keyFolioMenu, folioExistente);
+            localStorage.setItem(keyFolioInforme, folioExistente);
+          } catch (_e) {}
+          return folioExistente;
+        }
+        const baseNum = Math.abs(Array.from(`${rutKey}|${sessionId}`).reduce((acc, ch) => ((acc << 5) - acc) + ch.charCodeAt(0), 0)) % 900000 + 100000;
+        const nuevoFolio = `SMK-${baseNum}`;
+        try {
+          localStorage.setItem(keyFolioMenu, nuevoFolio);
+          localStorage.setItem(keyFolioInforme, nuevoFolio);
+        } catch (_e) {}
+        return nuevoFolio;
+      }
+
       function construirUrlInformePericial() {
-        const params = new URLSearchParams({ env: "psicosensometrico", postInforme: "1" });
+        const folioRef = obtenerOFijarFolioSesion();
+        const params = new URLSearchParams({ env: "psicosensometrico", postInforme: "1", folio: folioRef });
         if (modeEfectivo) params.set("mode", modeEfectivo);
         if (sessionId) params.set("session", sessionId);
         if (fallbackRut && fallbackRut !== "--") params.set("rut", fallbackRut);
@@ -1199,18 +1229,10 @@
         return `resultado_trabajador.html?${params.toString()}`;
       }
 
-      function obtenerOFijarFolioSesion() {
-        const previoCanon = SyncCore?.leerInformeCanonico ? SyncCore.leerInformeCanonico({ sessionId, rut: cleanRut }) : null;
-        if (previoCanon?.folio) { try { localStorage.setItem(keyFolioSesion, previoCanon.folio); } catch (_e) {} return previoCanon.folio; }
-        const folioGuardado = localStorage.getItem(keyFolioSesion);
-        if (folioGuardado) return folioGuardado;
-        const nuevoFolio = `SMK-B2B-${Date.now()}`;
-        try { localStorage.setItem(keyFolioSesion, nuevoFolio); } catch (_e) {}
-        return nuevoFolio;
-      }
-
       function leerMetricaModuloDetalle(modId) {
         const candidatosId = Array.from(new Set([modId, ...(ALIAS_MODULOS[modId] || [])]));
+        const sesScoped = parseJsonSafe(localStorage.getItem(`sensometrika_psico_sesion_${rutKey}_${sessionId}`)) || {};
+        const modScoped = (sesScoped && typeof sesScoped.modulos === "object") ? sesScoped.modulos : {};
         const sesGlobal = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion")) || {};
         const modGlobal = (sesGlobal && typeof sesGlobal.modulos === "object") ? sesGlobal.modulos : {};
 
@@ -1219,7 +1241,8 @@
             const raw = parseJsonSafe(localStorage.getItem(`${pref}_modulo_${cid}`));
             if (raw && typeof raw === "object") return raw;
           }
-          if (modGlobal[cid] && typeof modGlobal[cid] === "object") return modGlobal[cid];
+          if (modScoped[cid] && typeof modScoped[cid] === "object") return modScoped[cid];
+          if (modGlobal[cid] && typeof modGlobal[cid] === "object" && perteneceASesionActiva(sesGlobal)) return modGlobal[cid];
         }
         return null;
       }
@@ -1245,15 +1268,19 @@
         });
 
         const testObj = modulosDetalle.test_factores || {};
-        const riesgoRaw = Number(testObj.riesgoOperacionalPct ?? testObj.indiceRiesgoPct);
+        const riesgoRaw = Number(testObj.indicePropensionRiesgo ?? testObj.riesgoOperacionalPct ?? testObj.indiceRiesgoPct);
         const riesgoPct = Number.isFinite(riesgoRaw) ? Math.max(0, Math.min(100, Math.round(riesgoRaw * 10) / 10)) : null;
         const aptitudPct = riesgoPct !== null ? Math.max(0, Math.min(100, Math.round((100 - riesgoPct) * 10) / 10)) : null;
+        const subescalasTest = testObj.dimensiones && typeof testObj.dimensiones === "object"
+          ? Object.entries(testObj.dimensiones).map(([label, puntaje]) => ({ label, puntaje }))
+          : [];
+        const testFactoresPresente = Boolean(modulosDetalle.test_factores && tieneTelemetriaRealObjeto("test_factores", modulosDetalle.test_factores));
         const firmaDataUrl = idSesionConfirmado.firma || idSesionConfirmado.firmaDataUrl || (usrPsicoCoincide ? (usrPsico.firma || usrPsico.firmaDataUrl || "") : "") || null;
-        return { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl };
+        return { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl, subescalasTest, testFactoresPresente };
       }
 
       async function persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado) {
-        const { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl } = extraerMetricasModulosSesion();
+        const { modulosDetalle, modulosLista, riesgoPct, aptitudPct, firmaDataUrl, subescalasTest, testFactoresPresente } = extraerMetricasModulosSesion();
         const coberturaPct = totalRequeridosActual > 0 ? Math.round((conTelemetriaCountActual / totalRequeridosActual) * 100) : 0;
         const ahora = new Date();
         const vigenciaDias = 180;
@@ -1276,6 +1303,8 @@
           riesgoPct,
           aptitudPct,
           coberturaPct,
+          testFactoresPresente,
+          subescalasTest,
           vigenciaDias,
           venceFecha,
           modulosCompletados: conTelemetriaCountActual,
@@ -1292,7 +1321,7 @@
 
         if (SyncCore && typeof SyncCore.guardarInformeCanonico === "function") SyncCore.guardarInformeCanonico(registroCanon);
         if (SyncCore && typeof SyncCore.sincronizarInformeRemoto === "function") await SyncCore.sincronizarInformeRemoto(registroCanon);
-        return { registroCanon, coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl };
+        return { registroCanon, coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl, subescalasTest, testFactoresPresente };
       }
 
       async function sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs) {
@@ -1319,7 +1348,7 @@
           if (SyncCore && typeof SyncCore.guardarEstadoConsolidado === "function") SyncCore.guardarEstadoConsolidado(payloadEstado);
         } catch (_e) {}
 
-        const { coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl } = await persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado);
+        const { coberturaPct, riesgoPct, aptitudPct, venceFecha, hashPericial, modulosLista, firmaDataUrl, subescalasTest, testFactoresPresente } = await persistirConsolidadoYCertificado(enlaceInformeAbs, folioGenerado);
 
         await dispararEventoMenu("INFORME_PERICIAL_EMITIDO_B2B", {
           estado: "EJECUTADO",
@@ -1329,6 +1358,9 @@
           pct_cobertura: coberturaPct,
           pct_riesgo_evaluacion: riesgoPct,
           indice_aptitud_evaluacion: aptitudPct,
+          test_factores_presente: testFactoresPresente,
+          subescalas_count: subescalasTest.length,
+          subescalas_test: subescalasTest,
           vence_fecha: venceFecha,
           integrity_hash: hashPericial,
           enlace_informe_pericial: enlaceInformeAbs,
@@ -1397,7 +1429,7 @@
         return enviadoOk;
       }
 
-      function refrescarEstadoInformeYBloqueoHdv() {
+      async function refrescarEstadoInformeYBloqueoHdv() {
         const hdvOk = tieneRespaldoHdvValido();
         if (requiereHdv) {
           boxHdvMenu.classList.add("visible");
@@ -1427,7 +1459,7 @@
         }
         btnInforme.disabled = false;
         btnInforme.textContent = "📋 Finalizar y Ver Resumen →";
-        enviarInformeAutomaticoEncargado(false);
+        await enviarInformeAutomaticoEncargado(false);
       }
 
       function sincronizarMenuCompleto() {
@@ -1464,7 +1496,7 @@
           cantidadFotos: adjuntos.filter((a) => a.esFoto).length, totalAdjuntos: adjuntos.length, adjuntos,
           cargadoPorTrabajador: true, hdvPendiente: false, informeHabilitado: true, fechaRegistro: new Date().toLocaleString("es-CL", { hour12: false })
         });
-        refrescarEstadoInformeYBloqueoHdv();
+        await refrescarEstadoInformeYBloqueoHdv();
       });
 
       btnInforme.addEventListener("click", async () => {
@@ -1473,12 +1505,12 @@
         btnInforme.disabled = true;
         try {
           await procesarBiometriaPorAvance(conTelemetriaCountActual, totalRequeridosActual, true);
-          localStorage.setItem(clavePostInformeDirecta, "true");
-          localStorage.setItem(claveBloqueadoDirecta, "true");
-          localStorage.setItem(clavePostInformeScoped, "true");
           const enlaceInformeAbs = new URL(construirUrlInformePericial(), window.location.href).toString();
           await sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
           await enviarInformeAutomaticoEncargado(true);
+          localStorage.setItem(clavePostInformeDirecta, "true");
+          localStorage.setItem(claveBloqueadoDirecta, "true");
+          localStorage.setItem(clavePostInformeScoped, "true");
           await dispararEventoMenu("CIERRE_SESION_TRABAJADOR", { destino: "resultado_trabajador.html", modulos_completados: conTelemetriaCountActual, total_modulos: totalRequeridosActual });
           window.location.href = construirUrlDestinoTrabajador();
         } catch (_err) {
