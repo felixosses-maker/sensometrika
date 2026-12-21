@@ -427,8 +427,8 @@
           <p class="resumen-ejecutivo-texto" id="lblResumenEjecutivoHeader">--</p>
         </div>
         <div class="kpi-strip">
-          <div class="kpi-box"><span>% Riesgo / Desviación</span><strong id="kpiPctRiesgo">--%</strong></div>
-          <div class="kpi-box"><span>% Aptitud Operativa</span><strong id="kpiIndiceAptitud">--%</strong></div>
+          <div class="kpi-box"><span>% Riesgo / Deducción</span><strong id="kpiPctRiesgo">--%</strong></div>
+          <div class="kpi-box"><span>% Aptitud (100% − Ded.)</span><strong id="kpiIndiceAptitud">--%</strong></div>
           <div class="kpi-box"><span>% Cobertura Auditada</span><strong id="kpiPctCobertura">--%</strong></div>
           <div class="kpi-box"><span>Vigencia Automática</span><strong id="kpiVigencia">--</strong></div>
           <div class="kpi-box"><span>Válido Hasta</span><strong id="kpiFechaVence">--</strong></div>
@@ -459,16 +459,16 @@
       </section>
 
       <section class="section-card">
-        <div class="section-title">3. Telemetría por Módulo y Contribución Porcentual al Dictamen</div>
+        <div class="section-title">3. Telemetría por Módulo, Test y Deducción sobre 100%</div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Módulo</th>
+                <th>Módulo / Test</th>
                 <th>Métrica Principal</th>
-                <th>Precisión / Estabilidad</th>
+                <th>Proporción / Estabilidad</th>
                 <th>Anticipaciones / Errores</th>
-                <th>Aporte Riesgo</th>
+                <th>Deducción (100%)</th>
                 <th>Estado</th>
               </tr>
             </thead>
@@ -645,6 +645,14 @@
         if (!esNumeroFinito(val)) return null;
         if (val > 0 && val <= 1) return Math.round(val * 1000) / 10;
         return Math.round(val * 10) / 10;
+      }
+
+      function estimarProporcionDesdeMs(modId, msVal) {
+        if (!esNumeroFinito(msVal) || msVal <= 0) return null;
+        // Umbrales de referencia orientativos para expresar proporción cuando no llega % directo
+        const refMs = modId === "vigilancia" ? 480 : (modId === "cargadual" ? 420 : 500);
+        const ratio = Math.max(20, Math.min(100, Math.round((refMs / msVal) * 100)));
+        return ratio;
       }
 
       function parseJsonSafe(raw) {
@@ -1421,8 +1429,8 @@
           }) || null;
         }
 
-        function normalizarModulo(nombreModulo, modId, data) {
-          const correspondePerfil = correspondeModuloAlPerfil(modId, perfilCargoDetectado);
+        function normalizarModulo(nombreModulo, modId, data, esTest = false) {
+          const correspondePerfil = esTest ? true : correspondeModuloAlPerfil(modId, perfilCargoDetectado);
           const canonItem = buscarCanonModulo(modId);
           const completado = Boolean(data) || estaMarcadoEnSesion(modId) || Boolean(canonItem && String(canonItem.estado || "").toUpperCase() === "EJECUTADO");
 
@@ -1457,10 +1465,32 @@
           }
           const d = data || {};
           const promMs = d.promedioCompensadoMs ?? d.promedioMs ?? d.promedioTiempo ?? d.audio_rt_neto_ms ?? null;
-          const prec = normalizarPorcentaje(d.precision ?? d.efectividad ?? d.bimanual_tracking_pct ?? d.punteo_pct ?? null);
+          const precDirecta = normalizarPorcentaje(d.precision ?? d.efectividad ?? d.bimanual_tracking_pct ?? d.punteo_pct ?? null);
+          const estProp = esNumeroFinito(precDirecta)
+            ? `${precDirecta}%`
+            : (esNumeroFinito(promMs) ? `~${estimarProporcionDesdeMs(modId, promMs)}% (est.)` : (esTest ? "Autoreporte" : "Registrado"));
           const errores = Number(d.anticipaciones ?? d.toques ?? d.errores ?? d.falsas_alarmas_audio ?? 0) || 0;
-          const aporte = Math.min(25, errores * 3 + (esNumeroFinito(prec) && prec < 75 ? 10 : 0));
-          return { nombre: nombreModulo, modId, correspondePerfil, completado: true, noAplicaPerfil: false, principal: esNumeroFinito(promMs) ? `${promMs} ms` : (esNumeroFinito(prec) ? `${prec}%` : (d.resumen || "Ejecutado")), estabilidad: esNumeroFinito(prec) ? `${prec}%` : "Registrado", errores: String(errores), aporteRiesgo: aporte, estadoBadge: aporte > 12 ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>', alerta: aporte > 12, promMs: esNumeroFinito(promMs) ? promMs : null, antErrores: errores };
+          const alertaTestFlag = Boolean(esTest && (d.alerta || d.riesgoAlto));
+          const aporte = Math.min(25, errores * 3 + (esNumeroFinito(precDirecta) && precDirecta < 75 ? 10 : 0) + (alertaTestFlag ? 10 : 0));
+          const principalTexto = esTest
+            ? (d.puntaje ?? d.score ?? d.resultado ?? d.resumen ?? "Registrado")
+            : (esNumeroFinito(promMs) ? `${promMs} ms` : (esNumeroFinito(precDirecta) ? `${precDirecta}%` : (d.resumen || "Ejecutado")));
+
+          return {
+            nombre: nombreModulo,
+            modId,
+            correspondePerfil,
+            completado: true,
+            noAplicaPerfil: false,
+            principal: String(principalTexto),
+            estabilidad: estProp,
+            errores: esTest ? (alertaTestFlag ? "Alerta" : "0") : String(errores),
+            aporteRiesgo: aporte,
+            estadoBadge: (aporte > 12 || alertaTestFlag) ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>',
+            alerta: aporte > 12 || alertaTestFlag,
+            promMs: esNumeroFinito(promMs) ? promMs : null,
+            antErrores: errores
+          };
         }
 
         const listaModulos = [
@@ -1468,18 +1498,27 @@
           normalizarModulo("2. Palancas Bimanuales", "palancas", palData),
           normalizarModulo("3. Punteo / Precisión", "punteo", puntData),
           normalizarModulo("4. Vigilancia / Fatiga (PVT)", "vigilancia", vigData),
-          normalizarModulo("5. Carga Cognitiva Dual", "cargadual", dualData)
+          normalizarModulo("5. Carga Cognitiva Dual", "cargadual", dualData),
+          normalizarModulo("6. Test de Factores Humanos", "test_factores", testData, true)
         ];
 
         document.getElementById("tbodyModulos").innerHTML = listaModulos.map((m) => `
-          <tr><td><strong>${m.nombre}</strong></td><td>${m.principal}</td><td>${m.estabilidad}</td><td>${m.errores}</td><td><strong>${m.noAplicaPerfil ? "No se pide" : "+" + m.aporteRiesgo + "%"}</strong></td><td>${m.estadoBadge}</td></tr>
+          <tr>
+            <td><strong>${m.nombre}</strong></td>
+            <td>${m.principal}</td>
+            <td>${m.estabilidad}</td>
+            <td>${m.errores}</td>
+            <td><strong>${m.noAplicaPerfil ? "No se pide" : (m.aporteRiesgo > 0 ? "-" + m.aporteRiesgo + "%" : "0%")}</strong></td>
+            <td>${m.estadoBadge}</td>
+          </tr>
         `).join("");
 
         const modMap = Object.fromEntries(listaModulos.map((m) => [m.modId, m]));
-        const requeridos = listaModulos.filter((m) => m.correspondePerfil);
+        const modulosMotores = listaModulos.filter((m) => m.modId !== "test_factores");
+        const requeridos = modulosMotores.filter((m) => m.correspondePerfil);
         const completadosCount = requeridos.filter((m) => m.completado).length;
-        const extrasCompletadosCount = listaModulos.filter((m) => !m.correspondePerfil && m.completado).length;
-        const testMarcado = Boolean(testData || estaMarcadoEnSesion("test_factores") || canonCerradoConDetalle || canonCerradoSinDetalle);
+        const extrasCompletadosCount = modulosMotores.filter((m) => !m.correspondePerfil && m.completado).length;
+        const testMarcado = Boolean(modMap.test_factores?.completado || canonCerradoConDetalle || canonCerradoSinDetalle);
         const pasosTotales = Math.max(1, requeridos.length) + 1;
         const pasosCompletos = completadosCount + (testMarcado ? 1 : 0);
         const coberturaCalculada = Math.min(100, Math.round((pasosCompletos / pasosTotales) * 100));
@@ -1514,7 +1553,7 @@
         // Sección 4: Test, subescalas, matriz de cruce y prescripción
         const subescalasTest = extraerSubescalasTest(testData, informeCanonico);
         const tieneDesgloseTest = subescalasTest.length > 0;
-        const alertaTest = Boolean(testData && (testData.alerta || testData.riesgoAlto));
+        const alertaTest = Boolean(modMap.test_factores?.alerta || (testData && (testData.alerta || testData.riesgoAlto)));
 
         const erroresImpulso = (modMap.reactimetro?.antErrores || 0) + (modMap.punteo?.antErrores || 0);
         const alertaImpulso = Boolean(modMap.reactimetro?.alerta || modMap.punteo?.alerta || erroresImpulso >= 4);
@@ -1538,8 +1577,8 @@
         const cruceGlobal = !testMarcado
           ? { clasif: "PENDIENTE", dictamen: "Cierre incompleto." }
           : ((pctRiesgoEvaluacion ?? 0) > UMBRAL_RIESGO_VIGENCIA || listaModulos.some((m) => m.alerta))
-            ? { clasif: "OBSERVADO", dictamen: `Riesgo ${pctRiesgoEvaluacion ?? "--"}% con aportes acumulados en telemetría (${baseModulos}%).` }
-            : { clasif: "COHERENTE", dictamen: `Dictamen consistente con cobertura ${pctCobertura}% y riesgo ${pctRiesgoEvaluacion ?? "--"}%.` };
+            ? { clasif: "OBSERVADO", dictamen: `Deducción ${pctRiesgoEvaluacion ?? "--"}% sobre 100% con aportes acumulados (-${baseModulos}%).` }
+            : { clasif: "COHERENTE", dictamen: `Dictamen consistente con cobertura ${pctCobertura}% y aptitud ${indiceAptitudEvaluacion ?? "--"}%.` };
 
         const hayDiscrepancia = [cruceImpulso.clasif, cruceFatiga.clasif].includes("DISCREPANCIA");
         const vigenciaAuto = calcularVigenciaAutomatica({ bateriaCompleta, tieneAlertasModulos: listaModulos.some((m) => m.alerta), alertaTest: alertaTest || hayDiscrepancia, hdvObservada: hdvAnalisis.observacion, pctRiesgoEvaluacion: pctRiesgoEvaluacion ?? 0, esModoInvite });
@@ -1551,14 +1590,14 @@
         const informeFinalizadoYListo = !hdvPendienteBloqueo && (hayEjecucion || esModoInvite);
         const estadoResumenCorto = hdvPendienteBloqueo ? "PENDIENTE HDV" : (!hayEjecucion ? "PENDIENTE" : (!bateriaCompleta ? "PARCIAL" : ((pctRiesgoEvaluacion ?? 0) > UMBRAL_RIESGO_VIGENCIA || hayDiscrepancia ? "CON OBSERVACIONES" : "APROBADO")));
         const dictamenCorto = `DICTAMEN PERICIAL · ${estadoResumenCorto}`;
-        const resumenEjecutivoTexto = `Evaluado ${nombre} (RUT ${rut}, empresa ${empresa}${rutEmpresa ? " / " + rutEmpresa : ""}) · Cobertura ${pctCobertura}% · Riesgo ${pctRiesgoEvaluacion ?? "--"}% · Aptitud ${indiceAptitudEvaluacion ?? "--"}%.`;
+        const resumenEjecutivoTexto = `Evaluado ${nombre} (RUT ${rut}, empresa ${empresa}${rutEmpresa ? " / " + rutEmpresa : ""}) · Cobertura ${pctCobertura}% · Deducción ${pctRiesgoEvaluacion ?? "--"}% · Aptitud ${indiceAptitudEvaluacion ?? "--"}%.`;
 
         const bannerEl = document.getElementById("bannerDictamen");
         bannerEl.classList.remove("apto", "proceso", "observado", "alerta");
         bannerEl.classList.add(estadoResumenCorto === "APROBADO" ? "apto" : (estadoResumenCorto === "PENDIENTE HDV" ? "alerta" : (estadoResumenCorto === "CON OBSERVACIONES" ? "observado" : "proceso")));
 
         document.getElementById("lblCompletitudPill").textContent = `COBERTURA: ${pctCobertura}%`;
-        document.getElementById("kpiPctRiesgo").textContent = esNumeroFinito(pctRiesgoEvaluacion) ? `${pctRiesgoEvaluacion}%` : "--%";
+        document.getElementById("kpiPctRiesgo").textContent = esNumeroFinito(pctRiesgoEvaluacion) ? `-${pctRiesgoEvaluacion}%` : "--%";
         document.getElementById("kpiIndiceAptitud").textContent = esNumeroFinito(indiceAptitudEvaluacion) ? `${indiceAptitudEvaluacion}%` : "--%";
         document.getElementById("kpiPctCobertura").textContent = `${pctCobertura}%`;
         document.getElementById("kpiVigencia").textContent = vigenciaMeses === 6 ? "6 MESES" : "1 AÑO";
@@ -1570,7 +1609,7 @@
         document.getElementById("lblResumenEjecutivoHeader").textContent = resumenEjecutivoTexto;
         document.getElementById("lblResumenEjecutivoFactores").textContent = resumenEjecutivoTexto;
         const extraTexto = extrasCompletadosCount > 0 ? ` (+${extrasCompletadosCount} adicionales registrados)` : "";
-        document.getElementById("boxFormulaAuditoria").textContent = `Perfil: ${completadosCount}/${requeridos.length} módulos${extraTexto} (${pctCobertura}%) · Base módulos ${baseModulos}% · Riesgo calculado ${riesgoCalculado}% (factor ${FACTOR_RIESGO_MODULOS}) · HDV aporte ${hdvAnalisis.aporteRiesgo}%`;
+        document.getElementById("boxFormulaAuditoria").textContent = `Perfil: ${completadosCount}/${requeridos.length} módulos${extraTexto} · Test: ${testMarcado ? "OK" : "Pend."} (${pctCobertura}%) · Deducción base -${baseModulos}% · Deducción final -${riesgoCalculado}% (factor ${FACTOR_RIESGO_MODULOS}) · HDV -${hdvAnalisis.aporteRiesgo}% → Aptitud 100% − ${pctRiesgoEvaluacion ?? "--"}% = ${indiceAptitudEvaluacion ?? "--"}%`;
 
         document.getElementById("gridSintesisFactores").innerHTML = `
           <div class="sintesis-card"><span>Consolidado</span><p>${resumenEjecutivoTexto}</p></div>
@@ -1580,15 +1619,15 @@
         document.getElementById("gridDimensiones").innerHTML = tieneDesgloseTest
           ? subescalasTest.map((s) => `<div class="meta-item"><span>${s.label}</span><strong>${s.valor}</strong><small>Autoreporte registrado</small></div>`).join("")
           : `
-            <div class="meta-item"><span>Estado Test</span><strong>${testMarcado ? "Registrado" : "Pendiente"}</strong><small>${testMarcado ? "Sin desglose de subescalas" : "No ejecutado"}</small></div>
-            <div class="meta-item"><span>Riesgo / Desviación</span><strong>${esNumeroFinito(pctRiesgoEvaluacion) ? pctRiesgoEvaluacion + "%" : "--"}</strong><small>Base módulos: ${baseModulos}%</small></div>
-            <div class="meta-item"><span>Aptitud Operativa</span><strong>${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + "%" : "--"}</strong><small>100% − Riesgo</small></div>
+            <div class="meta-item"><span>Estado Test</span><strong>${modMap.test_factores?.principal || (testMarcado ? "Registrado" : "Pendiente")}</strong><small>${testMarcado ? "Sin desglose de subescalas" : "No ejecutado"}</small></div>
+            <div class="meta-item"><span>Deducción / Riesgo</span><strong>${esNumeroFinito(pctRiesgoEvaluacion) ? "-" + pctRiesgoEvaluacion + "%" : "--"}</strong><small>Base deducciones: -${baseModulos}%</small></div>
+            <div class="meta-item"><span>Aptitud (100% − Ded.)</span><strong>${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + "%" : "--"}</strong><small>100% − ${pctRiesgoEvaluacion ?? "--"}%</small></div>
           `;
 
         document.getElementById("tbodyMatrizCruce").innerHTML = `
-          <tr><td><strong>Control de impulsos / reacción</strong></td><td>Reactímetro (${modMap.reactimetro?.errores ?? "--"} err) · Punteo (${modMap.punteo?.errores ?? "--"} err)</td><td>${badgeCruce(cruceImpulso.clasif)}</td><td>${cruceImpulso.dictamen}</td></tr>
-          <tr><td><strong>Fatiga y vigilancia sostenida</strong></td><td>Vigilancia (${modMap.vigilancia?.principal ?? "--"}) · Carga Dual (${modMap.cargadual?.principal ?? "--"})</td><td>${badgeCruce(cruceFatiga.clasif)}</td><td>${cruceFatiga.dictamen}</td></tr>
-          <tr><td><strong>Síntesis global de cruce</strong></td><td>${completadosCount}/${requeridos.length} módulos · Test ${testMarcado ? "OK" : "Pend."}</td><td>${badgeCruce(cruceGlobal.clasif)}</td><td>${cruceGlobal.dictamen}</td></tr>
+          <tr><td><strong>Control de impulsos / reacción</strong></td><td>Reactímetro (${modMap.reactimetro?.errores ?? "--"} err · ${modMap.reactimetro?.estabilidad ?? "--"}) · Punteo (${modMap.punteo?.errores ?? "--"} err)</td><td>${badgeCruce(cruceImpulso.clasif)}</td><td>${cruceImpulso.dictamen}</td></tr>
+          <tr><td><strong>Fatiga y vigilancia sostenida</strong></td><td>Vigilancia (${modMap.vigilancia?.principal ?? "--"} · ${modMap.vigilancia?.estabilidad ?? "--"}) · Carga Dual (${modMap.cargadual?.principal ?? "--"})</td><td>${badgeCruce(cruceFatiga.clasif)}</td><td>${cruceFatiga.dictamen}</td></tr>
+          <tr><td><strong>Síntesis global de cruce</strong></td><td>${completadosCount}/${requeridos.length} módulos · Test ${modMap.test_factores?.principal || (testMarcado ? "OK" : "Pend.")}</td><td>${badgeCruce(cruceGlobal.clasif)}</td><td>${cruceGlobal.dictamen}</td></tr>
           <tr><td><strong>Antecedentes HDV</strong></td><td>${hdvAnalisis.resumenCorto}</td><td>${badgeCruce(hdvAnalisis.observacion ? "OBSERVADO" : "SIN ALERTA")}</td><td>${hdvAnalisis.detalle}</td></tr>
         `;
 
