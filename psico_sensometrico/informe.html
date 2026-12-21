@@ -328,7 +328,7 @@
     .val-item span { font-size: 0.64rem; font-weight: 800; text-transform: uppercase; color: var(--text-muted); }
     .val-item strong { font-size: 0.8rem; color: var(--text-main); overflow-wrap: anywhere; }
 
-    .table-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid var(--card-border); background: #070d17; max-width: 100%; }
+    .table-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid var(--card-border); background: #070d17; max-width: 100%; -webkit-overflow-scrolling: touch; }
     table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: 0.77rem; }
     th, td { padding: 9px 10px; border-bottom: 1px solid #131f35; text-align: left; vertical-align: top; line-height: 1.4; overflow-wrap: anywhere; }
     th { background: #0b1320; color: var(--accent-cyan); font-size: 0.67rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; }
@@ -365,6 +365,9 @@
     }
     @media (max-width: 640px) {
       .qr-footer-grid { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+      .table-cruce { min-width: 0 !important; width: 100% !important; table-layout: fixed; font-size: 0.7rem; }
+      .table-cruce th, .table-cruce td { padding: 7px 6px; word-break: break-word; }
+      .table-cruce .badge { white-space: normal; text-align: center; font-size: 0.58rem; padding: 2px 5px; }
     }
     @media print {
       body { background: #ffffff; color: #0f172a; padding: 0; }
@@ -489,13 +492,13 @@
         <div class="meta-grid" id="gridDimensiones"></div>
         <div class="section-subtitle">Matriz de Cruce Pericial (Autoreporte vs. Evidencia Objetiva)</div>
         <div class="table-wrap">
-          <table>
+          <table class="table-cruce">
             <thead>
               <tr>
-                <th>Eje Conductual (Test)</th>
-                <th>Evidencia Telemétrica / HDV / Bio</th>
-                <th>Clasificación de Cruce</th>
-                <th>Dictamen de Triangulación Pericial</th>
+                <th style="width:24%;">Eje Conductual (Test)</th>
+                <th style="width:30%;">Evidencia Telemétrica / HDV / Bio</th>
+                <th style="width:20%;">Clasificación de Cruce</th>
+                <th style="width:26%;">Dictamen de Triangulación Pericial</th>
               </tr>
             </thead>
             <tbody id="tbodyMatrizCruce"></tbody>
@@ -568,6 +571,12 @@
         if (idxLogo < candidatosLogo.length) logoImg.src = candidatosLogo[idxLogo];
         else logoImg.style.display = "none";
       });
+
+      function formatearNombreTitulo(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "";
+        return s.split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+      }
 
       function resolverCredencialesSupabase() {
         const cfg = window.SMK_SUPABASE_CONFIG || window.__SMK_SUPABASE__ || null;
@@ -744,7 +753,7 @@
           "efectividad", "porcentaje", "precision", "punteo_pct",
           "promedioMs", "promedioTiempo", "latenciaPromedioMs", "promedioCompensadoMs",
           "toques", "contactos", "roces", "anticipaciones", "errores", "lapsos",
-          "dimensiones", "subescalasRiesgo", "puntaje", "score", "resultado",
+          "dimensiones", "subescalasRiesgo", "subescalas_riesgo", "puntaje", "score", "resultado",
           "resumen", "metricas", "metrica"
         ];
         return clavesMetricas.some((k) => k in obj && obj[k] !== undefined && obj[k] !== null);
@@ -1039,24 +1048,28 @@
       function extraerSubescalasTest(testData, canonObj) {
         const fuentes = [testData, canonObj?.testFactores, canonObj?.factoresHumanos, canonObj].filter((x) => x && typeof x === "object");
         const items = [];
+        const vistos = new Set();
         for (const src of fuentes) {
-          const dims = src.dimensiones || src.subescalasRiesgo || src.subescalas || null;
-          if (dims && typeof dims === "object") {
+          for (const campo of ["dimensiones", "subescalasRiesgo", "subescalas_riesgo", "subescalas"]) {
+            const dims = src[campo];
+            if (!dims || typeof dims !== "object") continue;
             if (Array.isArray(dims)) {
               for (const d of dims) {
                 if (!d) continue;
-                const label = d.nombre || d.label || d.eje || "Subescala";
+                const label = String(d.nombre || d.label || d.eje || "Subescala");
+                if (vistos.has(label)) continue;
+                vistos.add(label);
                 const val = d.puntaje ?? d.valor ?? d.score ?? d.pct ?? null;
-                items.push({ label: String(label), valor: val !== null && val !== undefined ? `${val}` : "Registrado" });
+                if (val !== null && val !== undefined) items.push({ label, valor: String(val) });
               }
             } else {
               for (const [k, v] of Object.entries(dims)) {
-                if (v === null || v === undefined) continue;
-                items.push({ label: k, valor: typeof v === "object" ? (v.puntaje ?? v.valor ?? "Registrado") : String(v) });
+                if (v === null || v === undefined || vistos.has(k)) continue;
+                vistos.add(k);
+                items.push({ label: k, valor: typeof v === "object" ? String(v.puntaje ?? v.valor ?? "Registrado") : String(v) });
               }
             }
           }
-          if (items.length > 0) break;
         }
         return items;
       }
@@ -1190,7 +1203,8 @@
         }
         if (Object.keys(modulosRemotos).length > 0 && !fuentesDetectadas.includes("Supabase")) fuentesDetectadas.push("Supabase");
 
-        const nombre = obtenerParamSeguro("nombre") || obtenerParamSeguro("trabajador") || informeCanonico?.nombre || metaRemota?.nombre || usuarioSesion.nombre || sesionObj?.trabajador?.nombre || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado No Especificado");
+        const nombreRaw = obtenerParamSeguro("nombre") || obtenerParamSeguro("trabajador") || informeCanonico?.nombre || metaRemota?.nombre || usuarioSesion.nombre || sesionObj?.trabajador?.nombre || (esModoInvite ? "Evaluador Invitado Demo" : "Evaluado No Especificado");
+        const nombre = formatearNombreTitulo(nombreRaw);
         const rut = rutBase;
         const cargo = obtenerParamSeguro("cargo") || informeCanonico?.cargo || metaRemota?.cargo || usuarioSesion.cargo || sesionObj?.trabajador?.cargo || "Operador";
         const empresa = obtenerParamSeguro("empresa") || informeCanonico?.empresa || metaRemota?.empresa || usuarioSesion.empresa || sesionObj?.trabajador?.empresa || consolaEmpresa.razonSocial || planEmpresa.razonSocial || "Particular / No Informada";
@@ -1555,16 +1569,25 @@
         const bateriaCompleta = (requeridos.every((m) => m.completado) && testMarcado) || (!hdvPendienteBloqueo && pctCobertura >= 100 && !listaModulos.some((m) => m.alerta));
         const hayEjecucion = pasosCompletos > 0 || pctCobertura > 0 || Boolean(supaResultado.consolidadoRemoto && Number(supaResultado.consolidadoRemoto.pctCobertura ?? 0) > 0) || Boolean(informeCanonico?.informeListo && pctCobertura > 0);
 
-        // Modelo Aditivo Auditable v1: suma exacta de deducciones sobre 100%
+        // Modelo Aditivo Auditable v1: una sola fuente de verdad (no congelar 0% remoto si deduccionViva > 0)
         const sumaModulos = listaModulos.reduce((acc, m) => acc + (m.noAplicaPerfil ? 0 : m.deduccionPct), 0);
         const deduccionViva = Math.max(0, Math.min(100, Math.round((sumaModulos + hdvAnalisis.deduccionPct + deduccionLatencia) * 10) / 10));
 
         const canonModelo = String(informeCanonico?.modeloCalculo || supaResultado.consolidadoRemoto?.modeloCalculo || "").toUpperCase();
         const canonRiesgoRaw = Number(informeCanonico?.riesgoPct ?? informeCanonico?.pctRiesgoEvaluacion ?? supaResultado.consolidadoRemoto?.pctRiesgoEvaluacion);
         const canonCoberturaRaw = Number(informeCanonico?.coberturaPct ?? informeCanonico?.pctCobertura ?? supaResultado.consolidadoRemoto?.pctCobertura ?? 0);
-        const usarCanon = hayEjecucion && canonModelo === MODELO_CALCULO && Number.isFinite(canonRiesgoRaw) && canonCoberturaRaw >= pctCobertura && Object.keys(supaResultado.modulos || {}).length === 0;
+        const hayDetalleVivo = listaModulos.some((m) => m.completado && !m.consolidadoSinDetalle);
+        const canonTieneDeduccionReal = Number.isFinite(canonRiesgoRaw) && (canonRiesgoRaw > 0 || deduccionViva === 0);
+        const usarCanon =
+          hayEjecucion &&
+          !hayDetalleVivo &&
+          canonModelo === MODELO_CALCULO &&
+          canonTieneDeduccionReal &&
+          canonCoberturaRaw >= pctCobertura;
 
-        const pctRiesgoEvaluacion = hayEjecucion ? (usarCanon ? Math.max(0, Math.min(100, canonRiesgoRaw)) : deduccionViva) : null;
+        const pctRiesgoEvaluacion = hayEjecucion
+          ? (usarCanon ? Math.max(0, Math.min(100, canonRiesgoRaw)) : deduccionViva)
+          : null;
         const indiceAptitudEvaluacion = esNumeroFinito(pctRiesgoEvaluacion)
           ? Math.max(0, Math.min(100, Math.round((100 - pctRiesgoEvaluacion) * 10) / 10))
           : null;
@@ -1596,7 +1619,7 @@
         const cruceGlobal = !testMarcado
           ? { clasif: "PENDIENTE", dictamen: "Cierre incompleto." }
           : ((pctRiesgoEvaluacion ?? 0) > UMBRAL_DEDUCCION_VIGENCIA || listaModulos.some((m) => m.alerta))
-            ? { clasif: "OBSERVADO", dictamen: `Deducción aditiva ${pctRiesgoEvaluacion ?? "--"}% sobre 100% (módulos -${sumaModulos}%, HDV -${hdvAnalisis.deduccionPct}%, latencia -${deduccionLatencia}%).` }
+            ? { clasif: "OBSERVADO", dictamen: `Deducción aditiva -${pctRiesgoEvaluacion ?? "--"}% sobre 100% (módulos -${sumaModulos}%, HDV -${hdvAnalisis.deduccionPct}%, latencia -${deduccionLatencia}%).` }
             : { clasif: "COHERENTE", dictamen: `Dictamen consistente con cobertura ${pctCobertura}% y aptitud ${indiceAptitudEvaluacion ?? "--"}%.` };
 
         const hayDiscrepancia = [cruceImpulso.clasif, cruceFatiga.clasif].includes("DISCREPANCIA");
@@ -1619,7 +1642,7 @@
                   ? "CON OBSERVACIONES"
                   : "APROBADO"))));
         const dictamenCorto = `DICTAMEN PERICIAL · ${estadoResumenCorto}`;
-        const resumenEjecutivoTexto = `Evaluado ${nombre} (RUT ${rut}, empresa ${empresa}${rutEmpresa ? " / " + rutEmpresa : ""}) · Cobertura ${pctCobertura}% · Deducción ${pctRiesgoEvaluacion ?? "--"}% · Aptitud ${indiceAptitudEvaluacion ?? "--"}%.`;
+        const resumenEjecutivoTexto = `Evaluado ${nombre} (RUT ${rut}, empresa ${empresa}${rutEmpresa ? " / " + rutEmpresa : ""}) · Cobertura ${pctCobertura}% · Deducción ${esNumeroFinito(pctRiesgoEvaluacion) ? "-" + pctRiesgoEvaluacion + "%" : "--%"} · Aptitud ${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + "%" : "--%"}.`;
 
         const bannerEl = document.getElementById("bannerDictamen");
         bannerEl.classList.remove("apto", "proceso", "observado", "alerta");
@@ -1732,7 +1755,7 @@
             SyncCore.guardarInformeCanonico(resumenInforme);
           }
 
-          const syncSessionKey = `${folio}__${sessionId}__${estadoResumenCorto}__${pctCobertura}__${pctRiesgoEvaluacion}`;
+          const syncSessionKey = `${folio}__${sessionId}__${MODELO_CALCULO}__${deduccionViva}__${pctCobertura}`;
           const yaConsolidado = Boolean(
             supaResultado.consolidadoRemoto &&
             String(supaResultado.consolidadoRemoto.folio || "").toUpperCase() === folio &&
