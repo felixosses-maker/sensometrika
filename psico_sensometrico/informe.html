@@ -517,7 +517,7 @@
             </div>
             <div class="hash-code" id="lblHashIntegridad">SMK-INT-PENDIENTE</div>
             <div class="legal-box">
-              <strong>Encuadre Pericial, Vigencia y Prevención:</strong> Modelo Aditivo Pericial v1: cada módulo requerido posee un tope de deducción explícito sobre 100%, sumado a HDV y latencia de equipo (con gates de seguridad para infracciones gravísimas o documentación pendiente). No constituye diagnóstico clínico, examen médico ocupacional ni certificación oficial de autoridad competente.
+              <strong>Encuadre Pericial, Vigencia y Prevención:</strong> Modelo Aditivo Pericial v1: cada módulo requerido posee un tope de deducción explícito sobre 100%, calculado con errores, latencia (ms) y estabilidad (%), sumado a HDV y latencia de equipo (con gates de seguridad para infracciones gravísimas o documentación pendiente). No constituye diagnóstico clínico, examen médico ocupacional ni certificación oficial de autoridad competente.
             </div>
           </div>
         </div>
@@ -655,10 +655,38 @@
         return Math.round(val * 10) / 10;
       }
 
+      function parsearMsDesdeTexto(val) {
+        if (typeof val === "number" && Number.isFinite(val)) return val;
+        const m = String(val || "").match(/(\d+(?:[.,]\d+)?)\s*ms/i);
+        return m ? Number(m[1].replace(",", ".")) : null;
+      }
+
+      function parsearPctDesdeTexto(val) {
+        if (typeof val === "number" && Number.isFinite(val)) return normalizarPorcentaje(val);
+        const m = String(val || "").match(/(\d+(?:[.,]\d+)?)\s*%/);
+        return m ? normalizarPorcentaje(Number(m[1].replace(",", "."))) : null;
+      }
+
       function estimarProporcionDesdeMs(modId, msVal) {
         if (!esNumeroFinito(msVal) || msVal <= 0) return null;
         const refMs = modId === "vigilancia" ? 480 : (modId === "cargadual" ? 420 : 500);
         return Math.max(20, Math.min(100, Math.round((refMs / msVal) * 100)));
+      }
+
+      function calcularDeduccionPorTelemetria(modId, { ms, estPct, errores, alertaTestFlag, tope }) {
+        let ded = (Number(errores) || 0) * 3;
+        if (modId === "reactimetro" && esNumeroFinito(ms) && ms > 400) {
+          ded += Math.min(10, Math.ceil((ms - 400) / 25));
+        }
+        if (modId === "vigilancia" && esNumeroFinito(ms) && ms > 450) {
+          ded += Math.min(12, Math.ceil((ms - 450) / 20));
+        }
+        if (esNumeroFinito(estPct)) {
+          if (estPct < 75) ded += 8;
+          else if (estPct < 90) ded += Math.round((90 - estPct) * 0.4);
+        }
+        if (alertaTestFlag) ded += 10;
+        return Math.max(0, Math.min(tope, ded));
       }
 
       function parseJsonSafe(raw) {
@@ -1444,13 +1472,6 @@
           }) || null;
         }
 
-        function calcularDeduccionModulo(modId, errores, precDirecta, alertaTestFlag, tope) {
-          let ded = errores * 3;
-          if (esNumeroFinito(precDirecta) && precDirecta < 75) ded += 8;
-          if (alertaTestFlag) ded += 10;
-          return Math.max(0, Math.min(tope, ded));
-        }
-
         function normalizarModulo(nombreModulo, modId, data, esTest = false) {
           const tope = TOPES_DEDUCCION_MODULO[modId] || 15;
           const correspondePerfil = esTest ? true : correspondeModuloAlPerfil(modId, perfilCargoDetectado);
@@ -1459,8 +1480,21 @@
 
           if (canonItem && String(canonItem.estado || "").toUpperCase() === "EJECUTADO") {
             const errores = Number(canonItem.errores ?? 0) || 0;
-            const precCanon = normalizarPorcentaje(Number(String(canonItem.precision || "").replace("%", "")));
-            const ded = calcularDeduccionModulo(modId, errores, precCanon, false, tope);
+            const msCanon = parsearMsDesdeTexto(canonItem.metrica);
+            const precCanon = parsearPctDesdeTexto(canonItem.precision);
+            const estFinal = esNumeroFinito(precCanon)
+              ? `${precCanon}%`
+              : (esNumeroFinito(msCanon) ? `~${estimarProporcionDesdeMs(modId, msCanon)}% (est.)` : (canonItem.precision || "Registrado"));
+            const estNumParaDed = esNumeroFinito(precCanon)
+              ? precCanon
+              : (esNumeroFinito(msCanon) ? estimarProporcionDesdeMs(modId, msCanon) : null);
+            const ded = calcularDeduccionPorTelemetria(modId, {
+              ms: msCanon,
+              estPct: estNumParaDed,
+              errores,
+              alertaTestFlag: false,
+              tope
+            });
             return {
               nombre: nombreModulo,
               modId,
@@ -1469,12 +1503,12 @@
               completado: true,
               noAplicaPerfil: false,
               principal: canonItem.metrica || "Registrado",
-              estabilidad: canonItem.precision || "Registrado",
+              estabilidad: estFinal,
               errores: String(errores),
               deduccionPct: ded,
               estadoBadge: ded > Math.round(tope * 0.6) ? '<span class="badge warn">OBSERVADO</span>' : '<span class="badge ok">EJECUTADO</span>',
               alerta: ded > Math.round(tope * 0.6),
-              promMs: null,
+              promMs: msCanon,
               antErrores: errores
             };
           }
@@ -1490,14 +1524,23 @@
           }
 
           const d = data || {};
-          const promMs = d.promedioCompensadoMs ?? d.promedioMs ?? d.promedioTiempo ?? d.audio_rt_neto_ms ?? null;
-          const precDirecta = normalizarPorcentaje(d.precision ?? d.efectividad ?? d.bimanual_tracking_pct ?? d.punteo_pct ?? null);
+          const promMs = parsearMsDesdeTexto(d.promedioCompensadoMs ?? d.promedioMs ?? d.promedioTiempo ?? d.audio_rt_neto_ms ?? d.resumen ?? null);
+          const precDirecta = parsearPctDesdeTexto(d.precision ?? d.efectividad ?? d.bimanual_tracking_pct ?? d.punteo_pct ?? null);
           const estProp = esNumeroFinito(precDirecta)
             ? `${precDirecta}%`
             : (esNumeroFinito(promMs) ? `~${estimarProporcionDesdeMs(modId, promMs)}% (est.)` : (esTest ? "Autoreporte" : "Registrado"));
           const errores = Number(d.anticipaciones ?? d.toques ?? d.errores ?? d.falsas_alarmas_audio ?? 0) || 0;
           const alertaTestFlag = Boolean(esTest && (d.alerta || d.riesgoAlto));
-          const ded = calcularDeduccionModulo(modId, errores, precDirecta, alertaTestFlag, tope);
+          const estNumParaDed = esNumeroFinito(precDirecta)
+            ? precDirecta
+            : (esNumeroFinito(promMs) ? estimarProporcionDesdeMs(modId, promMs) : null);
+          const ded = calcularDeduccionPorTelemetria(modId, {
+            ms: promMs,
+            estPct: estNumParaDed,
+            errores,
+            alertaTestFlag,
+            tope
+          });
           const principalTexto = esTest
             ? (d.puntaje ?? d.score ?? d.resultado ?? d.resumen ?? "Registrado")
             : (esNumeroFinito(promMs) ? `${promMs} ms` : (esNumeroFinito(precDirecta) ? `${precDirecta}%` : (d.resumen || "Ejecutado")));
@@ -1555,7 +1598,6 @@
         const bateriaCompleta = (requeridos.every((m) => m.completado) && testMarcado) || (!hdvPendienteBloqueo && pctCobertura >= 100 && !listaModulos.some((m) => m.alerta));
         const hayEjecucion = pasosCompletos > 0 || pctCobertura > 0 || Boolean(supaResultado.consolidadoRemoto && Number(supaResultado.consolidadoRemoto.pctCobertura ?? 0) > 0) || Boolean(informeCanonico?.informeListo && pctCobertura > 0);
 
-        // Modelo Aditivo Auditable v1: suma exacta de deducciones sobre 100%
         const sumaModulos = listaModulos.reduce((acc, m) => acc + (m.noAplicaPerfil ? 0 : m.deduccionPct), 0);
         const deduccionViva = Math.max(0, Math.min(100, Math.round((sumaModulos + hdvAnalisis.deduccionPct + deduccionLatencia) * 10) / 10));
 
@@ -1569,7 +1611,6 @@
           ? Math.max(0, Math.min(100, Math.round((100 - pctRiesgoEvaluacion) * 10) / 10))
           : null;
 
-        // Sección 4: Test, subescalas, matriz de cruce y prescripción
         const subescalasTest = extraerSubescalasTest(testData, informeCanonico);
         const tieneDesgloseTest = subescalasTest.length > 0;
         const alertaTest = Boolean(modMap.test_factores?.alerta || (testData && (testData.alerta || testData.riesgoAlto)));
@@ -1579,7 +1620,7 @@
         const cruceImpulso = !testMarcado
           ? { clasif: "PENDIENTE", dictamen: "Test de factores humanos sin registro en la sesión." }
           : (!tieneDesgloseTest && alertaImpulso)
-            ? { clasif: "DISCREPANCIA", dictamen: `Test sin subescalas; telemetría evidencia ${erroresImpulso} anticipaciones/errores.` }
+            ? { clasif: "DISCREPANCIA", dictamen: `Test sin subescalas; telemetría evidencia ${erroresImpulso} anticipaciones/errores o desvío en reactímetro/punteo.` }
             : (!tieneDesgloseTest)
               ? { clasif: "SIN_DESGLOSE_TEST", dictamen: `Autoreporte registrado sin subescalas; ${erroresImpulso} errores/anticipaciones en módulos.` }
               : (alertaImpulso ? { clasif: "DISCREPANCIA", dictamen: "Autoreporte favorable frente a desvíos en reacción/punteo." } : { clasif: "COHERENTE", dictamen: "Alineación entre autoreporte y desempeño motor." });
