@@ -1065,27 +1065,56 @@
       }
 
       function extraerSubescalasTest(testData, canonObj) {
-        const fuentes = [testData, canonObj?.testFactores, canonObj?.factoresHumanos, canonObj].filter((x) => x && typeof x === "object");
+        const fuentes = [
+          testData,
+          testData?.metrics,
+          testData?.data,
+          canonObj?.testFactores,
+          canonObj?.factoresHumanos,
+          canonObj?.test_factores,
+          canonObj?.metrics?.test_factores,
+          canonObj
+        ]
+          .map((x) => (typeof x === "string" ? parseJsonSafe(x) : x))
+          .filter((x) => x && typeof x === "object");
+
         const items = [];
         const vistos = new Set();
+        const claves = [
+          "dimensiones",
+          "subescalasRiesgo",
+          "subescalas_riesgo",
+          "subescalas",
+          "factores",
+          "scores",
+          "detalle"
+        ];
+
         for (const src of fuentes) {
-          for (const campo of ["dimensiones", "subescalasRiesgo", "subescalas_riesgo", "subescalas"]) {
-            const dims = src[campo];
+          for (const campo of claves) {
+            let dims = src[campo];
+            if (typeof dims === "string") dims = parseJsonSafe(dims);
             if (!dims || typeof dims !== "object") continue;
+
             if (Array.isArray(dims)) {
               for (const d of dims) {
-                if (!d) continue;
-                const label = String(d.nombre || d.label || d.eje || "Subescala");
-                if (vistos.has(label)) continue;
-                vistos.add(label);
+                if (!d || typeof d !== "object") continue;
+                const label = String(d.nombre || d.label || d.eje || d.codigo || "").trim();
+                if (!label || vistos.has(label)) continue;
                 const val = d.puntaje ?? d.valor ?? d.score ?? d.pct ?? null;
-                if (val !== null && val !== undefined) items.push({ label, valor: String(val) });
+                if (val === null || val === undefined || val === "") continue;
+                vistos.add(label);
+                items.push({ label, valor: String(val) });
               }
             } else {
               for (const [k, v] of Object.entries(dims)) {
-                if (v === null || v === undefined || vistos.has(k)) continue;
+                if (v === null || v === undefined || v === "" || vistos.has(k)) continue;
                 vistos.add(k);
-                items.push({ label: k, valor: typeof v === "object" ? String(v.puntaje ?? v.valor ?? "Registrado") : String(v) });
+                const valorStr =
+                  typeof v === "object"
+                    ? String(v.puntaje ?? v.valor ?? v.score ?? v.pct ?? "")
+                    : String(v);
+                if (valorStr) items.push({ label: k, valor: valorStr });
               }
             }
           }
@@ -1689,7 +1718,9 @@
         document.getElementById("gridDimensiones").innerHTML = tieneDesgloseTest
           ? subescalasTest.map((s) => `<div class="meta-item"><span>${s.label}</span><strong>${s.valor}</strong><small>Autoreporte registrado</small></div>`).join("")
           : `
-            <div class="meta-item"><span>Estado Test</span><strong>${modMap.test_factores?.principal || (testMarcado ? "Registrado" : "Pendiente")}</strong><small>${testMarcado ? "Sin desglose de subescalas" : "No ejecutado"}</small></div>
+            <div class="meta-item"><span>Estado Test</span><strong>${modMap.test_factores?.principal || (testMarcado ? "Registrado" : "Pendiente")}</strong><small>${testMarcado ? "Sin desglose en BD" : "No ejecutado"}</small></div>
+            <div class="meta-item"><span>Impulsividad / Reacción</span><strong>${cruceImpulso.clasif}</strong><small>Reactímetro + Punteo</small></div>
+            <div class="meta-item"><span>Fatiga / Vigilancia</span><strong>${cruceFatiga.clasif}</strong><small>PVT + Carga Dual</small></div>
             <div class="meta-item"><span>Deducción Total</span><strong>${esNumeroFinito(pctRiesgoEvaluacion) ? "-" + pctRiesgoEvaluacion + "%" : "--"}</strong><small>Módulos -${sumaModulos}% · HDV -${hdvAnalisis.deduccionPct}%</small></div>
             <div class="meta-item"><span>Aptitud (100% − Ded.)</span><strong>${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + "%" : "--"}</strong><small>100% − ${pctRiesgoEvaluacion ?? "--"}%</small></div>
           `;
