@@ -26,6 +26,12 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  function clampPct(val, fallback = null) {
+    const n = aNumeroONull(val);
+    if (n === null) return fallback;
+    return Math.max(0, Math.min(100, Math.round(n * 10) / 10));
+  }
+
   function parseJsonSafe(raw, fallback = null) {
     if (!raw) return fallback;
     if (typeof raw === "object") return raw;
@@ -200,9 +206,10 @@
         folio: combinado.folio || reg.folio || null,
         ultimoDictamen: combinado.dictamen || reg.ultimoDictamen || null,
         dictamen: combinado.dictamen || reg.dictamen || null,
-        pctRiesgoEvaluacion: aNumeroONull(combinado.pctRiesgoEvaluacion ?? reg.pctRiesgoEvaluacion),
-        indiceAptitudEvaluacion: aNumeroONull(combinado.indiceAptitudEvaluacion ?? reg.indiceAptitudEvaluacion),
-        pctCobertura: aNumeroONull(combinado.pctCobertura ?? reg.pctCobertura)
+        modeloCalculo: combinado.modeloCalculo || reg.modeloCalculo || "ADITIVO_PERICIAL_V1",
+        pctRiesgoEvaluacion: clampPct(combinado.pctRiesgoEvaluacion ?? reg.pctRiesgoEvaluacion),
+        indiceAptitudEvaluacion: clampPct(combinado.indiceAptitudEvaluacion ?? reg.indiceAptitudEvaluacion),
+        pctCobertura: clampPct(combinado.pctCobertura ?? reg.pctCobertura)
       };
     });
     if (huboCambio) {
@@ -258,9 +265,10 @@
         folio: ultimoInf.folio ? normalizarFolio(ultimoInf.folio) : null,
         dictamen: ultimoInf.dictamen || null,
         estadoResumen: ultimoInf.estado || null,
-        pctRiesgoEvaluacion: aNumeroONull(ultimoInf.pctRiesgoEvaluacion ?? ultimoInf.riesgoPct),
-        indiceAptitudEvaluacion: aNumeroONull(ultimoInf.indiceAptitudEvaluacion ?? ultimoInf.aptitudPct),
-        pctCobertura: aNumeroONull(ultimoInf.pctCobertura ?? ultimoInf.coberturaPct),
+        modeloCalculo: ultimoInf.modeloCalculo || "ADITIVO_PERICIAL_V1",
+        pctRiesgoEvaluacion: clampPct(ultimoInf.pctRiesgoEvaluacion ?? ultimoInf.riesgoPct),
+        indiceAptitudEvaluacion: clampPct(ultimoInf.indiceAptitudEvaluacion ?? ultimoInf.aptitudPct),
+        pctCobertura: clampPct(ultimoInf.pctCobertura ?? ultimoInf.coberturaPct),
         vigenciaMeses: ultimoInf.vigenciaMeses || null,
         fechaVencimiento: ultimoInf.fechaVencimiento || ultimoInf.venceFecha || null,
         hash: ultimoInf.hash || ultimoInf.hashIntegridad || null,
@@ -286,6 +294,13 @@
 
     const folioNorm = payload.folio ? normalizarFolio(payload.folio) : (previo.folio ? normalizarFolio(previo.folio) : null);
 
+    const riesgoFinal = clampPct(payload.pctRiesgoEvaluacion ?? payload.riesgoPct, clampPct(previo.pctRiesgoEvaluacion));
+    const aptitudFinal = clampPct(
+      payload.indiceAptitudEvaluacion ?? payload.aptitudPct,
+      riesgoFinal !== null ? clampPct(100 - riesgoFinal) : clampPct(previo.indiceAptitudEvaluacion)
+    );
+    const coberturaFinal = clampPct(payload.pctCobertura ?? payload.coberturaPct, clampPct(previo.pctCobertura));
+
     const combinado = {
       ...previo,
       ...payload,
@@ -295,12 +310,13 @@
       rutLimpio: cRut,
       sessionId: sId,
       estado: estadoFinal,
+      modeloCalculo: payload.modeloCalculo || previo.modeloCalculo || "ADITIVO_PERICIAL_V1",
       informeListo: typeof payload.informeListo === "boolean"
         ? payload.informeListo
         : Boolean(previo.informeListo || estadoFinal === "EJECUTADO"),
-      pctRiesgoEvaluacion: aNumeroONull(payload.pctRiesgoEvaluacion ?? payload.riesgoPct ?? previo.pctRiesgoEvaluacion),
-      indiceAptitudEvaluacion: aNumeroONull(payload.indiceAptitudEvaluacion ?? payload.aptitudPct ?? previo.indiceAptitudEvaluacion),
-      pctCobertura: aNumeroONull(payload.pctCobertura ?? payload.coberturaPct ?? previo.pctCobertura),
+      pctRiesgoEvaluacion: riesgoFinal,
+      indiceAptitudEvaluacion: aptitudFinal,
+      pctCobertura: coberturaFinal,
       updatedAt: Date.now()
     };
 
@@ -438,12 +454,16 @@
     const folio = normalizarFolio(payload.folio);
     const informeListo = typeof payload.informeListo === "boolean" ? payload.informeListo : true;
 
-    const riesgoVal = aNumeroONull(payload.riesgoPct ?? payload.pctRiesgoEvaluacion);
-    const aptitudVal = aNumeroONull(payload.aptitudPct ?? payload.indiceAptitudEvaluacion);
-    const coberturaVal = aNumeroONull(payload.coberturaPct ?? payload.pctCobertura);
+    const riesgoVal = clampPct(payload.riesgoPct ?? payload.pctRiesgoEvaluacion);
+    const aptitudVal = clampPct(
+      payload.aptitudPct ?? payload.indiceAptitudEvaluacion,
+      riesgoVal !== null ? clampPct(100 - riesgoVal) : null
+    );
+    const coberturaVal = clampPct(payload.coberturaPct ?? payload.pctCobertura);
 
     const registro = {
       ...payload,
+      modeloCalculo: payload.modeloCalculo || "ADITIVO_PERICIAL_V1",
       runScope: scope,
       rut: formatearRutChileno(payload.rut) || payload.rut || "",
       rutLimpio: cRut,
@@ -483,6 +503,7 @@
       informeListo,
       folio: registro.folio || null,
       dictamen: registro.dictamen || null,
+      modeloCalculo: registro.modeloCalculo,
       pctRiesgoEvaluacion: riesgoVal,
       indiceAptitudEvaluacion: aptitudVal,
       pctCobertura: coberturaVal,
@@ -607,13 +628,17 @@
     const rutLimpio = limpiarRut(registro.rut);
     const hashFinal = registro.hashIntegridad || registro.hash || `SMK-INT-${folioNorm.slice(-8)}`;
 
-    const riesgoVal = aNumeroONull(registro.riesgoPct ?? registro.pctRiesgoEvaluacion);
-    const aptitudVal = aNumeroONull(registro.aptitudPct ?? registro.indiceAptitudEvaluacion);
-    const coberturaVal = aNumeroONull(registro.coberturaPct ?? registro.pctCobertura);
+    const riesgoVal = clampPct(registro.riesgoPct ?? registro.pctRiesgoEvaluacion);
+    const aptitudVal = clampPct(
+      registro.aptitudPct ?? registro.indiceAptitudEvaluacion,
+      riesgoVal !== null ? clampPct(100 - riesgoVal) : null
+    );
+    const coberturaVal = clampPct(registro.coberturaPct ?? registro.pctCobertura);
 
     const modulosArr = Array.isArray(registro.modulos) ? registro.modulos : [];
     const payloadJsonFinal = {
       ...registro,
+      modeloCalculo: registro.modeloCalculo || "ADITIVO_PERICIAL_V1",
       folio: folioNorm,
       riesgoPct: riesgoVal,
       aptitudPct: aptitudVal,
@@ -647,6 +672,7 @@
       folio: folioNorm,
       session_id: sessionNorm,
       session_trabajador: sessionNorm,
+      modelo_calculo: registro.modeloCalculo || "ADITIVO_PERICIAL_V1",
       rut_empresa: registro.rutEmpresa || registro.rut_empresa || null,
       codigo_compra: registro.codigoCompra || registro.codigo_compra || null,
       token_trabajador: registro.tokenTrabajador || registro.token_trabajador || null,
@@ -657,6 +683,8 @@
       vigencia_dias: registro.vigenciaDias || null,
       vence_fecha: registro.venceFecha || null,
       resumen_ejecutivo: registro.resumenEjecutivo || "",
+      gates_periciales: registro.gatesPericiales || null,
+      desglose_deduccion: registro.desgloseDeduccion || null,
       modulos_completados: registro.modulosCompletados ?? null,
       total_modulos: registro.totalModulos ?? null,
       modulos_detalle: modulosArr.length > 0 ? modulosArr : (registro.modulosDetalle || [])
@@ -797,6 +825,8 @@
 
         if (match) {
           const m = match.metrics || {};
+          const riesgoEval = clampPct(m.pct_riesgo_evaluacion);
+          const aptitudEval = clampPct(m.indice_aptitud_evaluacion, riesgoEval !== null ? clampPct(100 - riesgoEval) : null);
           const canonEval = {
             folio: normalizarFolio(m.folio || folioLimpio),
             sessionId: normalizarSessionId(m.session_id || sessionId, cRut),
@@ -806,12 +836,15 @@
             rutEmpresa: m.rut_empresa || "",
             codigoCompra: m.codigo_compra || "",
             dictamen: m.dictamen || "REGISTRADO",
-            riesgoPct: aNumeroONull(m.pct_riesgo_evaluacion),
-            aptitudPct: aNumeroONull(m.indice_aptitud_evaluacion),
-            coberturaPct: aNumeroONull(m.pct_cobertura),
+            modeloCalculo: m.modelo_calculo || "ADITIVO_PERICIAL_V1",
+            riesgoPct: riesgoEval,
+            aptitudPct: aptitudEval,
+            coberturaPct: clampPct(m.pct_cobertura),
             vigenciaDias: m.vigencia_dias || null,
             venceFecha: m.vence_fecha || null,
             resumenEjecutivo: m.resumen_ejecutivo || "",
+            gatesPericiales: m.gates_periciales || null,
+            desgloseDeduccion: m.desglose_deduccion || null,
             modulos: Array.isArray(m.modulos_detalle) ? m.modulos_detalle : [],
             hashIntegridad: match.integrity_hash || "",
             informeListo: true
