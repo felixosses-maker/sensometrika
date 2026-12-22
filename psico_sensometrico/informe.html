@@ -904,6 +904,7 @@
           latenciaEquipoMs: null,
           latenciaOrigen: null,
           latenciaSessionId: null,
+          fechaOrigenBdIso: null,
           origen: null,
           usoFallbackRut: false,
           diagnostico: ""
@@ -987,8 +988,9 @@
             pctCobertura: mMetrics.pct_cobertura ?? null,
             vigenciaMeses: mMetrics.vigencia_meses ?? null,
             venceFecha: mMetrics.fecha_vencimiento || null,
-            fechaEmisionIso: mMetrics.fecha_emision_iso || row.created_at || null,
-            fechaEmision: mMetrics.fecha_emision || row.created_at || null,
+            fechaRealEvaluacionIso: mMetrics.fecha_real_evaluacion_iso || mMetrics.completed_at || null,
+            fechaEmisionIso: mMetrics.fecha_emision_iso || null,
+            fechaEmision: mMetrics.fecha_emision || null,
             latenciaEquipoMs: mMetrics.latencia_equipo_ms ?? mMetrics.latenciaEquipoMs ?? mMetrics.latencia_ms ?? null,
             sesionValidada: Boolean(mMetrics.sesion_validada),
             registroBiometricoCumplido: Boolean(mMetrics.registro_biometrico_cumplido),
@@ -1004,6 +1006,7 @@
           let candidatoUltimoConsolidado = null;
           let metaFallback = null;
           let latenciaFallbackRut = null;
+          let fechaMasAntiguaIso = null;
 
           for (const row of data) {
             const mMetrics = row?.metrics && typeof row.metrics === "object" ? row.metrics : {};
@@ -1021,6 +1024,17 @@
               (sesionesSet.has(rowSession) ||
                 (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual))) &&
               (!cleanRut || !rowRutClean || coincideRut);
+
+            if (coincideFolio || coincideSes) {
+              const candFecha = mMetrics.fecha_real_evaluacion_iso || mMetrics.completed_at || mMetrics.fecha_emision_iso || row.created_at;
+              const dCand = parsearFechaCongelada(candFecha);
+              if (dCand) {
+                const dPrev = parsearFechaCongelada(fechaMasAntiguaIso);
+                if (!dPrev || dCand.getTime() < dPrev.getTime()) {
+                  fechaMasAntiguaIso = dCand.toISOString();
+                }
+              }
+            }
 
             if (codeNorm === "RO_CALIBRACION_LATENCIA_5_TOQUES" || codeLower.includes("calibracion_latencia")) {
               const latRaw = mMetrics.latencia_equipo_ms ?? mMetrics.latenciaEquipoMs ?? mMetrics.latencia_ms ?? mMetrics.promedio_ms;
@@ -1116,6 +1130,8 @@
               }
             }
           }
+
+          resultado.fechaOrigenBdIso = fechaMasAntiguaIso || null;
 
           if (resultado.latenciaEquipoMs === null && latenciaFallbackRut) {
             resultado.latenciaEquipoMs = latenciaFallbackRut.ms;
@@ -1896,21 +1912,59 @@
         const vigenciaMeses = vigenciaAuto.meses;
         const informeFinalizadoYListo = !hdvPendienteBloqueo && (hayEjecucion || esModoInvite);
 
-        const fechaEmisionKey = `sensometrika_fecha_emision_${cleanRut || "SINRUT"}_${folio}_${sessionId}`;
-        const fechaGuardadaLocal =
-          localStorage.getItem(fechaEmisionKey) ||
-          informeCanonico?.fechaEmisionIso ||
-          supaResultado.consolidadoRemoto?.fechaEmisionIso ||
-          informeCanonico?.fechaEmision ||
-          supaResultado.consolidadoRemoto?.fechaEmision ||
-          estadoConsolidadoCore?.fechaEmision ||
-          "";
-        const fechaCongeladaDate = parsearFechaCongelada(fechaGuardadaLocal);
-        const fechaBaseDate = fechaCongeladaDate || ((informeFinalizadoYListo || hayEjecucion) ? new Date() : null);
-        const fechaBaseIso = fechaBaseDate ? fechaBaseDate.toISOString() : "";
-        if (fechaBaseIso && !localStorage.getItem(fechaEmisionKey)) {
-          localStorage.setItem(fechaEmisionKey, fechaBaseIso);
+        const sessionClaveFija = normalizarSessionBase(sessionId) || sessionId;
+        const fechaEvalKeys = [
+          `sensometrika_fecha_eval_${cleanRut || "SINRUT"}_${sessionClaveFija}`,
+          `sensometrika_fecha_emision_${cleanRut || "SINRUT"}_${folio}_${sessionId}`,
+          `sensometrika_fecha_emision_${cleanRut || "SINRUT"}_${sessionClaveFija}`
+        ];
+
+        const candidatosFechaServidor = [
+          supaResultado.consolidadoRemoto?.fechaRealEvaluacionIso,
+          informeCanonico?.fechaRealEvaluacionIso,
+          supaResultado.consolidadoRemoto?.fechaEmisionIso,
+          informeCanonico?.fechaEmisionIso,
+          estadoConsolidadoCore?.fechaEmisionIso,
+          supaResultado.fechaOrigenBdIso,
+          supaResultado.consolidadoRemoto?.fechaEmision,
+          informeCanonico?.fechaEmision
+        ].filter(Boolean);
+
+        let fechaBaseDate = null;
+        let fechaDesdeServidor = false;
+        for (const cand of candidatosFechaServidor) {
+          const parsed = parsearFechaCongelada(cand);
+          if (parsed) {
+            fechaBaseDate = parsed;
+            fechaDesdeServidor = true;
+            break;
+          }
         }
+
+        if (!fechaBaseDate) {
+          for (const k of fechaEvalKeys) {
+            const parsed = parsearFechaCongelada(localStorage.getItem(k));
+            if (parsed) {
+              fechaBaseDate = parsed;
+              break;
+            }
+          }
+        }
+
+        if (!fechaBaseDate && (informeFinalizadoYListo || hayEjecucion)) {
+          fechaBaseDate = new Date();
+        }
+
+        const fechaBaseIso = fechaBaseDate ? fechaBaseDate.toISOString() : "";
+        if (fechaBaseIso) {
+          for (const k of fechaEvalKeys) {
+            const prev = parsearFechaCongelada(localStorage.getItem(k));
+            if (fechaDesdeServidor || !prev) {
+              localStorage.setItem(k, fechaBaseIso);
+            }
+          }
+        }
+
         const fechasVig = fechaBaseDate
           ? calcularFechasVigencia(fechaBaseDate, vigenciaMeses)
           : { fechaEmisionStr: "--", fechaVencimientoStr: "--", dias: 0 };
@@ -2063,6 +2117,7 @@
             },
             vigenciaMeses, vigenciaDias: fechasVig.dias, venceFecha: fechasVig.fechaVencimientoStr,
             hashIntegridad: hashHex, urlValidacion: qrUrl, linkInforme: urlInformeDirecto,
+            fechaRealEvaluacionIso: fechaBaseIso || null,
             fechaEmisionIso: fechaBaseIso || null,
             fechaEmision: fechasVig.fechaEmisionStr,
             firma: firmaImg || null, firmaPresente: Boolean(firmaImg),
@@ -2080,7 +2135,8 @@
             String(supaResultado.consolidadoRemoto.modeloCalculo || "").toUpperCase() === MODELO_CALCULO &&
             Number(supaResultado.consolidadoRemoto.pctCobertura ?? -1) === pctCobertura &&
             Number(supaResultado.consolidadoRemoto.pctRiesgoEvaluacion ?? -1) === pctRiesgoEvaluacion &&
-            Number(supaResultado.consolidadoRemoto.latenciaEquipoMs ?? 0) === latenciaEquipoMs
+            Number(supaResultado.consolidadoRemoto.latenciaEquipoMs ?? 0) === latenciaEquipoMs &&
+            Boolean(supaResultado.consolidadoRemoto.fechaEmisionIso)
           );
           if (!supaResultado.usoFallbackRut && !yaConsolidado && (completadosCount > 0 || testMarcado) && !canonCerradoSinDetalle) {
             if (SyncCore?.sincronizarInformeRemoto && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])) {
@@ -2099,6 +2155,7 @@
                   firma_presente: Boolean(firmaImg), firma_data_url: firmaImg || null,
                   perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenCorto,
                   resumen_ejecutivo: resumenEjecutivoTexto, brechas_observacion: brechasObservacion,
+                  fecha_real_evaluacion_iso: fechaBaseIso || null,
                   fecha_emision_iso: fechaBaseIso || null,
                   fecha_emision: fechasVig.fechaEmisionStr,
                   latencia_equipo_ms: latenciaEquipoMs > 0 ? latenciaEquipoMs : null,
