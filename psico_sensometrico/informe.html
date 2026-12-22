@@ -601,6 +601,28 @@
         return n.toFixed(decimales).replace(".", ",");
       }
 
+      function parsearFechaCongelada(raw) {
+        if (!raw) return null;
+        if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw;
+        const s = String(raw).trim();
+        if (!s || s === "--" || s === "No aplica") return null;
+        const isoTry = new Date(s);
+        if (!Number.isNaN(isoTry.getTime())) return isoTry;
+        const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:,?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+        if (m) {
+          const d = new Date(
+            Number(m[3]),
+            Number(m[2]) - 1,
+            Number(m[1]),
+            Number(m[4] || 0),
+            Number(m[5] || 0),
+            Number(m[6] || 0)
+          );
+          if (!Number.isNaN(d.getTime())) return d;
+        }
+        return null;
+      }
+
       async function esperarTelemetryListo(timeoutMs = 2500) {
         const t0 = Date.now();
         while (Date.now() - t0 < timeoutMs) {
@@ -965,6 +987,8 @@
             pctCobertura: mMetrics.pct_cobertura ?? null,
             vigenciaMeses: mMetrics.vigencia_meses ?? null,
             venceFecha: mMetrics.fecha_vencimiento || null,
+            fechaEmisionIso: mMetrics.fecha_emision_iso || row.created_at || null,
+            fechaEmision: mMetrics.fecha_emision || row.created_at || null,
             latenciaEquipoMs: mMetrics.latencia_equipo_ms ?? mMetrics.latenciaEquipoMs ?? mMetrics.latencia_ms ?? null,
             sesionValidada: Boolean(mMetrics.sesion_validada),
             registroBiometricoCumplido: Boolean(mMetrics.registro_biometrico_cumplido),
@@ -1604,7 +1628,6 @@
         folio = String(folio).trim().toUpperCase();
         localStorage.setItem(folioKey, folio);
 
-        const ahoraDate = new Date();
         const firmaImg = supaResultado.firmaDataUrl || informeCanonico?.firma || informeCanonico?.firma_data_url || usuarioSesion?.firma || null;
         const biometriaIntegra = Boolean(firmaImg || informeCanonico?.firmaPresente || informeCanonico?.registroBiometricoCumplido || Object.keys(modulosRemotos).length > 0 || sesionValidada);
 
@@ -1871,9 +1894,27 @@
           esModoInvite
         });
         const vigenciaMeses = vigenciaAuto.meses;
-        const fechasVig = calcularFechasVigencia(ahoraDate, vigenciaMeses);
-
         const informeFinalizadoYListo = !hdvPendienteBloqueo && (hayEjecucion || esModoInvite);
+
+        const fechaEmisionKey = `sensometrika_fecha_emision_${cleanRut || "SINRUT"}_${folio}_${sessionId}`;
+        const fechaGuardadaLocal =
+          localStorage.getItem(fechaEmisionKey) ||
+          informeCanonico?.fechaEmisionIso ||
+          supaResultado.consolidadoRemoto?.fechaEmisionIso ||
+          informeCanonico?.fechaEmision ||
+          supaResultado.consolidadoRemoto?.fechaEmision ||
+          estadoConsolidadoCore?.fechaEmision ||
+          "";
+        const fechaCongeladaDate = parsearFechaCongelada(fechaGuardadaLocal);
+        const fechaBaseDate = fechaCongeladaDate || ((informeFinalizadoYListo || hayEjecucion) ? new Date() : null);
+        const fechaBaseIso = fechaBaseDate ? fechaBaseDate.toISOString() : "";
+        if (fechaBaseIso && !localStorage.getItem(fechaEmisionKey)) {
+          localStorage.setItem(fechaEmisionKey, fechaBaseIso);
+        }
+        const fechasVig = fechaBaseDate
+          ? calcularFechasVigencia(fechaBaseDate, vigenciaMeses)
+          : { fechaEmisionStr: "--", fechaVencimientoStr: "--", dias: 0 };
+
         const dictamenCorto = `DICTAMEN PERICIAL · ${estadoResumenCorto}`;
         const resumenEjecutivoTexto = `Evaluado ${nombre} (RUT ${rut}, empresa ${empresa}${rutEmpresa ? " / " + rutEmpresa : ""}) · Cobertura ${pctCobertura}% · Deducción ${esNumeroFinito(pctRiesgoEvaluacion) ? "-" + pctRiesgoEvaluacion + "%" : "--%"} · Puntaje Final ${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + " / 100 pts" : "--"}.`;
 
@@ -2021,7 +2062,9 @@
               total: pctRiesgoEvaluacion
             },
             vigenciaMeses, vigenciaDias: fechasVig.dias, venceFecha: fechasVig.fechaVencimientoStr,
-            hashIntegridad: hashHex, urlValidacion: qrUrl, linkInforme: urlInformeDirecto, fechaEmision: fechasVig.fechaEmisionStr,
+            hashIntegridad: hashHex, urlValidacion: qrUrl, linkInforme: urlInformeDirecto,
+            fechaEmisionIso: fechaBaseIso || null,
+            fechaEmision: fechasVig.fechaEmisionStr,
             firma: firmaImg || null, firmaPresente: Boolean(firmaImg),
             modulos: modulosCanonArr.length > 0 ? modulosCanonArr : listaModulos.map((m) => ({ nombre: m.nombre, metrica: m.principal, precision: m.estabilidad, errores: m.errores, deduccionPct: m.deduccionPct, estado: m.completado ? "EJECUTADO" : "PENDIENTE" }))
           };
@@ -2056,6 +2099,8 @@
                   firma_presente: Boolean(firmaImg), firma_data_url: firmaImg || null,
                   perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenCorto,
                   resumen_ejecutivo: resumenEjecutivoTexto, brechas_observacion: brechasObservacion,
+                  fecha_emision_iso: fechaBaseIso || null,
+                  fecha_emision: fechasVig.fechaEmisionStr,
                   latencia_equipo_ms: latenciaEquipoMs > 0 ? latenciaEquipoMs : null,
                   latencia_origen: supaResultado.latenciaOrigen || null,
                   calibracion_session_id: supaResultado.latenciaSessionId || null,
