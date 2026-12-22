@@ -162,8 +162,12 @@
       };
       const parseFecha = (raw) => {
         if (!raw || raw === "--" || raw === "No aplica") return null;
-        const d = new Date(raw);
-        return Number.isNaN(d.getTime()) ? null : d;
+        const s = String(raw).trim();
+        const iso = new Date(s);
+        if (!Number.isNaN(iso.getTime())) return iso;
+        const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+        return null;
       };
 
       function getClient() {
@@ -181,16 +185,12 @@
         const folioNorm = String(folio || "").trim().toUpperCase();
         const cleanRut = limpiarRut(rut);
 
+        let certRow = null;
+        let evalRow = null;
+
         if (client && folioNorm) {
-          const cert = await client
-            .from("certificados_folios")
-            .select("folio, session_id, payload_json")
-            .eq("folio", folioNorm)
-            .limit(1);
-          if (!cert.error && Array.isArray(cert.data) && cert.data.length) {
-            const pj = parseJson(cert.data[0].payload_json) || {};
-            return { fuente: "certificados_folios", hash: pj.hashIntegridad || "", registro: { ...pj, folio: pj.folio || cert.data[0].folio, sessionId: pj.sessionId || cert.data[0].session_id } };
-          }
+          const cert = await client.from("certificados_folios").select("*").eq("folio", folioNorm).limit(1);
+          if (!cert.error && Array.isArray(cert.data) && cert.data.length) certRow = cert.data[0];
         }
 
         if (client) {
@@ -200,37 +200,42 @@
             .eq("module_code", "INFORME_PERICIAL_CONSOLIDADO")
             .order("created_at", { ascending: false })
             .limit(100);
-
           if (folioNorm) q = q.eq("metrics->>folio", folioNorm);
           else if (sessionId) q = q.eq("metrics->>session_id", sessionId);
           else if (cleanRut) q = q.ilike("evaluated_rut", `%${cleanRut.slice(0, -1) || cleanRut}%`);
 
           const res = await q;
           if (!res.error && Array.isArray(res.data) && res.data.length) {
-            const row = res.data.find((r) => !cleanRut || limpiarRut(r.evaluated_rut) === cleanRut) || res.data[0];
-            const m = row.metrics || {};
-            return {
-              fuente: "evaluaciones_pro_b2b",
-              hash: row.integrity_hash || "",
-              registro: {
-                folio: m.folio || folioNorm,
-                sessionId: m.session_id || sessionId,
-                nombre: row.evaluated_name || m.nombre,
-                rut: row.evaluated_rut || m.rut,
-                empresa: row.company_id || m.empresa,
-                estado: m.estado_resumen || m.dictamen,
-                dictamen: m.dictamen,
-                aptitudPct: m.indice_aptitud_evaluacion,
-                coberturaPct: m.pct_cobertura,
-                latenciaEquipoMs: m.latencia_equipo_ms,
-                vigenciaMeses: m.vigencia_meses,
-                fechaEmisionIso: m.fecha_emision_iso || m.fecha_real_evaluacion_iso || row.created_at,
-                fechaEmision: m.fecha_emision,
-                venceFecha: m.fecha_vencimiento,
-                brechasObservacion: Array.isArray(m.brechas_observacion) ? m.brechas_observacion : []
-              }
-            };
+            evalRow = res.data.find((r) => !cleanRut || limpiarRut(r.evaluated_rut) === cleanRut) || res.data[0];
           }
+        }
+
+        if (certRow || evalRow) {
+          const m = evalRow?.metrics || {};
+          const pj = parseJson(certRow?.payload_json) || {};
+          const hash = certRow?.hash_integridad || certRow?.integrity_hash || pj.hashIntegridad || evalRow?.integrity_hash || "";
+          const vigenciaMeses = certRow?.vigencia_meses ?? m.vigencia_meses ?? pj.vigenciaMeses ?? 6;
+          return {
+            fuente: certRow && evalRow ? "certificados_folios+evaluaciones_pro_b2b" : (certRow ? "certificados_folios" : "evaluaciones_pro_b2b"),
+            hash,
+            registro: {
+              folio: certRow?.folio || m.folio || folioNorm,
+              sessionId: certRow?.session_id || m.session_id || sessionId,
+              nombre: certRow?.evaluado || evalRow?.evaluated_name || m.nombre || pj.nombre,
+              rut: certRow?.rut || evalRow?.evaluated_rut || m.rut || pj.rut,
+              empresa: certRow?.empresa || evalRow?.company_id || m.empresa || pj.empresa,
+              estado: certRow?.estado || m.estado_resumen || m.dictamen,
+              dictamen: certRow?.dictamen || m.dictamen || pj.dictamen,
+              aptitudPct: certRow?.aptitud_pct ?? m.indice_aptitud_evaluacion ?? pj.aptitudPct,
+              coberturaPct: certRow?.cobertura_pct ?? m.pct_cobertura ?? pj.coberturaPct,
+              latenciaEquipoMs: certRow?.latencia_ms ?? m.latencia_equipo_ms ?? pj.latenciaEquipoMs,
+              vigenciaMeses,
+              fechaEmisionIso: certRow?.fecha_emision_iso || m.fecha_emision_iso || m.fecha_real_evaluacion_iso || evalRow?.created_at || certRow?.updated_at,
+              fechaEmision: certRow?.fecha_emision || m.fecha_emision || pj.fechaEmision,
+              venceFecha: certRow?.fecha_vencimiento || m.fecha_vencimiento || pj.venceFecha,
+              brechasObservacion: Array.isArray(m.brechas_observacion) ? m.brechas_observacion : (Array.isArray(pj.brechasObservacion) ? pj.brechasObservacion : [])
+            }
+          };
         }
 
         const canon = window.SmkPsicoSync?.leerInformeCanonico
@@ -276,12 +281,15 @@
         const venceTexto = r.venceFecha || (venceDate ? venceDate.toLocaleDateString("es-CL") : "No aplica");
 
         const ahora = new Date();
-        const estaVigente = Boolean(venceDate && venceDate.getTime() >= ahora.getTime() && Number(r.vigenciaMeses || 0) > 0);
         const sinVigencia = Number(r.vigenciaMeses || 0) === 0 || venceTexto === "No aplica";
+        const estaVigente = Boolean(venceDate && venceDate.getTime() >= ahora.getTime() && !sinVigencia);
 
-        if (!hashValido) {
+        if (!hash && !r.folio) {
           verdict.className = "verdict bad";
-          lblEstado.textContent = "INTEGRIDAD ALTERADA";
+          lblEstado.textContent = "NO VERIFICADO";
+        } else if (hash && !hashValido) {
+          verdict.className = "verdict warn";
+          lblEstado.textContent = "REGISTRADO · HUELLA NO ESTÁNDAR";
         } else if (estaVigente) {
           verdict.className = "verdict ok";
           lblEstado.textContent = "AUTÉNTICO · VIGENTE";
@@ -295,9 +303,9 @@
 
         lblFuente.textContent = `Fuente: ${resultado.fuente}`;
         lblTitulo.textContent = r.dictamen || r.estado || "Informe Pericial Consolidado";
-        lblDetalle.textContent = hashValido
-          ? "Huella de integridad verificada y vinculada al folio del registro."
-          : "Advertencia: la huella de integridad no coincide con el formato esperado.";
+        lblDetalle.textContent = hash
+          ? (hashValido ? "Huella de integridad verificada y vinculada al folio del registro." : "Registro localizado con huella en formato legado.")
+          : "Registro localizado en base de datos sin huella de integridad almacenada.";
 
         document.getElementById("vFolio").textContent = r.folio || folioSolicitado || "--";
         document.getElementById("vNombre").textContent = r.nombre || "--";
@@ -307,7 +315,7 @@
         document.getElementById("vVence").textContent = venceTexto;
         document.getElementById("vPuntaje").textContent = r.aptitudPct != null ? `${r.aptitudPct} / 100 pts` : "--";
         document.getElementById("vCobertura").textContent = `${r.coberturaPct ?? "--"}% · ${r.latenciaEquipoMs ? r.latenciaEquipoMs + " ms" : "sin latencia"}`;
-        document.getElementById("vHash").textContent = `HUELLA DE INTEGRIDAD: ${hash || "PENDIENTE"}`;
+        document.getElementById("vHash").textContent = `HUELLA DE INTEGRIDAD: ${hash || "NO_REGISTRADA"}`;
 
         const brechas = Array.isArray(r.brechasObservacion) ? r.brechasObservacion : [];
         const boxBrechas = document.getElementById("boxBrechas");
