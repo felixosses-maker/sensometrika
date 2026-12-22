@@ -710,6 +710,7 @@
       const normalizarSessionBase = (s) => String(s || "").trim()
         .replace(/^SESION_B2B_/, "SESION_PSICO_")
         .replace(/^SESION_PRO_/, "SESION_PSICO_")
+        .replace(/^SESION_RO_/, "SESION_PSICO_")
         .replace(/_[A-Z0-9]{3,8}$/i, (m) => (/_B\d+$/i.test(m) ? "" : m));
 
       const modeParamInicial = (obtenerParamSeguro("mode") || "b2b").toLowerCase();
@@ -878,6 +879,9 @@
           consolidadoRemoto: null,
           firmaDataUrl: null,
           modulosDetalle: null,
+          latenciaEquipoMs: null,
+          latenciaOrigen: null,
+          latenciaSessionId: null,
           origen: null,
           usoFallbackRut: false,
           diagnostico: ""
@@ -902,7 +906,7 @@
             .from("evaluaciones_pro_b2b")
             .select("module_code, evaluated_rut, evaluated_name, company_id, metrics, integrity_hash, is_valid_test, created_at")
             .order("created_at", { ascending: false })
-            .limit(350);
+            .limit(400);
 
           if (baseRut && baseRut !== "SINRUT" && baseRut !== "SRUT") {
             query = query.ilike("evaluated_rut", `%${baseRut}%`);
@@ -961,6 +965,7 @@
             pctCobertura: mMetrics.pct_cobertura ?? null,
             vigenciaMeses: mMetrics.vigencia_meses ?? null,
             venceFecha: mMetrics.fecha_vencimiento || null,
+            latenciaEquipoMs: mMetrics.latencia_equipo_ms ?? mMetrics.latenciaEquipoMs ?? mMetrics.latencia_ms ?? null,
             sesionValidada: Boolean(mMetrics.sesion_validada),
             registroBiometricoCumplido: Boolean(mMetrics.registro_biometrico_cumplido),
             firmaPresente: Boolean(mMetrics.firma_presente || mMetrics.firma_data_url),
@@ -974,6 +979,7 @@
           let candidatoConsolidadoExacto = null;
           let candidatoUltimoConsolidado = null;
           let metaFallback = null;
+          let latenciaFallbackRut = null;
 
           for (const row of data) {
             const mMetrics = row?.metrics && typeof row.metrics === "object" ? row.metrics : {};
@@ -991,6 +997,28 @@
               (sesionesSet.has(rowSession) ||
                 (rowSessionNorm && (sesionesNorm.includes(rowSessionNorm) || rowSessionNorm === sessionNormActual))) &&
               (!cleanRut || !rowRutClean || coincideRut);
+
+            if (codeNorm === "RO_CALIBRACION_LATENCIA_5_TOQUES" || codeLower.includes("calibracion_latencia")) {
+              const latRaw = mMetrics.latencia_equipo_ms ?? mMetrics.latenciaEquipoMs ?? mMetrics.latencia_ms ?? mMetrics.promedio_ms;
+              const latNum = Number(String(latRaw ?? "").replace(",", ".").replace(/ms/i, "").trim());
+              if (Number.isFinite(latNum) && latNum > 0) {
+                const msRedondeado = Math.round(latNum);
+                if (coincideFolio || coincideSes) {
+                  if (resultado.latenciaEquipoMs === null) {
+                    resultado.latenciaEquipoMs = msRedondeado;
+                    resultado.latenciaOrigen = "sesion";
+                    resultado.latenciaSessionId = rowSession || null;
+                  }
+                } else if (!esModoInvite && coincideRut && !latenciaFallbackRut) {
+                  latenciaFallbackRut = {
+                    ms: msRedondeado,
+                    sessionId: rowSession || null,
+                    createdAt: row.created_at || ""
+                  };
+                }
+              }
+              continue;
+            }
 
             if (coincideFolio || coincideSes) {
               if (!resultado.metaRemota) {
@@ -1065,6 +1093,12 @@
             }
           }
 
+          if (resultado.latenciaEquipoMs === null && latenciaFallbackRut) {
+            resultado.latenciaEquipoMs = latenciaFallbackRut.ms;
+            resultado.latenciaOrigen = "rut_fallback";
+            resultado.latenciaSessionId = latenciaFallbackRut.sessionId;
+          }
+
           if (Object.keys(recuperadosExactos).length > 0) {
             resultado.modulos = recuperadosExactos;
             resultado.consolidadoRemoto = candidatoConsolidadoExacto || candidatoUltimoConsolidado;
@@ -1132,7 +1166,7 @@
           if (!cleanKey || vistos.has(cleanKey.toUpperCase())) return;
           if (rawVal === null || rawVal === undefined || rawVal === "") return;
           const valorStr = typeof rawVal === "object"
-            ? String(rawVal.puntaje ?? rawVal.valor ?? rawVal.score ?? rawVal.pct ?? "")
+            ? String(rawVal.puntaje ?? rawVal.valor ?? rawVal.score ?? rawVal.pct ?? rawVal.respuesta ?? "")
             : String(rawVal);
           if (!valorStr) return;
           vistos.add(cleanKey.toUpperCase());
@@ -1278,6 +1312,8 @@
           sessionIdBase ? String(sessionIdBase).replace(/^SESION_PSICO_/, "SESION_B2B_") : "",
           rawSessionBase ? String(rawSessionBase).replace(/^SESION_PSICO_/, "SESION_PRO_") : "",
           sessionIdBase ? String(sessionIdBase).replace(/^SESION_PSICO_/, "SESION_PRO_") : "",
+          rawSessionBase ? String(rawSessionBase).replace(/^SESION_PSICO_/, "SESION_RO_") : "",
+          sessionIdBase ? String(sessionIdBase).replace(/^SESION_PSICO_/, "SESION_RO_") : "",
           cleanRutBase ? localStorage.getItem(`sensometrika_active_session_${cleanRutBase}`) : "",
           usuarioSesion.session, sesionObj.sessionId, sesionObj.session
         ].filter(Boolean)));
@@ -1530,9 +1566,34 @@
         const correoEncargado = (obtenerParamSeguro("correo_apr") || obtenerParamSeguro("correoEncargado") || informeCanonico?.correoEncargado || metaRemota?.correoEncargado || consolaEmpresa?.correoApr || planEmpresa?.correoInformes || "").trim();
         document.getElementById("metaEncargado").textContent = correoEncargado || "No registrado";
 
-        const latenciaEquipoMs = parseInt(obtenerParamSeguro("latenciaMs") || "0", 10) || 0;
+        function leerLatenciaLocalFallback() {
+          const claves = [
+            `smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_latencia_ms`,
+            `sensometrika_latencia_equipo_${cleanRut || "SINRUT"}`,
+            "sensometrika_latencia_equipo_ms"
+          ];
+          for (const k of claves) {
+            const raw = localStorage.getItem(k);
+            if (!raw) continue;
+            const n = Number(String(raw).replace(",", ".").replace(/ms/i, "").trim());
+            if (Number.isFinite(n) && n > 0) return Math.round(n);
+          }
+          return 0;
+        }
+
+        const latenciaEquipoMs =
+          parseInt(obtenerParamSeguro("latenciaMs") || "0", 10) ||
+          Number(supaResultado.latenciaEquipoMs || 0) ||
+          Number(supaResultado.consolidadoRemoto?.latenciaEquipoMs || 0) ||
+          Number(informeCanonico?.latenciaEquipoMs || informeCanonico?.latencia_equipo_ms || 0) ||
+          Number(estadoConsolidadoCore?.latenciaEquipoMs || 0) ||
+          Number(usuarioSesion?.latenciaEquipoMs || sesionObj?.latenciaEquipoMs || 0) ||
+          leerLatenciaLocalFallback() ||
+          0;
         const deduccionLatencia = latenciaEquipoMs > 250 ? 6 : 0;
-        document.getElementById("metaLatenciaEquipo").textContent = latenciaEquipoMs > 0 ? `${latenciaEquipoMs} ms` : "No registrada";
+        document.getElementById("metaLatenciaEquipo").textContent = latenciaEquipoMs > 0
+          ? (supaResultado.latenciaOrigen === "rut_fallback" ? `${latenciaEquipoMs} ms (última del RUT)` : `${latenciaEquipoMs} ms`)
+          : "No registrada";
 
         const folioKey = `sensometrika_folio_${cleanRut || "SINRUT"}_${sessionId}`;
         let folio = (supaResultado.usoFallbackRut && metaRemota?.folio) || folioUrl || informeCanonico?.folio || metaRemota?.folio || estadoConsolidadoCore?.folio || localStorage.getItem(folioKey);
@@ -1790,7 +1851,9 @@
           brechasObservacion.push(`Latencia de equipo (-${deduccionLatencia}%): ${latenciaEquipoMs} ms sobre umbral de 250 ms.`);
         }
         if (latenciaEquipoMs <= 0 && hayEjecucion) {
-          brechasObservacion.push("Trazabilidad: latencia de equipo (5 toques) no registrada en el informe.");
+          brechasObservacion.push("Trazabilidad: sin registro de calibración RO_CALIBRACION_LATENCIA_5_TOQUES para este RUT/sesión.");
+        } else if (supaResultado.latenciaOrigen === "rut_fallback") {
+          brechasObservacion.push(`Trazabilidad: latencia rescatada desde última calibración del RUT (${supaResultado.latenciaSessionId || "SESION_RO"}).`);
         }
         if (hayDiscrepancia) {
           if (cruceImpulso.clasif === "DISCREPANCIA") brechasObservacion.push(`Cruce impulsos/reacción: ${cruceImpulso.dictamen}`);
@@ -1942,6 +2005,8 @@
             correoEncargado, dictamen: dictamenCorto, resumenEjecutivo: resumenEjecutivoTexto,
             estado: estadoResumenCorto, informeListo: bateriaCompleta,
             riesgoPct: pctRiesgoEvaluacion, aptitudPct: indiceAptitudEvaluacion, coberturaPct: pctCobertura,
+            latenciaEquipoMs: latenciaEquipoMs > 0 ? latenciaEquipoMs : null,
+            latenciaOrigen: supaResultado.latenciaOrigen || null,
             brechasObservacion,
             gatesPericiales: {
               hdvAlertaCritica: hdvAnalisis.alertaCritica,
@@ -1965,13 +2030,14 @@
             SyncCore.guardarInformeCanonico(resumenInforme);
           }
 
-          const syncSessionKey = `${folio}__${sessionId}__${MODELO_CALCULO}__${pctRiesgoEvaluacion}__${pctCobertura}`;
+          const syncSessionKey = `${folio}__${sessionId}__${MODELO_CALCULO}__${pctRiesgoEvaluacion}__${pctCobertura}__${latenciaEquipoMs}`;
           const yaConsolidado = Boolean(
             supaResultado.consolidadoRemoto &&
             String(supaResultado.consolidadoRemoto.folio || "").toUpperCase() === folio &&
             String(supaResultado.consolidadoRemoto.modeloCalculo || "").toUpperCase() === MODELO_CALCULO &&
             Number(supaResultado.consolidadoRemoto.pctCobertura ?? -1) === pctCobertura &&
-            Number(supaResultado.consolidadoRemoto.pctRiesgoEvaluacion ?? -1) === pctRiesgoEvaluacion
+            Number(supaResultado.consolidadoRemoto.pctRiesgoEvaluacion ?? -1) === pctRiesgoEvaluacion &&
+            Number(supaResultado.consolidadoRemoto.latenciaEquipoMs ?? 0) === latenciaEquipoMs
           );
           if (!supaResultado.usoFallbackRut && !yaConsolidado && (completadosCount > 0 || testMarcado) && !canonCerradoSinDetalle) {
             if (SyncCore?.sincronizarInformeRemoto && (forzarRemoto || !window.__SMK_SYNC_REMOTO_HECHO__[syncSessionKey])) {
@@ -1990,6 +2056,9 @@
                   firma_presente: Boolean(firmaImg), firma_data_url: firmaImg || null,
                   perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenCorto,
                   resumen_ejecutivo: resumenEjecutivoTexto, brechas_observacion: brechasObservacion,
+                  latencia_equipo_ms: latenciaEquipoMs > 0 ? latenciaEquipoMs : null,
+                  latencia_origen: supaResultado.latenciaOrigen || null,
+                  calibracion_session_id: supaResultado.latenciaSessionId || null,
                   link_informe: urlInformeDirecto, url_validacion_qr: qrUrl,
                   pct_riesgo_evaluacion: pctRiesgoEvaluacion, indice_aptitud_evaluacion: indiceAptitudEvaluacion,
                   pct_cobertura: pctCobertura, gates_periciales: resumenInforme.gatesPericiales, desglose_deduccion: resumenInforme.desgloseDeduccion,
