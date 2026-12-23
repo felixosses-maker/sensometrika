@@ -900,13 +900,10 @@
       function leerNumeroAlias(obj, claves, profundidad) {
         const maxDepth = typeof profundidad === "number" ? profundidad : 2;
         if (!obj || typeof obj !== "object") return null;
-
         for (let i = 0; i < claves.length; i++) {
-          const raw = obj[claves[i]];
-          const n = parsearNumeroSeguro(raw);
+          const n = parsearNumeroSeguro(obj[claves[i]]);
           if (n !== null) return n;
         }
-
         if (maxDepth > 0) {
           for (let j = 0; j < SUBOBJETOS_METRICAS.length; j++) {
             const sub = obj[SUBOBJETOS_METRICAS[j]];
@@ -922,12 +919,10 @@
       function leerTextoAlias(obj, claves, profundidad) {
         const maxDepth = typeof profundidad === "number" ? profundidad : 2;
         if (!obj || typeof obj !== "object") return "";
-
         for (let i = 0; i < claves.length; i++) {
           const raw = obj[claves[i]];
           if (typeof raw === "string" && raw.trim()) return raw.trim();
         }
-
         if (maxDepth > 0) {
           for (let j = 0; j < SUBOBJETOS_METRICAS.length; j++) {
             const sub = obj[SUBOBJETOS_METRICAS[j]];
@@ -1050,6 +1045,95 @@
         if (Number.isFinite(parsedIso)) return parsedIso;
         const n = Number(item && item.id) || 0;
         return n > 1e11 ? n : 0;
+      }
+
+      function esCargoGenericoPlaceholder(nombreCargo) {
+        const n = String(nombreCargo || "").trim().toLowerCase();
+        return !n || n === "perfil psicosensométrico" || n === "perfil psicosensometrico" || n === "perfil_psicosensometrico";
+      }
+
+      function parsearCargosDesdeTexto(rawStr) {
+        const s = String(rawStr || "").trim();
+        if (!s) return [];
+        const jsonVal = parseSafe(s, null);
+        if (jsonVal) return normalizarCargosLista(jsonVal, 0);
+        return s.split("|").map(function (parte) {
+          const idx = parte.lastIndexOf(":");
+          if (idx <= 0) return null;
+          const cargo = parte.slice(0, idx).trim();
+          const cant = parseInt(parte.slice(idx + 1).trim(), 10) || 0;
+          if (!cargo || cant <= 0) return null;
+          return {
+            id: cargo.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+            cargo: cargo,
+            comprados: cant
+          };
+        }).filter(Boolean);
+      }
+
+      function normalizarCargosLista(rawCargos, cuposFallback) {
+        let arr = [];
+        if (Array.isArray(rawCargos)) {
+          arr = rawCargos;
+        } else if (typeof rawCargos === "string") {
+          return parsearCargosDesdeTexto(rawCargos);
+        } else if (rawCargos && typeof rawCargos === "object") {
+          arr = Object.entries(rawCargos).map(function (entry) {
+            const k = entry[0];
+            const v = entry[1];
+            if (v && typeof v === "object") {
+              return Object.assign({ cargo: v.cargo || v.nombre || k }, v);
+            }
+            return { cargo: k, comprados: v };
+          });
+        }
+
+        const limpios = arr
+          .map(function (c) {
+            if (!c || typeof c !== "object") return null;
+            const cant = Math.max(0, parseInt(c.comprados ?? c.cantidad ?? c.asignados ?? c.cupos ?? c.cupo ?? c.total ?? 0, 10) || 0);
+            if (cant <= 0) return null;
+            const nombreCargo = String(c.cargo || c.nombre || c.perfil || c.titulo || c.id || "").trim();
+            if (!nombreCargo) return null;
+            return {
+              id: c.id || nombreCargo.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+              cargo: nombreCargo,
+              comprados: cant
+            };
+          })
+          .filter(Boolean);
+
+        if (limpios.length > 0) return limpios;
+
+        const total = Math.max(0, parseInt(cuposFallback, 10) || 0);
+        if (total > 0) {
+          return [{
+            id: "perfil_psicosensometrico",
+            cargo: "Perfil Psicosensométrico",
+            comprados: total
+          }];
+        }
+        return [];
+      }
+
+      function extraerCargosDeObjeto(obj, cuposFallback) {
+        if (!obj || typeof obj !== "object") return [];
+        const candidatos = [
+          obj.cargos,
+          obj.comprados,
+          obj.cargosConsola,
+          obj.distribucionCargos,
+          obj.distribucion,
+          obj.detalleCargos,
+          obj.seleccionCargos,
+          obj.perfilCargos,
+          obj.items
+        ];
+        for (let i = 0; i < candidatos.length; i++) {
+          const parsed = normalizarCargosLista(candidatos[i], 0);
+          if (parsed.length > 0) return parsed;
+        }
+        return normalizarCargosLista([], cuposFallback);
       }
 
       async function calcularHuellaIntegridad(payloadObj) {
@@ -1245,7 +1329,6 @@
         function purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia) {
           const sesAnt = String(sesionPrevia || "").trim();
           const candidatosRut = Array.from(new Set([rutLimpio, "SINRUT", "SRUT"].filter(Boolean)));
-
           const prefijos = candidatosRut.flatMap(function (rKey) {
             return [
               `smk_psico_${rKey}_`,
@@ -1258,7 +1341,6 @@
               `sensometrika_active_session_${rKey}`
             ];
           });
-
           if (sesAnt) {
             prefijos.push(
               `smk_psico_${sesAnt}_`,
@@ -1269,12 +1351,8 @@
               `smk_psico_informe_${sesAnt}`
             );
           }
-
           Object.keys(localStorage).forEach(function (clave) {
-            const esPrefijoPrevio = prefijos.some(function (p) {
-              return clave.indexOf(p) === 0;
-            });
-            if (esPrefijoPrevio) {
+            if (prefijos.some(function (p) { return clave.indexOf(p) === 0; })) {
               localStorage.removeItem(clave);
             }
           });
@@ -1282,14 +1360,11 @@
         }
 
         function prepararTokenNuevo(rutLimpio) {
-          if (!rutLimpio) {
-            throw new Error("Se requiere RUT del trabajador para emitir el token.");
-          }
+          if (!rutLimpio) throw new Error("Se requiere RUT del trabajador para emitir el token.");
           const sesionPrevia =
             localStorage.getItem(`sensometrika_psico_active_session_${rutLimpio}`) ||
             localStorage.getItem(`sensometrika_active_session_${rutLimpio}`) ||
             "";
-
           purgarResiduosEvaluacionPrevia(rutLimpio, sesionPrevia);
 
           const rand = Math.random().toString(36).substring(2, 7).toUpperCase();
@@ -1316,16 +1391,12 @@
         logo.src = candidatos[0];
         logo.addEventListener("error", function () {
           idx++;
-          if (idx < candidatos.length) {
-            logo.src = candidatos[idx];
-          } else {
-            logo.style.display = "none";
-          }
+          if (idx < candidatos.length) logo.src = candidatos[idx];
+          else logo.style.display = "none";
         });
       })();
 
       const modalConsola = document.getElementById("modalConsolaPsico");
-      const modalPanel = document.getElementById("modalPanelPsico");
       const modalTitulo = document.getElementById("modalTituloPsico");
       const modalCuerpo = document.getElementById("modalCuerpoPsico");
       document.getElementById("btnCerrarModalPsico").addEventListener("click", function () {
@@ -1345,43 +1416,16 @@
         box.style.display = "block";
       }
 
-      function normalizarCargosLista(rawCargos, cuposFallback) {
-        const arr = Array.isArray(rawCargos) ? rawCargos : [];
-        const limpios = arr
-          .filter(function (c) {
-            return c && typeof c === "object" && Number(c.comprados ?? c.cantidad ?? c.asignados ?? c.cupos ?? 0) > 0;
-          })
-          .map(function (c) {
-            const cant = Math.max(0, parseInt(c.comprados ?? c.cantidad ?? c.asignados ?? c.cupos ?? 0, 10) || 0);
-            const nombreCargo = String(c.cargo || c.nombre || c.id || "Perfil Psicosensométrico").trim();
-            return {
-              id: c.id || nombreCargo.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
-              cargo: nombreCargo,
-              comprados: cant
-            };
-          });
-
-        if (limpios.length > 0) return limpios;
-
-        const total = Math.max(0, parseInt(cuposFallback, 10) || 0);
-        if (total > 0) {
-          return [{
-            id: "perfil_psicosensometrico",
-            cargo: "Perfil Psicosensométrico",
-            comprados: total
-          }];
-        }
-        return [];
-      }
-
       function construirEstadoConsolidadoPsico() {
         const sidUrl = obtenerParamSeguro("session");
         const porSesionGuardada = sidUrl ? parseSafe(localStorage.getItem(`${STORAGE_EMPRESA_PSICO}_${sidUrl}`), null) : null;
         const guardada = porSesionGuardada || parseSafe(localStorage.getItem(STORAGE_EMPRESA_PSICO), null);
         const ordenPend = parseSafe(localStorage.getItem("smk_psico_orden_pendiente"), null);
+        const ultimaCompra = parseSafe(localStorage.getItem("smk_psico_ultima_compra"), null);
+        const distStorage = parseSafe(localStorage.getItem("smk_psico_distribucion_cargos"), null);
         const empBase = parseSafe(localStorage.getItem("sensometrika_datos_empresa"), {});
 
-        const fuentePrincipal = guardada || ordenPend || empBase || {};
+        const fuentePrincipal = guardada || ordenPend || ultimaCompra || empBase || {};
         const empresa =
           obtenerParamSeguro("empresa") ||
           fuentePrincipal.empresa ||
@@ -1402,24 +1446,45 @@
           fuentePrincipal.correo ||
           "contacto@sensometrika.com";
 
+        const cargosUrl = parsearCargosDesdeTexto(obtenerParamSeguro("cargos") || obtenerParamSeguro("distribucion"));
+        const cargosCandidatosLocales = [
+          cargosUrl,
+          extraerCargosDeObjeto(ordenPend, 0),
+          extraerCargosDeObjeto(ultimaCompra, 0),
+          normalizarCargosLista(distStorage, 0),
+          extraerCargosDeObjeto(guardada, 0)
+        ].find(function (arr) {
+          return Array.isArray(arr) && arr.length > 0 && !arr.every(function (c) { return esCargoGenericoPlaceholder(c.cargo); });
+        }) || extraerCargosDeObjeto(guardada, 0);
+
         let lotes = Array.isArray(fuentePrincipal.comprasLotes)
           ? fuentePrincipal.comprasLotes.map(function (l) {
               const cuposLote = Math.max(0, parseInt(l.cupos ?? l.cuposTotal ?? 0, 10) || 0);
+              let cargosLote = extraerCargosDeObjeto(l, cuposLote);
+              const esGenerico = cargosLote.every(function (c) { return esCargoGenericoPlaceholder(c.cargo); });
+              if (esGenerico && cargosCandidatosLocales.length > 0) {
+                const sumaCand = cargosCandidatosLocales.reduce(function (acc, c) { return acc + c.comprados; }, 0);
+                if (!cuposLote || sumaCand === cuposLote) {
+                  cargosLote = cargosCandidatosLocales.slice();
+                }
+              }
               return {
                 codigoCompra: extraerCodigoCompra(l, "COMPRA_PSICO"),
                 rutEmpresa: limpiarRut(l.rutEmpresa || rutEmpresa),
                 razonSocial: l.razonSocial || l.empresa || empresa,
                 cupos: cuposLote,
-                cargos: normalizarCargosLista(l.cargos, cuposLote),
+                cargos: cargosLote,
                 fecha: l.fecha || new Date().toISOString()
               };
             }).filter(function (l) { return l.cupos > 0; })
           : [];
 
-        const cargosBase = normalizarCargosLista(
-          fuentePrincipal.comprados || fuentePrincipal.cargos || fuentePrincipal.cargosConsola,
-          fuentePrincipal.cuposTotal ?? fuentePrincipal.totalEvaluaciones ?? fuentePrincipal.cupos ?? fuentePrincipal.bolsa ?? 10
-        );
+        const cargosBase = cargosCandidatosLocales.length > 0
+          ? cargosCandidatosLocales
+          : normalizarCargosLista(
+              fuentePrincipal.comprados || fuentePrincipal.cargos || fuentePrincipal.cargosConsola,
+              fuentePrincipal.cuposTotal ?? fuentePrincipal.totalEvaluaciones ?? fuentePrincipal.cupos ?? fuentePrincipal.bolsa ?? 10
+            );
 
         const sumaCargosBase = cargosBase.reduce(function (acc, c) { return acc + c.comprados; }, 0);
         let cuposTotal = Math.max(
@@ -1438,31 +1503,27 @@
           obtenerParamSeguro("codigoCompra") ||
           obtenerParamSeguro("compraId") ||
           obtenerParamSeguro("ordenId") ||
+          obtenerParamSeguro("orden") ||
           obtenerParamSeguro("token");
 
         if (Number.isFinite(cuposUrl) && cuposUrl > 0) {
           const codUrl = codigoCompraUrl || extraerCodigoCompra(fuentePrincipal, `COMPRA_PSICO_${cuposUrl}`);
           const cargoUrl = obtenerParamSeguro("cargo");
-          const cargosUrl = cargoUrl
+          const cargosUrlFinal = cargoUrl
             ? [{ id: cargoUrl.toLowerCase().replace(/[^a-z0-9]+/g, "_"), cargo: cargoUrl, comprados: cuposUrl }]
-            : normalizarCargosLista(
-                cargosBase.length === 1
-                  ? [{ id: cargosBase[0].id, cargo: cargosBase[0].cargo, comprados: cuposUrl }]
-                  : cargosBase,
-                cuposUrl
-              );
+            : (cargosUrl.length > 0 ? cargosUrl : cargosCandidatosLocales);
 
           const idxExistente = lotes.findIndex(function (l) { return l.codigoCompra === codUrl; });
           if (idxExistente >= 0) {
             lotes[idxExistente].cupos = cuposUrl;
-            lotes[idxExistente].cargos = cargosUrl;
+            if (cargosUrlFinal.length > 0) lotes[idxExistente].cargos = cargosUrlFinal;
           } else {
             lotes.push({
               codigoCompra: codUrl,
               rutEmpresa: limpiarRut(rutEmpresa),
               razonSocial: empresa,
               cupos: cuposUrl,
-              cargos: cargosUrl,
+              cargos: cargosUrlFinal.length > 0 ? cargosUrlFinal : normalizarCargosLista([], cuposUrl),
               fecha: new Date().toISOString()
             });
           }
@@ -1479,7 +1540,7 @@
           });
         } else if (lotes.length > 0) {
           lotes.forEach(function (l) {
-            if (Array.isArray(l.cargos) && l.cargos.length === 1 && l.cupos > 0) {
+            if (Array.isArray(l.cargos) && l.cargos.length === 1 && esCargoGenericoPlaceholder(l.cargos[0].cargo) && l.cupos > 0) {
               l.cargos[0].comprados = l.cupos;
             }
           });
@@ -1502,7 +1563,7 @@
           });
         });
 
-        if (cargosConsolidados.length === 1 && cuposTotal > 0) {
+        if (cargosConsolidados.length === 1 && esCargoGenericoPlaceholder(cargosConsolidados[0].cargo) && cuposTotal > 0) {
           cargosConsolidados[0].comprados = cuposTotal;
         }
 
@@ -1516,7 +1577,7 @@
           comprados: cargosConsolidados.length > 0 ? cargosConsolidados : cargosBase,
           cargos: cargosConsolidados.length > 0 ? cargosConsolidados : cargosBase,
           comprasLotes: lotes,
-          codigo: obtenerParamSeguro("token") || fuentePrincipal.codigo || fuentePrincipal.codigoEmpresa || (lotes[0] && lotes[0].codigoCompra) || "COMPRA_PSICO_ACTIVA",
+          codigo: codigoCompraUrl || fuentePrincipal.codigo || fuentePrincipal.codigoEmpresa || (lotes[0] && lotes[0].codigoCompra) || "COMPRA_PSICO_ACTIVA",
           sessionId: sessionFinal
         };
 
@@ -1528,7 +1589,7 @@
       const empresaDataPsico = construirEstadoConsolidadoPsico();
       const rutEmpresaLimpio = limpiarRut(empresaDataPsico.rutEmpresa || "");
 
-      let codigoCompraSeleccionadoPsico = obtenerParamSeguro("codigoCompra") || "TODAS";
+      let codigoCompraSeleccionadoPsico = obtenerParamSeguro("codigoCompra") || obtenerParamSeguro("orden") || "TODAS";
       let filtroActualPsico = "TODOS";
       let nominaPsico = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), []);
       let ultimoRegistroActualPsico = null;
@@ -1562,7 +1623,6 @@
         const rutRegEmp = limpiarRut((reg && (reg.rutEmpresa || reg.rut_empresa)) || "");
         const empFilaNorm = String((reg && (reg.empresa || reg.company_id)) || "").trim().toLowerCase();
         const empresaActualNorm = String(empresaDataPsico.empresa || "").trim().toLowerCase();
-
         if (rutEmpresaLimpio && rutRegEmp) return rutRegEmp === rutEmpresaLimpio;
         if (empresaActualNorm && empresaActualNorm !== "sensometrika" && empFilaNorm) {
           return empFilaNorm === empresaActualNorm;
@@ -1621,7 +1681,7 @@
 
         const opcionesValidas = new Set(["TODAS"].concat(lotes.map(function (l) { return l.codigoCompra; })));
         if (!opcionesValidas.has(codigoCompraSeleccionadoPsico)) {
-          codigoCompraSeleccionadoPsico = "TODAS";
+          codigoCompraSeleccionadoPsico = lotes.length === 1 ? lotes[0].codigoCompra : "TODAS";
         }
 
         selCompra.innerHTML = `<option value="TODAS">Todas las compras (${nominaEmp.length}/${empresaDataPsico.cuposTotal || 0} usados · RUT ${rutEmpresaLimpio || "EMPRESA"})</option>`;
@@ -1655,7 +1715,6 @@
           : (empresaDataPsico.comprados || []);
 
         sel.innerHTML = "";
-
         if (!baseCargos.length) {
           const opt = document.createElement("option");
           opt.value = "";
@@ -1730,11 +1789,7 @@
       function construirLinkInformePsico(item, det) {
         const base = obtenerBaseUrlCarpeta();
         const cRut = limpiarRut(item.rut);
-        const infLocal = buscarInformeLocalPorSesion(
-          item.sessionId,
-          (det && det.folio) || item.ultimoFolio,
-          cRut
-        );
+        const infLocal = buscarInformeLocalPorSesion(item.sessionId, (det && det.folio) || item.ultimoFolio, cRut);
         const folioFinal = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || "";
         const params = new URLSearchParams({
           env: "psicosensometrico",
@@ -1763,8 +1818,7 @@
         const base = obtenerBaseUrlCarpeta();
         const infLocal = buscarInformeLocalPorSesion(item.sessionId, (det && det.folio) || item.ultimoFolio, limpiarRut(item.rut));
         const folio = (det && det.folio) || (infLocal && infLocal.folio) || item.ultimoFolio || item.token;
-        const params = new URLSearchParams({ folio: folio });
-        return `${base}validar.html?${params.toString()}`;
+        return `${base}validar.html?${new URLSearchParams({ folio: folio }).toString()}`;
       }
 
       function armarUrlWhatsappPsico(item) {
@@ -1819,7 +1873,6 @@
         const sId = String(item.sessionId || "").trim();
         const sNorm = normalizarClaveSesion(sId, cRut);
         const modulosDetectadosSet = new Set();
-
         const variantesSesion = Array.from(new Set([sId, sNorm, sId.replace(/^SESION_PSICO_/, "SESION_B2B_")].filter(Boolean)));
 
         if (variantesSesion.length > 0) {
@@ -1855,7 +1908,6 @@
                 }
               });
             }
-
             const cuestSes = parseSafe(localStorage.getItem(`smk_psico_${sk}_cuestionario`), null);
             if (cuestSes && (cuestSes.completado === true || cuestSes.estado === "completado" || cuestSes.estado === "EJECUTADO")) {
               modulosDetectadosSet.add("test_cargo");
@@ -1951,11 +2003,8 @@
         );
 
         let estado = "RECIBIDO";
-        if (informeListo) {
-          estado = "EJECUTADO";
-        } else if (verificado || modulosCount > 0) {
-          estado = "EN_EJECUCION";
-        }
+        if (informeListo) estado = "EJECUTADO";
+        else if (verificado || modulosCount > 0) estado = "EN_EJECUCION";
 
         const metricsCompletas = Object.assign(
           {},
@@ -1973,20 +2022,9 @@
           metricsCompletas
         ]);
 
-        const dictamen = informeListo
-          ? (triada.dictamen || limpiarDictamenTexto(item.ultimoDictamen) || "REGISTRADO")
-          : null;
-
-        const folio = informeListo
-          ? (triada.folio || item.ultimoFolio || null)
-          : null;
-
-        const alertaConsistencia = Boolean(
-          modulosCount > 0 && (
-            (remoto && remoto.alertaConsistencia) ||
-            (resumenSes && resumenSes.alertaConsistencia)
-          )
-        );
+        const dictamen = informeListo ? (triada.dictamen || limpiarDictamenTexto(item.ultimoDictamen) || "REGISTRADO") : null;
+        const folio = informeListo ? (triada.folio || item.ultimoFolio || null) : null;
+        const alertaConsistencia = Boolean(modulosCount > 0 && ((remoto && remoto.alertaConsistencia) || (resumenSes && resumenSes.alertaConsistencia)));
 
         return {
           estado: estado,
@@ -2008,9 +2046,7 @@
       async function esperarClienteSupabase(maxIntentos) {
         const intentos = maxIntentos || 12;
         for (let i = 0; i < intentos; i++) {
-          if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
-            return window.SmkSupabaseTelemetry.client;
-          }
+          if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) return window.SmkSupabaseTelemetry.client;
           if (window.supabaseClient) return window.supabaseClient;
           if (window.supabase && typeof window.supabase.createClient === "function") {
             return window.supabase.createClient(
@@ -2047,7 +2083,6 @@
       function fusionarNominaRemotaConLocal(filasRemotas) {
         const compraDefault = (empresaDataPsico.comprasLotes && empresaDataPsico.comprasLotes[0] && empresaDataPsico.comprasLotes[0].codigoCompra) || "";
         const mapaPorClave = new Map();
-
         const discoActual = parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico);
         const baseLocal = Array.isArray(discoActual) ? discoActual : (Array.isArray(nominaPsico) ? nominaPsico : []);
 
@@ -2067,7 +2102,6 @@
           const m = f.metrics || {};
           const rutEmpFila = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
           const empFila = String(f.company_id || m.empresa || "").trim().toLowerCase();
-
           if (rutEmpresaLimpio && rutEmpFila && rutEmpFila !== rutEmpresaLimpio) return;
           if (rutEmpresaLimpio && !rutEmpFila && empActual && empActual !== "sensometrika" && empFila && empFila !== empActual) return;
 
@@ -2179,13 +2213,11 @@
           });
         });
 
-        const listaFusionada = Array.from(mapaPorClave.values()).sort(function (a, b) {
+        nominaPsico = Array.from(mapaPorClave.values()).sort(function (a, b) {
           const diff = timestampItemPsico(b) - timestampItemPsico(a);
           if (diff !== 0) return diff;
           return String(b.token || "").localeCompare(String(a.token || ""));
         });
-
-        nominaPsico = listaFusionada;
         guardarNominaPsico();
       }
 
@@ -2195,7 +2227,6 @@
           actualizarIndicadorLive("local", "● En Vivo · Modo Local");
           return;
         }
-
         try {
           const empresaFiltro = String(empresaDataPsico.empresa || "").trim();
           const usarFiltroEmpresa = Boolean(empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA");
@@ -2205,14 +2236,10 @@
             .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
             .order("id", { ascending: false })
             .limit(600);
-
-          if (usarFiltroEmpresa) {
-            query = query.eq("company_id", empresaFiltro);
-          }
+          if (usarFiltroEmpresa) query = query.eq("company_id", empresaFiltro);
 
           let resp = await query;
           let filas = resp && resp.data;
-
           if (resp && resp.error && usarFiltroEmpresa) {
             resp = await sb
               .from("evaluaciones_pro_b2b")
@@ -2221,15 +2248,11 @@
               .limit(600);
             filas = resp && resp.data;
           }
-
           if ((resp && resp.error) || !Array.isArray(filas)) {
             actualizarIndicadorLive("local", "● En Vivo · Modo Local");
             return;
           }
-
-          if (!canalRealtime) {
-            actualizarIndicadorLive("live", "● En Vivo · Multi-Terminal Conectado");
-          }
+          if (!canalRealtime) actualizarIndicadorLive("live", "● En Vivo · Multi-Terminal Conectado");
 
           fusionarNominaRemotaConLocal(filas);
 
@@ -2247,7 +2270,6 @@
               const m = f.metrics || {};
               const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
               const rTok = String(m.token_trabajador || m.token || "").trim();
-
               if (sId && rSes) return sesionCoincide(rSes, sId, cRut);
               if (tok && rTok) return rTok === tok;
               if (!sId && !tok && !rSes && !rTok && cRut && fRut === cRut) return true;
@@ -2272,22 +2294,12 @@
               coinciden.forEach(function (f) {
                 const modCode = String(f.module_code || "").toUpperCase();
                 const m = f.metrics || {};
-                if (f.is_valid_test === false || m.alerta_consistencia === true || m.inconsistenciaAlerta === true) {
-                  alertaConsistencia = true;
-                }
-                if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true || m.informe_generado === true) {
-                  sesionCerrada = true;
-                }
-                if (modCode.indexOf("VERIFIC") !== -1 || modCode.indexOf("BIOMETR") !== -1) {
-                  verificadoRemoto = true;
-                }
-                if (Array.isArray(m.modulos_completados)) {
-                  m.modulos_completados.forEach(function (idMod) { modulosDetectados.add(String(idMod)); });
-                }
+                if (f.is_valid_test === false || m.alerta_consistencia === true || m.inconsistenciaAlerta === true) alertaConsistencia = true;
+                if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true || m.informe_generado === true) sesionCerrada = true;
+                if (modCode.indexOf("VERIFIC") !== -1 || modCode.indexOf("BIOMETR") !== -1) verificadoRemoto = true;
+                if (Array.isArray(m.modulos_completados)) m.modulos_completados.forEach(function (idMod) { modulosDetectados.add(String(idMod)); });
                 if (modCode.indexOf("REACT") !== -1) modulosDetectados.add("reactimetro");
-                if (modCode.indexOf("FACTORES") !== -1 || modCode.indexOf("TEST") !== -1 || modCode.indexOf("CARGO") !== -1) {
-                  modulosDetectados.add("test_factores");
-                }
+                if (modCode.indexOf("FACTORES") !== -1 || modCode.indexOf("TEST") !== -1 || modCode.indexOf("CARGO") !== -1) modulosDetectados.add("test_factores");
                 if (modCode.indexOf("PALANCA") !== -1) modulosDetectados.add("palancas");
                 if (modCode.indexOf("PUNTEO") !== -1) modulosDetectados.add("punteo");
                 if (modCode.indexOf("VIGILANCIA") !== -1 || modCode.indexOf("FATIGA") !== -1) modulosDetectados.add("vigilancia");
@@ -2305,10 +2317,8 @@
                 if (esConsolidado) {
                   modulosDetectados.add("informe");
                   sesionCerrada = true;
-
                   const triadaFila = resolverTriadaIndicadores([m]);
                   const priorizarFila = !consolidadoEncontrado || (triadaFila.coberturaPct !== null && coberturaPct === null);
-
                   if (priorizarFila) {
                     if (triadaFila.dictamen) dictamen = triadaFila.dictamen;
                     if (triadaFila.folio) folio = triadaFila.folio;
@@ -2332,13 +2342,7 @@
               });
 
               const triadaFinal = resolverTriadaIndicadores([
-                {
-                  aptitudPct: indicePct,
-                  riesgoPct: riesgoPct,
-                  coberturaPct: coberturaPct,
-                  dictamen: dictamen,
-                  folio: folio
-                },
+                { aptitudPct: indicePct, riesgoPct: riesgoPct, coberturaPct: coberturaPct, dictamen: dictamen, folio: folio },
                 metricsConsolidado
               ]);
 
@@ -2360,17 +2364,11 @@
                 metricsConsolidado: metricsConsolidado
               };
 
-              if (consolidadoEncontrado || sesionCerrada) {
-                espejarInformeRemotoEnLocal(item, payloadRemoto, metricsConsolidado);
-              }
-
+              if (consolidadoEncontrado || sesionCerrada) espejarInformeRemotoEnLocal(item, payloadRemoto, metricsConsolidado);
               mapa[claveTrabajadorPsico(item.rut, sId)] = payloadRemoto;
-              if (sId) {
-                mapa[claveTrabajadorPsico(item.rut, normalizarClaveSesion(sId, cRut))] = payloadRemoto;
-              }
+              if (sId) mapa[claveTrabajadorPsico(item.rut, normalizarClaveSesion(sId, cRut))] = payloadRemoto;
             }
           });
-
           telemetriaRemotaPorClave = mapa;
         } catch (_err) {
           actualizarIndicadorLive("local", "● En Vivo · Modo Local");
@@ -2382,26 +2380,16 @@
         const sb = await esperarClienteSupabase(8);
         if (!sb || typeof sb.channel !== "function") return;
         clienteRealtime = sb;
-
         try {
           const nombreCanal = `smk-psico-consola-${(empresaDataPsico.sessionId || "live").replace(/[^A-Za-z0-9_-]/g, "_")}`;
           canalRealtime = sb.channel(nombreCanal)
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "evaluaciones_pro_b2b" },
-              function () {
-                if (timerRealtimeDebounce) clearTimeout(timerRealtimeDebounce);
-                timerRealtimeDebounce = setTimeout(function () {
-                  sincronizarTiempoRealPsico(true);
-                }, 250);
-              }
-            )
+            .on("postgres_changes", { event: "*", schema: "public", table: "evaluaciones_pro_b2b" }, function () {
+              if (timerRealtimeDebounce) clearTimeout(timerRealtimeDebounce);
+              timerRealtimeDebounce = setTimeout(function () { sincronizarTiempoRealPsico(true); }, 250);
+            })
             .subscribe(function (status) {
-              if (status === "SUBSCRIBED") {
-                actualizarIndicadorLive("live", "● En Vivo · Realtime Activo");
-              } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-                actualizarIndicadorLive("local", "● En Vivo · Polling Activo");
-              }
+              if (status === "SUBSCRIBED") actualizarIndicadorLive("live", "● En Vivo · Realtime Activo");
+              else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") actualizarIndicadorLive("local", "● En Vivo · Polling Activo");
             });
         } catch (_e) {
           canalRealtime = null;
@@ -2409,18 +2397,10 @@
       }
 
       function limpiarRecursosTiempoReal() {
-        if (timerPolling) {
-          clearInterval(timerPolling);
-          timerPolling = null;
-        }
-        if (timerRealtimeDebounce) {
-          clearTimeout(timerRealtimeDebounce);
-          timerRealtimeDebounce = null;
-        }
+        if (timerPolling) { clearInterval(timerPolling); timerPolling = null; }
+        if (timerRealtimeDebounce) { clearTimeout(timerRealtimeDebounce); timerRealtimeDebounce = null; }
         if (clienteRealtime && canalRealtime && typeof clienteRealtime.removeChannel === "function") {
-          try {
-            clienteRealtime.removeChannel(canalRealtime);
-          } catch (_e) {}
+          try { clienteRealtime.removeChannel(canalRealtime); } catch (_e) {}
         }
         canalRealtime = null;
       }
@@ -2467,31 +2447,16 @@
 
         const htmlCorreo = `
           <div style="font-family: Arial, sans-serif; background: #070d17; color: #f1f5f9; padding: 24px; border-radius: 14px; max-width: 580px;">
-            <div style="font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #38bdf8; text-transform: uppercase;">
-              ACCESO A EVALUACIÓN HABILITADO
-            </div>
-            <h2 style="margin: 10px 0 8px; font-size: 20px; color: #ffffff;">
-              Estimado(a) ${escaparHtml(item.nombre)}:
-            </h2>
-            <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.5; color: #cbd5e1;">
-              Hemos habilitado su acceso para rendir su <strong>Evaluación Psicosensométrica</strong> en Sensometrika.
-              Guarde este correo para ingresar cuando corresponda desde su computador o teléfono móvil.
-            </p>
+            <div style="font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #38bdf8; text-transform: uppercase;">ACCESO A EVALUACIÓN HABILITADO</div>
+            <h2 style="margin: 10px 0 8px; font-size: 20px; color: #ffffff;">Estimado(a) ${escaparHtml(item.nombre)}:</h2>
+            <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.5; color: #cbd5e1;">Hemos habilitado su acceso para rendir su <strong>Evaluación Psicosensométrica</strong> en Sensometrika.</p>
             <div style="background: #0b1320; border: 1px solid #1e3252; border-radius: 10px; padding: 14px; margin-bottom: 18px; font-size: 13px; line-height: 1.65;">
               <div><strong style="color: #94a3b8;">TRABAJADOR / RUT:</strong> ${escaparHtml(item.nombre)} (${escaparHtml(item.rut)})</div>
               <div><strong style="color: #94a3b8;">CARGO ASIGNADO:</strong> ${escaparHtml(item.cargo)}</div>
               <div><strong style="color: #94a3b8;">EMPRESA / MANDANTE:</strong> ${escaparHtml(empresaDataPsico.empresa)}</div>
               <div><strong style="color: #94a3b8;">CÓDIGO / TOKEN DE ACCESO:</strong> ${escaparHtml(item.token)}</div>
             </div>
-            <p style="margin: 0 0 10px; font-size: 13px; font-weight: 700; color: #cbd5e1;">
-              Acceso directo a su Evaluación Psicosensométrica:
-            </p>
-            <p style="margin: 0 0 16px;">
-              <a href="${escaparHtml(enlace)}" style="display: inline-block; background: #10b981; color: #04101d; font-weight: 800; text-decoration: none; padding: 12px 18px; border-radius: 8px; font-size: 14px;">
-                Iniciar Evaluación Psicosensométrica →
-              </a>
-            </p>
-            <p style="margin: 0 0 6px; font-size: 12px; color: #94a3b8;">Enlace directo de respaldo:</p>
+            <p style="margin: 0 0 16px;"><a href="${escaparHtml(enlace)}" style="display: inline-block; background: #10b981; color: #04101d; font-weight: 800; text-decoration: none; padding: 12px 18px; border-radius: 8px; font-size: 14px;">Iniciar Evaluación Psicosensométrica →</a></p>
             <a href="${escaparHtml(enlace)}" style="font-size: 12px; color: #38bdf8; word-break: break-all;">${escaparHtml(enlace)}</a>
           </div>
         `;
@@ -2524,16 +2489,8 @@
         }, TIMEOUT_CORREO_MS);
 
         let data = {};
-        try {
-          data = await resp.json();
-        } catch (_e) {
-          data = {};
-        }
-
-        if (!resp.ok || data.ok === false) {
-          throw new Error(data.error || data.message || `HTTP ${resp.status}`);
-        }
-
+        try { data = await resp.json(); } catch (_e) { data = {}; }
+        if (!resp.ok || data.ok === false) throw new Error(data.error || data.message || `HTTP ${resp.status}`);
         return data.id || data.messageId || "OK";
       }
 
@@ -2553,7 +2510,6 @@
         const cargoSel = document.getElementById("selCargoPsico").value;
         const nominaEmp = obtenerNominaEmpresaPsico();
         const loteActivo = obtenerLotePorCodigoPsico(codigoCompraSeleccionadoPsico);
-
         const dispTotal = loteActivo
           ? Math.max(0, (parseInt(loteActivo.cupos, 10) || 0) - nominaEmp.filter(function (r) { return extraerCodigoCompra(r, "") === loteActivo.codigoCompra; }).length)
           : Math.max(0, (empresaDataPsico.cuposTotal || 0) - nominaEmp.length);
@@ -2567,7 +2523,6 @@
           hint.textContent = `${dispCargo} CUPOS EN ESTE CARGO · ${dispTotal} DISPONIBLES${loteActivo ? " (" + loteActivo.codigoCompra + ")" : ""}`;
           hint.style.color = "#34d399";
         }
-
         document.getElementById("btnEmitirEnlacePsico").disabled = !cargoSel || dispTotal <= 0 || dispCargo <= 0;
       }
 
@@ -2586,7 +2541,6 @@
           detalle.textContent = `Bolsa unificada RUT: ${disponibles}/${total} cupos libres (${ejecutadas} informes/ejecutados). En código ${loteActivo.codigoCompra}: ${dispLote} de ${totalLote} disponibles.`;
           return;
         }
-
         titulo.textContent = `Consola Empresa Psicosensométrica · ${emp}${etiquetaRut}`;
         detalle.textContent = `Estado de bolsa: ${disponibles} cupos disponibles de ${total} contratados (${emitidos} emitidos · ${ejecutadas} ejecutados/informes). Las compras adicionales se suman automáticamente a esta bolsa.`;
       }
@@ -2603,10 +2557,7 @@
           if (det.informeListo && det.folio) item.ultimoFolio = det.folio;
           if (det.informeListo && det.dictamen) item.ultimoDictamen = det.dictamen;
           detallesPorToken[item.token] = det;
-
-          if (det.estado === "EJECUTADO" && det.informeListo) {
-            ejecutadasCount++;
-          }
+          if (det.estado === "EJECUTADO" && det.informeListo) ejecutadasCount++;
         });
 
         const snapshotActual = JSON.stringify({
@@ -2630,9 +2581,7 @@
           })
         });
 
-        if (!forzar && snapshotActual === ultimoSnapshotRender) {
-          return;
-        }
+        if (!forzar && snapshotActual === ultimoSnapshotRender) return;
         ultimoSnapshotRender = snapshotActual;
         guardarNominaPsico();
 
@@ -2659,7 +2608,6 @@
         const kpiDisp = document.getElementById("kpiCuposDisp");
         kpiDisp.textContent = `${disponiblesVista} / ${totalVista}`;
         kpiDisp.className = disponiblesVista > 0 ? "kpi-value cyan" : "kpi-value red";
-
         document.getElementById("kpiEmitidos").textContent = String(emitidosVista);
         document.getElementById("kpiEjecutadas").textContent = String(ejecutadasCount);
 
@@ -2674,13 +2622,7 @@
         });
 
         if (!lista.length) {
-          tbody.innerHTML = `
-            <tr>
-              <td colspan="7" style="text-align:center; color:#94a3b8; padding:18px;">
-                Sin enlaces emitidos en este filtro. Usa el formulario superior para generar el primer enlace único.
-              </td>
-            </tr>
-          `;
+          tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:18px;">Sin enlaces emitidos en este filtro. Usa el formulario superior para generar el primer enlace único.</td></tr>`;
           return;
         }
 
@@ -2696,23 +2638,15 @@
 
           let badgeClass = "badge-estado";
           let etiquetaEstado = item.estado;
-          if (item.estado === "EN_EJECUCION") {
-            badgeClass = "badge-estado ejecucion";
-            etiquetaEstado = "EN EJECUCIÓN";
-          } else if (item.estado === "EJECUTADO") {
-            badgeClass = "badge-estado ejecutado";
-            etiquetaEstado = det.sesionCerrada ? "EJECUTADO · CERRADO" : "EJECUTADO";
-          }
+          if (item.estado === "EN_EJECUCION") { badgeClass = "badge-estado ejecucion"; etiquetaEstado = "EN EJECUCIÓN"; }
+          else if (item.estado === "EJECUTADO") { badgeClass = "badge-estado ejecutado"; etiquetaEstado = det.sesionCerrada ? "EJECUTADO · CERRADO" : "EJECUTADO"; }
 
           const correoOk = item.correoEstado === "ENVIADO";
           const estadoCorreoHtml = correoOk
             ? `<div class="mail-status-ok">✓ Enviado (sensometrika.com)</div>`
             : `<div class="mail-status-pend">⚠ Pendiente / Reintentar</div>`;
 
-          const alertaTexto = det.alertaConsistencia
-            ? `<span class="resumen-alerta">⚠ Revisar consistencia cuestionario</span>`
-            : "";
-
+          const alertaTexto = det.alertaConsistencia ? `<span class="resumen-alerta">⚠ Revisar consistencia cuestionario</span>` : "";
           const aptitudTxt = esNumeroFinito(det.indicePct) ? `${det.indicePct}%` : "--";
           const riesgoTxt = esNumeroFinito(det.riesgoPct) ? `${det.riesgoPct}%` : "--";
           const coberturaTxt = esNumeroFinito(det.coberturaPct) ? `${det.coberturaPct}%` : "--";
@@ -2745,15 +2679,9 @@
               <div style="font-size:0.64rem; color:#94a3b8;">${escaparHtml(item.rut)}</div>
               <div style="font-size:0.62rem; color:#38bdf8;">${escaparHtml(item.correo)}</div>
             </td>
-            <td>
-              <div style="font-weight:700;">${escaparHtml(item.cargo)}</div>
-              ${compraBadge}
-            </td>
+            <td><div style="font-weight:700;">${escaparHtml(item.cargo)}</div>${compraBadge}</td>
             <td>${progresoHtml}</td>
-            <td>
-              ${estadoCorreoHtml}
-              <div style="font-size:0.60rem; color:#64748b;">${escaparHtml(item.fechaEnvio)}</div>
-            </td>
+            <td>${estadoCorreoHtml}<div style="font-size:0.60rem; color:#64748b;">${escaparHtml(item.fechaEnvio)}</div></td>
             <td><span class="${badgeClass}">${escaparHtml(etiquetaEstado)}</span></td>
             <td>
               <div class="actions-cell">
@@ -2772,11 +2700,7 @@
 
         tbody.querySelectorAll("[data-copy]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            copiarTextoPsico(
-              btn.getAttribute("data-copy"),
-              "Enlace Único Copiado 📋",
-              "El enlace único Psicosensométrico fue copiado al portapapeles."
-            );
+            copiarTextoPsico(btn.getAttribute("data-copy"), "Enlace Único Copiado 📋", "El enlace único Psicosensométrico fue copiado al portapapeles.");
           });
         });
 
@@ -2798,21 +2722,13 @@
               item.fechaEnvio = ahora.toLocaleDateString("es-CL") + ", " + ahora.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
               guardarNominaPsico();
               renderizarTodoPsico(true);
-              mostrarModalPsico(
-                "Correo Reenviado 📧",
-                `Se envió el enlace único a <strong>${escaparHtml(item.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
-              );
+              mostrarModalPsico("Correo Reenviado 📧", `Se envió el enlace único a <strong>${escaparHtml(item.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`);
             } catch (err) {
-              const msg = err && err.name === "AbortError"
-                ? "Tiempo de espera agotado (10s)"
-                : (err && err.message ? err.message : "Error de envío");
+              const msg = err && err.name === "AbortError" ? "Tiempo de espera agotado (10s)" : (err && err.message ? err.message : "Error de envío");
               item.correoEstado = "REINTENTAR";
               guardarNominaPsico();
               renderizarTodoPsico(true);
-              mostrarModalPsico(
-                "Reenvío Pendiente ⚠",
-                `No se confirmó el envío automático a <strong>${escaparHtml(item.correo)}</strong> (${escaparHtml(msg)}). Puedes usar <strong>Mailto</strong>, <strong>WA</strong> o <strong>Copiar</strong>.`
-              );
+              mostrarModalPsico("Reenvío Pendiente ⚠", `No se confirmó el envío automático a <strong>${escaparHtml(item.correo)}</strong> (${escaparHtml(msg)}). Puedes usar <strong>Mailto</strong>, <strong>WA</strong> o <strong>Copiar</strong>.`);
             } finally {
               reenviosEnCurso.delete(tok);
               btn.disabled = false;
@@ -2843,12 +2759,10 @@
           mostrarAlertaPsico("No quedan cupos disponibles para este cargo o en la bolsa comprada.", "err");
           return;
         }
-
         if (!nombre || !rut || !correo) {
           mostrarAlertaPsico("Complete Nombre Completo, RUT y Correo Electrónico del trabajador.", "err");
           return;
         }
-
         if (!validarCorreoBasico(correo)) {
           mostrarAlertaPsico("Ingrese un correo electrónico válido para el trabajador.", "err");
           return;
@@ -2886,7 +2800,6 @@
             correoEstado: "PENDIENTE",
             correoRef: ""
           };
-
           item.urlAcceso = construirLinkTrabajadorPsico(item);
 
           let correoEnviado = false;
@@ -2897,9 +2810,7 @@
             item.correoEstado = "ENVIADO";
             item.correoRef = refId;
           } catch (err) {
-            motivoError = err && err.name === "AbortError"
-              ? "Tiempo de espera agotado (10s)"
-              : (err && err.message ? err.message : "Servicio de correo no disponible");
+            motivoError = err && err.name === "AbortError" ? "Tiempo de espera agotado (10s)" : (err && err.message ? err.message : "Servicio de correo no disponible");
             item.correoEstado = "REINTENTAR";
           }
 
@@ -2913,15 +2824,9 @@
             document.getElementById("inTrabajadorRut").value = "";
             document.getElementById("inTrabajadorCorreo").value = "";
             document.getElementById("inTrabajadorFono").value = "";
-            mostrarAlertaPsico(
-              `Enlace generado bajo código <strong>${escaparHtml(codCompraAsignado)}</strong> y correo enviado desde <strong>notificaciones@sensometrika.com</strong> a <strong>${escaparHtml(correo)}</strong>.`,
-              "ok"
-            );
+            mostrarAlertaPsico(`Enlace generado bajo código <strong>${escaparHtml(codCompraAsignado)}</strong> y correo enviado desde <strong>notificaciones@sensometrika.com</strong> a <strong>${escaparHtml(correo)}</strong>.`, "ok");
           } else {
-            mostrarAlertaPsico(
-              `Enlace generado para <strong>${escaparHtml(nombre)}</strong> (código <strong>${escaparHtml(codCompraAsignado)}</strong>), pero el correo automático quedó en reintento (${escaparHtml(motivoError)}). Puedes usar <strong>✉ Correo</strong>, <strong>Mailto</strong> o <strong>📋 Copiar</strong>.`,
-              "warn"
-            );
+            mostrarAlertaPsico(`Enlace generado para <strong>${escaparHtml(nombre)}</strong> (código <strong>${escaparHtml(codCompraAsignado)}</strong>), pero el correo automático quedó en reintento (${escaparHtml(motivoError)}). Puedes usar <strong>✉ Correo</strong>, <strong>Mailto</strong> o <strong>📋 Copiar</strong>.`, "warn");
           }
 
           await enviarTelemetriaSupabase("PSICO_ENLACE_TRABAJADOR_EMITIDO", {
@@ -2973,7 +2878,6 @@
         codigoCompraSeleccionadoPsico = e.target.value;
         renderizarTodoPsico(true);
       });
-
       document.getElementById("selCargoPsico").addEventListener("change", actualizarHintCargoSeleccionado);
       document.getElementById("btnEmitirEnlacePsico").addEventListener("click", emitirEnlaceTrabajadorPsico);
 
@@ -2999,21 +2903,13 @@
           ultimoRegistroActualPsico.fechaEnvio = ahora.toLocaleDateString("es-CL") + ", " + ahora.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
           guardarNominaPsico();
           renderizarTodoPsico(true);
-          mostrarModalPsico(
-            "Correo Enviado 📧",
-            `Se envió el enlace único a <strong>${escaparHtml(ultimoRegistroActualPsico.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`
-          );
+          mostrarModalPsico("Correo Enviado 📧", `Se envió el enlace único a <strong>${escaparHtml(ultimoRegistroActualPsico.correo)}</strong> desde <strong>notificaciones@sensometrika.com</strong>.`);
         } catch (err) {
-          const msg = err && err.name === "AbortError"
-            ? "Tiempo de espera agotado (10s)"
-            : (err && err.message ? err.message : "Error de envío");
+          const msg = err && err.name === "AbortError" ? "Tiempo de espera agotado (10s)" : (err && err.message ? err.message : "Error de envío");
           ultimoRegistroActualPsico.correoEstado = "REINTENTAR";
           guardarNominaPsico();
           renderizarTodoPsico(true);
-          mostrarModalPsico(
-            "Error al Enviar Correo ⚠",
-            `No se pudo enviar el correo a <strong>${escaparHtml(ultimoRegistroActualPsico.correo)}</strong> (${escaparHtml(msg)}).`
-          );
+          mostrarModalPsico("Error al Enviar Correo ⚠", `No se pudo enviar el correo a <strong>${escaparHtml(ultimoRegistroActualPsico.correo)}</strong> (${escaparHtml(msg)}).`);
         } finally {
           reenviosEnCurso.delete(tok);
           btn.disabled = false;
@@ -3042,16 +2938,10 @@
         }
       });
 
-      window.addEventListener("smk:psico:sync", function () {
-        sincronizarTiempoRealPsico(true);
-      });
-
+      window.addEventListener("smk:psico:sync", function () { sincronizarTiempoRealPsico(true); });
       document.addEventListener("visibilitychange", function () {
-        if (document.visibilityState === "visible") {
-          sincronizarTiempoRealPsico(true);
-        }
+        if (document.visibilityState === "visible") sincronizarTiempoRealPsico(true);
       });
-
       window.addEventListener("beforeunload", limpiarRecursosTiempoReal);
       window.addEventListener("pagehide", limpiarRecursosTiempoReal);
 
@@ -3076,7 +2966,6 @@
         if (!timerPolling) {
           timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 6000);
         }
-
         await sincronizarTiempoRealPsico(true);
 
         await enviarTelemetriaSupabase("PSICO_CONSOLA_EMPRESA_ABIERTA", {
