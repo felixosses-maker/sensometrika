@@ -36,17 +36,31 @@ async function sbRest(baseUrl, serviceKey, path, { method = 'GET', body = null, 
   return { ok: resp.ok, status: resp.status, data: json, raw: text };
 }
 
+function filtrarComprasPorConsola(comprasRaw, consolasPermitidas) {
+  const permitidas = Array.isArray(consolasPermitidas)
+    ? consolasPermitidas.map((c) => String(c).toUpperCase().trim()).filter(Boolean)
+    : [];
+
+  if (!permitidas.length) return comprasRaw;
+
+  return comprasRaw.filter((row) => {
+    const tipo = String(row.tipo_evaluacion || '').toUpperCase();
+    if (tipo.includes('RIESGO')) return permitidas.includes('RO');
+    if (tipo.includes('PSICO')) return permitidas.includes('PSICO');
+    if (tipo.includes('SENSOMETRICA')) {
+      return permitidas.includes('B2B') || permitidas.includes('SENSOMETRICA');
+    }
+    return true;
+  });
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método no permitido.' });
-  }
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido.' });
 
   const SUPABASE_URL =
     process.env.SUPABASE_URL ||
@@ -57,7 +71,6 @@ module.exports = async (req, res) => {
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SERVICE_KEY ||
     '';
-  const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 
   if (!SUPABASE_URL || !SUPABASE_KEY) {
     return res.status(500).json({
@@ -69,29 +82,117 @@ module.exports = async (req, res) => {
     const body = req.body || {};
     const rutNorm = normRut(body.rutEmpresa || body.rut);
     const emailNorm = normEmail(body.email || body.correo);
+    const codigo = String(body.codigo || '').trim();
     const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || null;
+    const ua = String(req.headers['user-agent'] || '').slice(0, 300);
 
-    if (!rutNorm || !emailNorm) {
-      return res.status(400).json({ error: 'Ingresa RUT empresa y correo autorizado.' });
+    if (!rutNorm || !emailNorm || !/^\d{6}$/.test(codigo)) {
+      return res.status(400).json({ error: 'Datos inválidos. Ingresa el código de 6 dígitos.' });
     }
 
+    const qDesafio =
+      `empresa_otp_desafios?select=*` +
+      `&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}` +
+      `&email_norm=eq.${encodeURIComponent(emailNorm)}` +
+      `&consumido_en=is.null&order=creado_en.desc&limit=1`;
+
+    const desafioResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qDesafio);
+    const desafio = Array.isArray(desafioResp.data) ? desafioResp.data[0] : null;
+
+    if (
+      !desafio ||
+      new Date(desafio.expira_en) < new Date() ||
+      Number(desafio.intentos || 0) >= Number(desafio.max_intentos || 5)
+    ) {
+      await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
+        method: 'POST',
+        prefer: 'return=minimal',
+        body: {
+          rut_empresa_norm: rutNorm,
+          email_actor: emailNorm,
+          evento: 'OTP_FALLIDO',
+          detalle: { motivo: !desafio ? 'sin_desafio' : 'expirado_o_bloqueado' },
+          ip_origen: ip
+        }
+      });
+      return res.status(401).json({ error: 'Código inválido o expirado. Solicita uno nuevo.' });
+    }
+
+    const esperadoHash = sha256(`${rutNorm}:${emailNorm}:${codigo}`);
+    if (esperadoHash !== desafio.codigo_hash) {
+      const nuevosIntentos = Number(desafio.intentos || 0) + 1;
+      await sbRest(
+        SUPABASE_URL,
+        SUPABASE_KEY,
+        `empresa_otp_desafios?id=eq.${encodeURIComponent(desafio.id)}`,
+        {
+          method: 'PATCH',
+          prefer: 'return=minimal',
+          body: { intentos: nuevosIntentos }
+        }
+      );
+
+      await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
+        method: 'POST',
+        prefer: 'return=minimal',
+        body: {
+          rut_empresa_norm: rutNorm,
+          email_actor: emailNorm,
+          evento: 'OTP_FALLIDO',
+          detalle: { motivo: 'codigo_incorrecto', intento: nuevosIntentos },
+          ip_origen: ip
+        }
+      });
+      return res.status(401).json({ error: 'Código incorrecto.' });
+    }
+
+    await sbRest(
+      SUPABASE_URL,
+      SUPABASE_KEY,
+      `empresa_otp_desafios?id=eq.${encodeURIComponent(desafio.id)}`,
+      {
+        method: 'PATCH',
+        prefer: 'return=minimal',
+        body: { consumido_en: new Date().toISOString() }
+      }
+    );
+
     const qAcceso =
-      `empresa_accesos?select=id,nombre_usuario,rol,estado,expira_en` +
+      `empresa_accesos?select=rol,consolas_permitidas,nombre_usuario,expira_en` +
       `&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}` +
       `&email_norm=eq.${encodeURIComponent(emailNorm)}` +
       `&estado=eq.ACTIVO&limit=1`;
 
     const accesoResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qAcceso);
-    if (!accesoResp.ok) {
-      console.error('[otp-solicitar] sb acceso error:', accesoResp.status, accesoResp.raw);
-      return res.status(500).json({
-        error: 'Error consultando permisos de empresa.',
-        status: accesoResp.status,
-        detail: String(accesoResp.raw || '').slice(0, 300)
-      });
+    const acceso = Array.isArray(accesoResp.data) ? accesoResp.data[0] : null;
+
+    if (!acceso || (acceso.expira_en && new Date(acceso.expira_en) < new Date())) {
+      return res.status(403).json({ error: 'Acceso revocado, expirado o no autorizado.' });
     }
 
-    const acceso = Array.isArray(accesoResp.data) ? accesoResp.data[0] : null;
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = sha256(sessionToken);
+    const expiraEn = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+
+    const insSesion = await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_sesiones_consola', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      body: {
+        token_hash: tokenHash,
+        rut_empresa_norm: rutNorm,
+        email_norm: emailNorm,
+        rol: acceso.rol,
+        consolas_permitidas: acceso.consolas_permitidas,
+        expira_en: expiraEn,
+        ip_origen: ip,
+        user_agent: ua
+      }
+    });
+
+    if (!insSesion.ok) {
+      console.error('[otp-verificar] error creando sesión:', insSesion.status, insSesion.raw);
+      return res.status(500).json({ error: 'No se pudo crear la sesión de consola.' });
+    }
 
     await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
       method: 'POST',
@@ -99,86 +200,42 @@ module.exports = async (req, res) => {
       body: {
         rut_empresa_norm: rutNorm,
         email_actor: emailNorm,
-        evento: 'OTP_SOLICITADO',
-        detalle: { autorizado: Boolean(acceso) },
+        evento: 'LOGIN_OK',
+        detalle: { rol: acceso.rol, consolas: acceso.consolas_permitidas },
         ip_origen: ip
       }
     });
 
-    if (!acceso || (acceso.expira_en && new Date(acceso.expira_en) < new Date())) {
-      return res.status(200).json({
-        success: true,
-        message: 'Si el RUT y correo están autorizados, enviamos un código de 6 dígitos.'
-      });
+    const qCompras =
+      `habilitaciones_evaluaciones?select=id,empresa,codigo_compra,tipo_evaluacion,estado,rut_empresa_normalizado,rut_empresa_display,session_id,created_at` +
+      `&rut_empresa_normalizado=eq.${encodeURIComponent(rutNorm)}` +
+      `&estado=in.(DISPONIBLE,EN_CURSO)` +
+      `&order=created_at.desc`;
+
+    const comprasResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qCompras);
+    if (!comprasResp.ok) {
+      console.error('[otp-verificar] error habilitaciones:', comprasResp.status, comprasResp.raw);
     }
 
-    const otp = String(crypto.randomInt(100000, 999999));
-    const codigoHash = sha256(`${rutNorm}:${emailNorm}:${otp}`);
-    const expiraEn = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-    const insOtp = await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_otp_desafios', {
-      method: 'POST',
-      prefer: 'return=minimal',
-      body: {
-        rut_empresa_norm: rutNorm,
-        email_norm: emailNorm,
-        codigo_hash: codigoHash,
-        expira_en: expiraEn,
-        ip_origen: ip
-      }
-    });
-
-    if (!insOtp.ok) {
-      console.error('[otp-solicitar] sb otp error:', insOtp.status, insOtp.raw);
-      return res.status(500).json({
-        error: 'No se pudo registrar el código OTP.',
-        status: insOtp.status,
-        detail: String(insOtp.raw || '').slice(0, 300)
-      });
-    }
-
-    if (RESEND_API_KEY) {
-      const remitente = process.env.EMAIL_FROM || 'Sensometrika <notificaciones@sensometrika.com>';
-      const resendResp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${RESEND_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          from: remitente,
-          to: [emailNorm],
-          subject: `Código de acceso Consola APR: ${otp}`,
-          html: `
-            <div style="font-family:Arial,sans-serif;background:#040810;color:#f1f5f9;padding:24px;border-radius:10px;">
-              <h2 style="color:#38bdf8;margin:0 0 8px;">Verificación de Reingreso APR</h2>
-              <p>Hola ${acceso.nombre_usuario || 'Encargado APR'}, tu código de un solo uso para ingresar a las consolas del RUT <strong>${body.rutEmpresa || rutNorm}</strong> es:</p>
-              <div style="font-size:32px;font-weight:800;letter-spacing:6px;color:#4ade80;margin:16px 0;">${otp}</div>
-              <p style="font-size:12px;color:#94a3b8;">Válido por 10 minutos. Si no solicitaste este ingreso, ignora este correo.</p>
-            </div>
-          `
-        })
-      });
-
-      if (!resendResp.ok) {
-        const errTxt = await resendResp.text();
-        console.error('[otp-solicitar] Resend error:', resendResp.status, errTxt);
-        return res.status(502).json({
-          error: 'No se pudo despachar el correo OTP.',
-          status: resendResp.status,
-          detail: String(errTxt || '').slice(0, 300)
-        });
-      }
-    }
+    const comprasRaw = Array.isArray(comprasResp.data) ? comprasResp.data : [];
+    const compras = filtrarComprasPorConsola(comprasRaw, acceso.consolas_permitidas);
 
     return res.status(200).json({
       success: true,
-      message: 'Si el RUT y correo están autorizados, enviamos un código de 6 dígitos.'
+      sessionToken,
+      expiraEn,
+      actor: {
+        email: emailNorm,
+        nombre: acceso.nombre_usuario,
+        rol: acceso.rol,
+        consolasPermitidas: acceso.consolas_permitidas
+      },
+      compras
     });
   } catch (err) {
-    console.error('[otp-solicitar] excepción:', err);
+    console.error('[otp-verificar] excepción:', err);
     return res.status(500).json({
-      error: 'Error al solicitar código de acceso.',
+      error: 'Error al verificar código.',
       detail: err && err.message ? err.message : String(err)
     });
   }

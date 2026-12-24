@@ -1,167 +1,101 @@
 const crypto = require('crypto');
 
-function normRut(v = '') {
-  return String(v).toUpperCase().replace(/[^0-9K]/g, '');
-}
-function normEmail(v = '') {
-  return String(v).trim().toLowerCase();
-}
 function sha256(text) {
   return crypto.createHash('sha256').update(String(text)).digest('hex');
 }
 
-async function sbRest(baseUrl, serviceKey, path, { method = 'GET', body = null, prefer = null } = {}) {
-  const url = `${baseUrl.replace(/\/+$/, '')}/rest/v1/${path}`;
-  const headers = {
-    apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
-    'Content-Type': 'application/json'
-  };
-  if (prefer) headers.Prefer = prefer;
+function normRut(v = '') {
+  return String(v).toUpperCase().replace(/[^0-9K]/g, '');
+}
 
+async function sbRest(baseUrl, serviceKey, path) {
+  const url = `${baseUrl.replace(/\/+$/, '')}/rest/v1/${path}`;
   const resp = await fetch(url, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined
+    headers: {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      'Content-Type': 'application/json'
+    }
   });
   const text = await resp.text();
-  let json = null;
+  let data = null;
   try {
-    json = text ? JSON.parse(text) : null;
+    data = text ? JSON.parse(text) : null;
   } catch (_) {}
-  return { ok: resp.ok, status: resp.status, data: json, raw: text };
+  return { ok: resp.ok, status: resp.status, data };
 }
 
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido.' });
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
 
-  const SUPABASE_URL = process.env.SUPABASE_URL;
-  const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (req.method === 'OPTIONS') return res.status(200).end();
+
+  const SUPABASE_URL =
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    '';
+  const SUPABASE_KEY =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    '';
 
   if (!SUPABASE_URL || !SUPABASE_KEY) {
-    return res.status(500).json({ error: 'Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en el servidor.' });
+    return res.status(500).json({ valid: false, error: 'Faltan credenciales de servidor.' });
   }
 
   try {
-    const body = req.body || {};
-    const rutNorm = normRut(body.rutEmpresa || body.rut);
-    const emailNorm = normEmail(body.email || body.correo);
-    const codigo = String(body.codigo || '').trim();
-    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || null;
-    const ua = String(req.headers['user-agent'] || '').slice(0, 300);
+    const authHeader = String(req.headers.authorization || '');
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const query = req.query || {};
 
-    if (!rutNorm || !emailNorm || !/^\d{6}$/.test(codigo)) {
-      return res.status(400).json({ error: 'Datos inválidos. Ingresa el código de 6 dígitos.' });
+    const token = String(body.token || query.token || bearer || '').trim();
+    const consolaReq = String(body.consola || query.consola || '').toUpperCase().trim();
+    const rutReq = normRut(body.rutEmpresa || query.rutEmpresa || '');
+
+    if (!token) {
+      return res.status(401).json({ valid: false, error: 'Sesión requerida.' });
     }
 
-    const qDesafio = `empresa_otp_desafios?select=*&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}&email_norm=eq.${encodeURIComponent(emailNorm)}&consumido_en=is.null&order=creado_en.desc&limit=1`;
-    const desafioResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qDesafio);
-    const desafio = Array.isArray(desafioResp.data) ? desafioResp.data[0] : null;
+    const tokenHash = sha256(token);
+    const q =
+      `empresa_sesiones_consola?select=id,rut_empresa_norm,email_norm,rol,consolas_permitidas,expira_en,revocado_en` +
+      `&token_hash=eq.${encodeURIComponent(tokenHash)}&limit=1`;
 
-    if (!desafio || new Date(desafio.expira_en) < new Date() || desafio.intentos >= desafio.max_intentos) {
-      await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
-        method: 'POST',
-        prefer: 'return=minimal',
-        body: {
-          rut_empresa_norm: rutNorm,
-          email_actor: emailNorm,
-          evento: 'OTP_FALLIDO',
-          detalle: { motivo: !desafio ? 'sin_desafio' : 'expirado_o_bloqueado' },
-          ip_origen: ip
-        }
-      });
-      return res.status(401).json({ error: 'Código inválido o expirado. Solicita uno nuevo.' });
+    const resp = await sbRest(SUPABASE_URL, SUPABASE_KEY, q);
+    const sesion = resp.ok && Array.isArray(resp.data) ? resp.data[0] : null;
+
+    if (!sesion || sesion.revocado_en || new Date(sesion.expira_en) <= new Date()) {
+      return res.status(401).json({ valid: false, error: 'Sesión expirada o inválida.' });
     }
 
-    const esperadoHash = sha256(`${rutNorm}:${emailNorm}:${codigo}`);
-    if (esperadoHash !== desafio.codigo_hash) {
-      await sbRest(SUPABASE_URL, SUPABASE_KEY, `empresa_otp_desafios?id=eq.${encodeURIComponent(desafio.id)}`, {
-        method: 'PATCH',
-        prefer: 'return=minimal',
-        body: { intentos: Number(desafio.intentos || 0) + 1 }
-      });
-
-      await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
-        method: 'POST',
-        prefer: 'return=minimal',
-        body: {
-          rut_empresa_norm: rutNorm,
-          email_actor: emailNorm,
-          evento: 'OTP_FALLIDO',
-          detalle: { motivo: 'codigo_incorrecto', intento: Number(desafio.intentos || 0) + 1 },
-          ip_origen: ip
-        }
-      });
-      return res.status(401).json({ error: 'Código incorrecto.' });
+    if (rutReq && normRut(sesion.rut_empresa_norm) !== rutReq) {
+      return res.status(403).json({ valid: false, error: 'La sesión no corresponde a este RUT.' });
     }
 
-    await sbRest(SUPABASE_URL, SUPABASE_KEY, `empresa_otp_desafios?id=eq.${encodeURIComponent(desafio.id)}`, {
-      method: 'PATCH',
-      prefer: 'return=minimal',
-      body: { consumido_en: new Date().toISOString() }
-    });
+    const permitidas = Array.isArray(sesion.consolas_permitidas)
+      ? sesion.consolas_permitidas.map((c) => String(c).toUpperCase().trim())
+      : [];
 
-    const qAcceso = `empresa_accesos?select=rol,consolas_permitidas,nombre_usuario&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}&email_norm=eq.${encodeURIComponent(emailNorm)}&estado=eq.ACTIVO&limit=1`;
-    const accesoResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qAcceso);
-    const acceso = Array.isArray(accesoResp.data) ? accesoResp.data[0] : null;
-
-    if (!acceso) {
-      return res.status(403).json({ error: 'Acceso revocado o no autorizado.' });
+    if (consolaReq && permitidas.length && !permitidas.includes(consolaReq)) {
+      return res.status(403).json({ valid: false, error: 'Sin permiso para esta consola.' });
     }
-
-    const sessionToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = sha256(sessionToken);
-    const expiraEn = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
-
-    await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_sesiones_consola', {
-      method: 'POST',
-      prefer: 'return=minimal',
-      body: {
-        token_hash: tokenHash,
-        rut_empresa_norm: rutNorm,
-        email_norm: emailNorm,
-        rol: acceso.rol,
-        consolas_permitidas: acceso.consolas_permitidas,
-        expira_en: expiraEn,
-        ip_origen: ip,
-        user_agent: ua
-      }
-    });
-
-    await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
-      method: 'POST',
-      prefer: 'return=minimal',
-      body: {
-        rut_empresa_norm: rutNorm,
-        email_actor: emailNorm,
-        evento: 'LOGIN_OK',
-        detalle: { rol: acceso.rol, consolas: acceso.consolas_permitidas },
-        ip_origen: ip
-      }
-    });
-
-    const qCompras = `habilitaciones_evaluaciones?select=id,empresa,codigo_compra,tipo_evaluacion,estado,session_id,created_at&rut_empresa_normalizado=eq.${encodeURIComponent(rutNorm)}&order=created_at.desc`;
-    const comprasResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qCompras);
-    const compras = Array.isArray(comprasResp.data) ? comprasResp.data : [];
 
     return res.status(200).json({
-      success: true,
-      sessionToken,
-      expiraEn,
+      valid: true,
       actor: {
-        email: emailNorm,
-        nombre: acceso.nombre_usuario,
-        rol: acceso.rol,
-        consolasPermitidas: acceso.consolas_permitidas
-      },
-      compras
+        email: sesion.email_norm,
+        rol: sesion.rol,
+        consolasPermitidas: permitidas,
+        rutEmpresaNorm: sesion.rut_empresa_norm,
+        expiraEn: sesion.expira_en
+      }
     });
   } catch (err) {
-    console.error('[otp-verificar] excepción:', err);
-    return res.status(500).json({ error: 'Error al verificar código.' });
+    console.error('[sesion-validar] excepción:', err);
+    return res.status(500).json({ valid: false, error: 'Error validando sesión.' });
   }
 };
