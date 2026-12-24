@@ -556,19 +556,35 @@
         ? ordenRoPendRaw
         : (Object.keys(alcanceRoRaw).length ? alcanceRoRaw : ordenRoPagoRaw);
 
-      // Blindaje de rama: URL y orden explícita mandan sobre residuos de localStorage
+      const planPedidoUpper = String(pedidoB2B.planId || pedidoB2B.plan || metaPedido.plan || '').toUpperCase();
+      const nombrePlanPedidoUpper = String(pedidoB2B.nombrePlan || sesionPendRaw.nombrePlan || '').toUpperCase();
+
+      // Blindaje de rama: Riesgo Operacional y Psicosensométrico tienen prioridad sobre genéricos SMK-/b2b
       const ordenEsRoExplicita = /^SENSE-RO-/i.test(ordenId);
       const ordenEsB2BExplicita = /^SMK-|^SENSE-B2B-/i.test(ordenId);
 
-      const marcaExplicitaRoUrl = (
+      const ordenCoincideRoGuardada = Boolean(
+        (ordenRoPendRaw.codigoCompra && ordenRoPendRaw.codigoCompra === ordenId) ||
+        (ordenRoPendRaw.ordenId && ordenRoPendRaw.ordenId === ordenId) ||
+        (alcanceRoRaw.codigoCompra && alcanceRoRaw.codigoCompra === ordenId) ||
+        (alcanceRoRaw.ordenId && alcanceRoRaw.ordenId === ordenId) ||
+        (ordenRoPagoRaw.codigoCompra && ordenRoPagoRaw.codigoCompra === ordenId) ||
+        (ordenRoPagoRaw.ordenId && ordenRoPagoRaw.ordenId === ordenId)
+      );
+
+      const marcaExplicitaRo = (
         ordenEsRoExplicita ||
         ramaParam.includes('riesgo') ||
         moduloParam.includes('riesgo') ||
-        segParam.includes('riesgo')
+        segParam.includes('riesgo') ||
+        planParam.includes('RIESGO_OPERACIONAL') ||
+        planPedidoUpper.includes('RIESGO_OPERACIONAL') ||
+        nombrePlanPedidoUpper.includes('RIESGO OPERACIONAL') ||
+        String(metaPedido.env || '').toLowerCase().includes('riesgo') ||
+        ordenCoincideRoGuardada
       );
 
-      const planPedidoUpper = String(pedidoB2B.planId || pedidoB2B.plan || metaPedido.plan || '').toUpperCase();
-      const esPlanCatalogoB2B = PLANES_B2B_CATALOGO.has(planParam) || PLANES_B2B_CATALOGO.has(planPedidoUpper);
+      const esPlanCatalogoB2B = !marcaExplicitaRo && (PLANES_B2B_CATALOGO.has(planParam) || PLANES_B2B_CATALOGO.has(planPedidoUpper));
 
       const ordenCoincidePsicoGuardada = Boolean(
         (ordenPsicoPrev.codigoCompra && ordenPsicoPrev.codigoCompra === ordenId) ||
@@ -578,12 +594,13 @@
       );
 
       const marcaExplicitaPsico = (
-        !marcaExplicitaRoUrl && (
+        !marcaExplicitaRo && (
           ramaParam.includes('psico') ||
           moduloParam.includes('psico') ||
           segParam.includes('psico') ||
           (!esPlanCatalogoB2B && (
             ordenCoincidePsicoGuardada ||
+            planParam.includes('PSICO') ||
             planPedidoUpper.includes('PSICO') ||
             planPedidoUpper.includes('PERFIL_CARGO') ||
             String(metaPedido.env || '').toLowerCase().includes('psico')
@@ -592,7 +609,7 @@
       );
 
       const marcaExplicitaPlanesB2BUrl = (
-        !marcaExplicitaRoUrl &&
+        !marcaExplicitaRo &&
         !marcaExplicitaPsico && (
           ramaParam.includes('planes_b2b') ||
           moduloParam.includes('planes_b2b') ||
@@ -617,7 +634,7 @@
         !esPsicoSensometrico &&
         !marcaExplicitaPlanesB2BUrl &&
         segParam !== 'b2c' && (
-          marcaExplicitaRoUrl ||
+          marcaExplicitaRo ||
           (segParam !== 'b2b' && (
             String(sesionPrev.env || '').includes('riesgo') ||
             Boolean(Object.keys(roActiva).length)
@@ -661,7 +678,7 @@
       const encargadoRo = roActiva.encargado || pedidoB2B.responsable || pedidoB2B.nombre || datosEmp.apr || '';
       const correoRo = roActiva.correo || pedidoB2B.email || pedidoB2B.correo || datosEmp.correo || '';
       const cuposRo = Number(roActiva.cupos || metaPedido.cupos || pedidoB2B.cantidad || 10);
-      const codigoRo = ordenEsRoExplicita ? ordenId : (roActiva.codigo || metaPedido.codigo_empresa || metaPedido.codigo_orden || ordenId);
+      const codigoRo = (ordenEsRoExplicita || ordenEsB2BExplicita) ? ordenId : (roActiva.codigo || metaPedido.codigo_empresa || metaPedido.codigo_orden || ordenId);
       const sessionRo = roActiva.sessionId || metaPedido.session || `SESION_RO_${Date.now()}`;
 
       const paramsRo = new URLSearchParams({
@@ -780,7 +797,7 @@
 
       const nombrePlanMostrado = esPsicoSensometrico
         ? (ordenPsicoPrev.nombrePlan || pedidoB2B.nombrePlan || sesionPendiente.nombrePlan || 'Evaluación Psicosensométrica por Perfil')
-        : (esB2B ? (pedidoB2B.nombrePlan || sesionPendiente.nombrePlan || 'Plan Corporativo B2B') : (sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || 'Plan Sensometrika'));
+        : (esRiesgoOperacional ? (pedidoB2B.nombrePlan || sesionPendiente.nombrePlan || `Evaluación de Riesgo Operacional (${cuposRo} eval.)`) : (esB2B ? (pedidoB2B.nombrePlan || sesionPendiente.nombrePlan || 'Plan Corporativo B2B') : (sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || 'Plan Sensometrika')));
 
       document.getElementById('comp-orden').innerText = ordenMostrada;
       document.getElementById('comp-payment-id').innerText = paymentId;
@@ -924,7 +941,7 @@
 
         enviarTelemetriaPago("PAGO_APROBADO_RIESGO_OPERACIONAL", {
           modality: "RIESGO_OPERACIONAL_B2B", company_id: empresaRo, orden_id: ordenId,
-          codigo_compra: codigoRo, payment_id: paymentId, plan: sesionPendiente.nombrePlan || sesionPendiente.planId,
+          codigo_compra: codigoRo, payment_id: paymentId, plan: nombrePlanMostrado,
           cupos: cuposRo, tipo_documento: tipoDoc, demo_pago: esDemoPago
         }, true);
       } else if (esB2B) {
