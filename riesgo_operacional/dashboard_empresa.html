@@ -1,11 +1,102 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" class="smk-auth-pending">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>SENSOMETRIKA | Consola Empresa de Riesgo Operacional</title>
+  <style id="smk-auth-cloak">
+    html.smk-auth-pending body { visibility: hidden; }
+  </style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../guardia-acceso.js"></script>
   <script src="../supabase-telemetry.js" defer></script>
+  <script>
+    (function () {
+      const STORAGE_APR_SESION_KEY = 'smk_apr_sesion_verificada';
+      const CONSOLA_CODIGO = 'RO';
+
+      function leerSesionGuardada() {
+        try {
+          const parsed = JSON.parse(sessionStorage.getItem(STORAGE_APR_SESION_KEY) || 'null');
+          if (!parsed || !parsed.sessionToken) return null;
+          if (parsed.expiraEn && new Date(parsed.expiraEn) <= new Date()) {
+            sessionStorage.removeItem(STORAGE_APR_SESION_KEY);
+            return null;
+          }
+          return parsed;
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      function redirigirPortalRO() {
+        try { sessionStorage.removeItem(STORAGE_APR_SESION_KEY); } catch (_e) {}
+        window.location.replace('/?tab=ro');
+      }
+
+      window.SMK_EXIGIR_SESION_APR = async function exigirSesionConsolaAPR(consolaCodigo = CONSOLA_CODIGO) {
+        const qs = new URLSearchParams(window.location.search);
+        const tokenUrl = String(qs.get('auth_token') || '').trim();
+        const sesionLocal = leerSesionGuardada();
+        const token = tokenUrl || (sesionLocal && sesionLocal.sessionToken) || '';
+
+        if (!token) {
+          redirigirPortalRO();
+          return null;
+        }
+
+        try {
+          const resp = await fetch('/api/consola-sesion-validar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token,
+              consola: String(consolaCodigo || CONSOLA_CODIGO).toUpperCase().trim()
+            })
+          });
+
+          if (!resp.ok) {
+            redirigirPortalRO();
+            return null;
+          }
+
+          const data = await resp.json().catch(() => ({}));
+          if (!data || !data.valid) {
+            redirigirPortalRO();
+            return null;
+          }
+
+          const actor = data.actor || {};
+          sessionStorage.setItem(
+            STORAGE_APR_SESION_KEY,
+            JSON.stringify({
+              sessionToken: token,
+              expiraEn: actor.expiraEn || (sesionLocal && sesionLocal.expiraEn) || '',
+              rutNorm: actor.rutEmpresaNorm || (sesionLocal && sesionLocal.rutNorm) || '',
+              rutDisplay: (sesionLocal && sesionLocal.rutDisplay) || '',
+              actor,
+              compras: (sesionLocal && sesionLocal.compras) || []
+            })
+          );
+
+          if (tokenUrl) {
+            qs.delete('auth_token');
+            const cleanUrl = window.location.pathname + (qs.toString() ? `?${qs.toString()}` : '');
+            window.history.replaceState({}, '', cleanUrl);
+          }
+
+          window.__SMK_APR_ACTOR__ = actor;
+          document.documentElement.classList.remove('smk-auth-pending');
+          return actor;
+        } catch (_err) {
+          redirigirPortalRO();
+          return null;
+        }
+      };
+
+      window.__SMK_APR_GUARD_PROMISE__ = window.SMK_EXIGIR_SESION_APR(CONSOLA_CODIGO);
+    })();
+  </script>
   <style>
     :root {
       --bg-principal: #040810;
@@ -1127,7 +1218,10 @@
       let nominaRO = parseSafe(localStorage.getItem(STORAGE_NOMINA_RO), []);
       let ultimoRegistroActualRO = null;
       let telemetriaRemotaPorClave = {};
-      let suscripcionRealtimeActiva = false;
+      let clienteRealtime = null;
+      let canalRealtime = null;
+      let timerPolling = null;
+      let timerRealtimeDebounce = null;
       let ultimoSnapshotRender = "";
 
       const linkComprarMas = document.getElementById("btnComprarMasRO");
@@ -1733,22 +1827,36 @@
       }
 
       async function suscribirRealtimeSupabaseRO() {
-        if (suscripcionRealtimeActiva) return;
+        if (canalRealtime) return;
         const sb = await esperarClienteSupabase(6);
         if (!sb || typeof sb.channel !== "function") return;
-        suscripcionRealtimeActiva = true;
+        clienteRealtime = sb;
 
         try {
-          sb.channel(`smk-ro-consola-${empresaDataRO.sessionId || "live"}`)
+          canalRealtime = sb.channel(`smk-ro-consola-${(empresaDataRO.sessionId || "live").replace(/[^A-Za-z0-9_-]/g, "_")}`)
             .on(
               "postgres_changes",
               { event: "*", schema: "public", table: "evaluaciones_pro_b2b" },
               function () {
-                sincronizarTiempoRealRO(true);
+                if (timerRealtimeDebounce) clearTimeout(timerRealtimeDebounce);
+                timerRealtimeDebounce = setTimeout(function () {
+                  sincronizarTiempoRealRO(true);
+                }, 250);
               }
             )
             .subscribe();
-        } catch (_e) {}
+        } catch (_e) {
+          canalRealtime = null;
+        }
+      }
+
+      function limpiarRecursosTiempoReal() {
+        if (timerPolling) { clearInterval(timerPolling); timerPolling = null; }
+        if (timerRealtimeDebounce) { clearTimeout(timerRealtimeDebounce); timerRealtimeDebounce = null; }
+        if (clienteRealtime && canalRealtime && typeof clienteRealtime.removeChannel === "function") {
+          try { clienteRealtime.removeChannel(canalRealtime); } catch (_e) {}
+        }
+        canalRealtime = null;
       }
 
       async function enviarTelemetriaSupabase(moduleCode, metrics, isValid) {
@@ -2337,9 +2445,21 @@
         renderizarTodoRO(false);
       });
 
-      document.addEventListener("DOMContentLoaded", async function () {
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible" && window.__SMK_APR_ACTOR__) {
+          sincronizarTiempoRealRO(true);
+        }
+      });
+      window.addEventListener("beforeunload", limpiarRecursosTiempoReal);
+      window.addEventListener("pagehide", limpiarRecursosTiempoReal);
+
+      async function iniciarConsolaRO() {
+        const actor = await window.__SMK_APR_GUARD_PROMISE__;
+        if (!actor) return;
+
         const rutInput = document.getElementById("inTrabajadorRut");
-        if (rutInput) {
+        if (rutInput && !rutInput.dataset.rutBound) {
+          rutInput.dataset.rutBound = "1";
           rutInput.addEventListener("input", function (e) {
             const formateado = formatearRutChileno(e.target.value);
             e.target.value = formateado;
@@ -2348,8 +2468,12 @@
           });
         }
 
-        suscribirRealtimeSupabaseRO();
-        setInterval(function () { sincronizarTiempoRealRO(false); }, 3000);
+        await suscribirRealtimeSupabaseRO();
+        if (!timerPolling) {
+          timerPolling = setInterval(function () {
+            if (window.__SMK_APR_ACTOR__) sincronizarTiempoRealRO(false);
+          }, 3000);
+        }
 
         renderizarTodoRO(true);
         await sincronizarTiempoRealRO(true);
@@ -2360,7 +2484,13 @@
           cupos_disponibles: Math.max(0, (empresaDataRO.cuposTotal || 0) - obtenerNominaEmpresaRO().length),
           cargos_comprados: empresaDataRO.comprados || []
         }, true);
-      });
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", iniciarConsolaRO);
+      } else {
+        iniciarConsolaRO();
+      }
     })();
   </script>
 </body>

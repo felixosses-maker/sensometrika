@@ -1,13 +1,103 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" class="smk-auth-pending">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SENSOMETRIKA | Consola Empresa Psicosensométrica</title>
+  <style id="smk-auth-cloak">
+    html.smk-auth-pending body { visibility: hidden; }
+  </style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../guardia-acceso.js"></script>
   <script src="../supabase-telemetry.js" defer></script>
   <script src="psico-sync-core.js"></script>
+  <script>
+    (function () {
+      const STORAGE_APR_SESION_KEY = 'smk_apr_sesion_verificada';
+      const CONSOLA_CODIGO = 'PSICO';
+
+      function leerSesionGuardada() {
+        try {
+          const parsed = JSON.parse(sessionStorage.getItem(STORAGE_APR_SESION_KEY) || 'null');
+          if (!parsed || !parsed.sessionToken) return null;
+          if (parsed.expiraEn && new Date(parsed.expiraEn) <= new Date()) {
+            sessionStorage.removeItem(STORAGE_APR_SESION_KEY);
+            return null;
+          }
+          return parsed;
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      function redirigirPortalPsico() {
+        try { sessionStorage.removeItem(STORAGE_APR_SESION_KEY); } catch (_e) {}
+        window.location.replace('/?tab=psico');
+      }
+
+      window.SMK_EXIGIR_SESION_APR = async function exigirSesionConsolaAPR(consolaCodigo = CONSOLA_CODIGO) {
+        const qs = new URLSearchParams(window.location.search);
+        const tokenUrl = String(qs.get('auth_token') || '').trim();
+        const sesionLocal = leerSesionGuardada();
+        const token = tokenUrl || (sesionLocal && sesionLocal.sessionToken) || '';
+
+        if (!token) {
+          redirigirPortalPsico();
+          return null;
+        }
+
+        try {
+          const resp = await fetch('/api/consola-sesion-validar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token,
+              consola: String(consolaCodigo || CONSOLA_CODIGO).toUpperCase().trim()
+            })
+          });
+
+          if (!resp.ok) {
+            redirigirPortalPsico();
+            return null;
+          }
+
+          const data = await resp.json().catch(() => ({}));
+          if (!data || !data.valid) {
+            redirigirPortalPsico();
+            return null;
+          }
+
+          const actor = data.actor || {};
+          sessionStorage.setItem(
+            STORAGE_APR_SESION_KEY,
+            JSON.stringify({
+              sessionToken: token,
+              expiraEn: actor.expiraEn || (sesionLocal && sesionLocal.expiraEn) || '',
+              rutNorm: actor.rutEmpresaNorm || (sesionLocal && sesionLocal.rutNorm) || '',
+              rutDisplay: (sesionLocal && sesionLocal.rutDisplay) || '',
+              actor,
+              compras: (sesionLocal && sesionLocal.compras) || []
+            })
+          );
+
+          if (tokenUrl) {
+            qs.delete('auth_token');
+            const cleanUrl = window.location.pathname + (qs.toString() ? `?${qs.toString()}` : '');
+            window.history.replaceState({}, '', cleanUrl);
+          }
+
+          window.__SMK_APR_ACTOR__ = actor;
+          document.documentElement.classList.remove('smk-auth-pending');
+          return actor;
+        } catch (_err) {
+          redirigirPortalPsico();
+          return null;
+        }
+      };
+
+      window.__SMK_APR_GUARD_PROMISE__ = window.SMK_EXIGIR_SESION_APR(CONSOLA_CODIGO);
+    })();
+  </script>
   <style>
     :root {
       --bg-principal: #040810;
@@ -2940,12 +3030,15 @@
 
       window.addEventListener("smk:psico:sync", function () { sincronizarTiempoRealPsico(true); });
       document.addEventListener("visibilitychange", function () {
-        if (document.visibilityState === "visible") sincronizarTiempoRealPsico(true);
+        if (document.visibilityState === "visible" && window.__SMK_APR_ACTOR__) sincronizarTiempoRealPsico(true);
       });
       window.addEventListener("beforeunload", limpiarRecursosTiempoReal);
       window.addEventListener("pagehide", limpiarRecursosTiempoReal);
 
       async function iniciarConsolaPsico() {
+        const actor = await window.__SMK_APR_GUARD_PROMISE__;
+        if (!actor) return;
+
         const rutInput = document.getElementById("inTrabajadorRut");
         if (rutInput && !rutInput.dataset.rutBound) {
           rutInput.dataset.rutBound = "1";
@@ -2964,7 +3057,9 @@
         renderizarTodoPsico(true);
         await suscribirRealtimeSupabasePsico();
         if (!timerPolling) {
-          timerPolling = setInterval(function () { sincronizarTiempoRealPsico(false); }, 6000);
+          timerPolling = setInterval(function () {
+            if (window.__SMK_APR_ACTOR__) sincronizarTiempoRealPsico(false);
+          }, 6000);
         }
         await sincronizarTiempoRealPsico(true);
 
