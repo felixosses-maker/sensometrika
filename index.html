@@ -671,6 +671,36 @@
       width: fit-content;
     }
 
+    .hab-lista {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .hab-item {
+      border: 1px solid var(--border-color);
+      background: #050a14;
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .hab-item-title {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+
+    .hab-item-meta {
+      font-size: 0.68rem;
+      color: var(--text-muted);
+      line-height: 1.35;
+    }
+
     .pie-contacto {
       width: 100%;
       text-align: center;
@@ -953,6 +983,8 @@
       <button type="button" onclick="ejecutarReingresoAPR()" class="btn-action btn-b2b">
         Ingresar a mi Consola APR →
       </button>
+
+      <div id="resultadoHabilitacionesEmpresa" class="hab-lista"></div>
     </div>
   </div>
 
@@ -960,6 +992,15 @@
     const STORAGE_EMPRESA_KEY = 'sensometrika_datos_empresa';
     const STORAGE_B2B_ACTIVA_KEY = 'smk_b2b_empresa_activa';
     const STORAGE_PSICO_CONSOLA_KEY = 'smk_psico_consola_empresa';
+
+    const DEFAULT_SUPABASE_URL = 'https://kytuewhkhshrjddzoknv.supabase.co';
+    const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k';
+
+    const HAB_RUTAS_POR_TIPO = {
+      SENSOMETRICA: 'planes_b2b/consola_empresa_b2b.html',
+      PSICOSENSOMETRICA: 'psico_sensometrico/index.html',
+      RIESGO_OPERACIONAL: 'riesgo_operacional/index.html'
+    };
 
     let destinoB2BPendiente = null;
 
@@ -971,8 +1012,12 @@
       return `${cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}-${dv}`;
     }
 
+    function normalizarRutSupa(rut) {
+      return String(rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+    }
+
     function validarRutChileno(rutStr) {
-      const limpio = String(rutStr || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+      const limpio = normalizarRutSupa(rutStr);
       if (limpio.length < 2) return false;
       const cuerpo = limpio.slice(0, -1);
       const dv = limpio.slice(-1);
@@ -995,6 +1040,44 @@
       } catch (_e) {
         return fallback;
       }
+    }
+
+    function obtenerClienteSupabasePortal() {
+      if (window.__smkPortalSbClient) return window.__smkPortalSbClient;
+      if (window.__smkSupabaseSingleton) {
+        window.__smkPortalSbClient = window.__smkSupabaseSingleton;
+        return window.__smkPortalSbClient;
+      }
+      const tel = window.SmkSupabaseTelemetry;
+      if (tel && tel.client) {
+        window.__smkPortalSbClient = tel.client;
+        return window.__smkPortalSbClient;
+      }
+      const url = (window.SUPABASE_URL || tel?.url || DEFAULT_SUPABASE_URL).trim();
+      const key = (window.SUPABASE_ANON_KEY || tel?.anonKey || DEFAULT_SUPABASE_ANON_KEY).trim();
+      if (window.supabase && typeof window.supabase.createClient === 'function' && url && key) {
+        window.__smkPortalSbClient = window.supabase.createClient(url, key, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'smk_portal_auth_v1' }
+        });
+        window.__smkSupabaseSingleton = window.__smkPortalSbClient;
+        return window.__smkPortalSbClient;
+      }
+      return null;
+    }
+
+    async function consultarHabilitacionesEmpresaSupabase(rutEmpresa) {
+      const client = obtenerClienteSupabasePortal();
+      const rutNorm = normalizarRutSupa(rutEmpresa);
+      if (!client || !rutNorm) return { filas: [], error: null, sinCliente: !client };
+
+      const { data, error } = await client
+        .from('habilitaciones_evaluaciones')
+        .select('id, rut_empresa_normalizado, rut_empresa_display, rut_normalizado, rut_display, nombre, empresa, codigo_compra, tipo_evaluacion, estado, session_id, created_at')
+        .eq('rut_empresa_normalizado', rutNorm)
+        .in('estado', ['DISPONIBLE', 'EN_CURSO'])
+        .order('created_at', { ascending: false });
+
+      return { filas: data || [], error, sinCliente: false };
     }
 
     function leerEmpresaGuardada() {
@@ -1030,7 +1113,7 @@
     function guardarEmpresaUnificada(datos) {
       const anterior = parseJsonSafe(localStorage.getItem(STORAGE_EMPRESA_KEY), {});
       const rutFormateado = formatearRutChileno(datos.rutEmpresa);
-      const codigoFinal = String(datos.codigo || anterior.codigo || `SMK-${rutFormateado.replace(/[^0-9Kk]/g, '').slice(0, 6) || 'EMP'}`).trim().toUpperCase();
+      const codigoFinal = String(datos.codigo || anterior.codigo || `SMK-${normalizarRutSupa(rutFormateado).slice(0, 6) || 'EMP'}`).trim().toUpperCase();
 
       const perfil = {
         empresa: datos.empresa.trim(),
@@ -1104,22 +1187,22 @@
     }
 
     function enviarTelemetriaPortal(moduleCode, metrics = {}) {
-      if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
-        let empresaCtx = "PORTAL_OFICIAL";
+      if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
+        let empresaCtx = 'PORTAL_OFICIAL';
         try {
-          const emp = JSON.parse(localStorage.getItem(STORAGE_EMPRESA_KEY) || "{}");
+          const emp = JSON.parse(localStorage.getItem(STORAGE_EMPRESA_KEY) || '{}');
           if (emp && emp.empresa) empresaCtx = emp.empresa;
         } catch (_e) {}
 
-        window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+        window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
           company_id: empresaCtx,
-          evaluator_id: "PORTAL_INDEX",
-          evaluated_rut: "PORTAL",
-          evaluated_name: "Visitante Portal",
+          evaluator_id: 'PORTAL_INDEX',
+          evaluated_rut: 'PORTAL',
+          evaluated_name: 'Visitante Portal',
           module_code: moduleCode,
-          modality_code: metrics.mode || "PORTAL_INDEX",
+          modality_code: metrics.mode || 'PORTAL_INDEX',
           metrics,
-          integrity_hash: "SHA256_PORTAL_INDEX_OK",
+          integrity_hash: 'SHA256_PORTAL_INDEX_OK',
           is_valid_test: true
         });
       }
@@ -1316,7 +1399,7 @@
         if (perfilSubnoteText) {
           perfilSubnoteText.textContent = 'Sensométricas, Psicosensométrica, Riesgo Operacional y Soluciones a Medida.';
         }
-        enviarTelemetriaPortal("PORTAL_PERFIL_B2B", { mode: "b2b", session_id: sessionId || null });
+        enviarTelemetriaPortal('PORTAL_PERFIL_B2B', { mode: 'b2b', session_id: sessionId || null });
       } else {
         localStorage.setItem('sensometrika_b2c_mode', 'true');
         localStorage.removeItem('sensometrika_b2b_token');
@@ -1330,27 +1413,74 @@
         if (perfilSubnoteText) {
           perfilSubnoteText.textContent = 'Reactímetro, Palancas, Punteo, Visión y Audición según pase, con demo, simulación oficial e informe.';
         }
-        enviarTelemetriaPortal("PORTAL_PERFIL_B2C", { mode: "b2c", session_id: sessionId || null });
+        enviarTelemetriaPortal('PORTAL_PERFIL_B2C', { mode: 'b2c', session_id: sessionId || null });
       }
     }
 
     function abrirModalReingresoAPR() {
       ocultarAviso('avisoModalReingreso');
+      const resBox = document.getElementById('resultadoHabilitacionesEmpresa');
+      if (resBox) {
+        resBox.style.display = 'none';
+        resBox.innerHTML = '';
+      }
       const modal = document.getElementById('modalReingresoAPR');
       const input = document.getElementById('inputCodigoORutReingreso');
       const guardado = leerEmpresaGuardada();
-      if (guardado.codigo) input.value = guardado.codigo;
-      else if (guardado.rutEmpresa) input.value = guardado.rutEmpresa;
+      if (guardado.rutEmpresa) input.value = guardado.rutEmpresa;
+      else if (guardado.codigo) input.value = guardado.codigo;
       modal.style.display = 'flex';
       if (input) input.focus();
-      enviarTelemetriaPortal("PORTAL_MODAL_REINGRESO_APR", { mode: "b2b" });
+      enviarTelemetriaPortal('PORTAL_MODAL_REINGRESO_APR', { mode: 'b2b' });
     }
 
     function cerrarModalReingresoAPR() {
       document.getElementById('modalReingresoAPR').style.display = 'none';
     }
 
-    function ejecutarReingresoAPR() {
+    function renderizarHabilitacionesEnModal(filas, rutDisplay, codigoFallback) {
+      const cont = document.getElementById('resultadoHabilitacionesEmpresa');
+      if (!cont) return;
+
+      if (!filas.length) {
+        cont.style.display = 'none';
+        cont.innerHTML = '';
+        return;
+      }
+
+      const guardado = leerEmpresaGuardada();
+      cont.style.display = 'flex';
+      cont.innerHTML = filas.map((row) => {
+        const tipo = String(row.tipo_evaluacion || '').toUpperCase();
+        const baseHref = HAB_RUTAS_POR_TIPO[tipo] || 'planes_b2b/consola_empresa_b2b.html';
+        const params = new URLSearchParams({
+          mode: 'b2b',
+          from: 'supabase_habilitaciones',
+          empresa: row.empresa || guardado.empresa || 'EMPRESA',
+          rut: row.rut_display || guardado.rutEmpresa || rutDisplay,
+          rutEmpresa: row.rut_empresa_display || rutDisplay,
+          codigo: row.codigo_compra || codigoFallback || '',
+          orden: row.codigo_compra || codigoFallback || '',
+          tipo_evaluacion: tipo,
+          session: row.session_id || ''
+        });
+        const url = `${baseHref}?${params.toString()}`;
+
+        return `
+          <div class="hab-item">
+            <div style="text-align:left;">
+              <div class="hab-item-title">${tipo}</div>
+              <div class="hab-item-meta">
+                Compra: ${row.codigo_compra || '-'} · Estado: ${row.estado} · Sesión: ${row.session_id || '-'}
+              </div>
+            </div>
+            <button type="button" class="pillar-btn" onclick="navegarSeguro('${url}')">Abrir →</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function ejecutarReingresoAPR() {
       ocultarAviso('avisoModalReingreso');
       const valor = document.getElementById('inputCodigoORutReingreso').value.trim();
       if (!valor) {
@@ -1359,72 +1489,52 @@
       }
 
       localStorage.setItem('sensometrika_b2c_mode', 'false');
-
       const guardado = leerEmpresaGuardada();
-      const cleanInput = valor.replace(/[^0-9KkA-Za-z-]/g, '').toUpperCase();
-      const cleanRutGuardado = (guardado.rutEmpresa || '').replace(/[^0-9Kk]/g, '').toUpperCase();
-      const cleanRutInput = valor.replace(/[^0-9Kk]/g, '').toUpperCase();
-      const { sessionId, reeval } = obtenerParametrosContexto();
+      const rutFormateado = formatearRutChileno(valor);
+      const rutCandidato = validarRutChileno(rutFormateado) ? rutFormateado : guardado.rutEmpresa;
 
-      const paramsBase = {
+      if (rutCandidato) {
+        const { filas, error, sinCliente } = await consultarHabilitacionesEmpresaSupabase(rutCandidato);
+        if (error) {
+          mostrarAviso('avisoModalReingreso', 'Error Supabase', error.message || 'No se pudieron consultar las habilitaciones.');
+          return;
+        }
+        if (!sinCliente && filas.length > 0) {
+          renderizarHabilitacionesEnModal(filas, rutCandidato, valor);
+          enviarTelemetriaPortal('PORTAL_REINGRESO_APR_SUPABASE', {
+            mode: 'b2b',
+            rut_empresa: normalizarRutSupa(rutCandidato),
+            total_habilitaciones: filas.length
+          });
+          return;
+        }
+        if (!sinCliente && filas.length === 0) {
+          mostrarAviso(
+            'avisoModalReingreso',
+            'Sin evaluaciones activas',
+            `No se encontraron filas DISPONIBLE/EN_CURSO en habilitaciones_evaluaciones para ${rutCandidato}.`
+          );
+          return;
+        }
+      }
+
+      const cleanInput = valor.replace(/[^0-9KkA-Za-z-]/g, '').toUpperCase();
+      const { sessionId, reeval } = obtenerParametrosContexto();
+      const params = new URLSearchParams({
         apr: guardado.apr || 'ENCARGADO APR',
         correo: guardado.correo || '',
         correo_apr: guardado.correo || '',
         plan: guardado.plan || 'BASICO',
-        mode: 'b2b'
-      };
-      if (sessionId) paramsBase.session = sessionId;
-      if (reeval) paramsBase.reeval = reeval;
-
-      if (
-        (guardado.codigo && guardado.codigo.toUpperCase() === cleanInput) ||
-        (cleanRutGuardado && cleanRutGuardado === cleanRutInput)
-      ) {
-        const empresaFinal = guardado.empresa || 'EMPRESA';
-        const rutFinal = guardado.rutEmpresa || formatearRutChileno(valor);
-        const codigoFinal = guardado.codigo || cleanInput;
-        const cuposFinal = guardado.cupos || 10;
-        const params = new URLSearchParams({
-          ...paramsBase,
-          empresa: empresaFinal,
-          rut: rutFinal,
-          rutEmpresa: rutFinal,
-          cupos: cuposFinal,
-          codigo: codigoFinal,
-          orden: codigoFinal
-        });
-        enviarTelemetriaPortal("PORTAL_REINGRESO_APR", {
-          mode: "b2b",
-          empresa: empresaFinal,
-          rut_empresa: rutFinal,
-          codigo: codigoFinal,
-          coincidencia_local: true
-        });
-        navegarSeguro(`planes_b2b/consola_empresa_b2b.html?${params.toString()}`);
-        return;
-      }
-
-      const esCodigo = cleanInput.startsWith('SENSE-') || cleanInput.startsWith('SMK-');
-      const empresaFallback = guardado.empresa || 'EMPRESA ACREDITADA';
-      const rutFallback = esCodigo ? (guardado.rutEmpresa || '75.151.701-3') : formatearRutChileno(valor);
-      const codigoFallback = esCodigo ? cleanInput : (guardado.codigo || 'SENSE-B2B-ACCESO');
-      const cuposFallback = guardado.cupos || 10;
-      const params = new URLSearchParams({
-        ...paramsBase,
-        empresa: empresaFallback,
-        rut: rutFallback,
-        rutEmpresa: rutFallback,
-        cupos: cuposFallback,
-        codigo: codigoFallback,
-        orden: codigoFallback
+        mode: 'b2b',
+        empresa: guardado.empresa || 'EMPRESA ACREDITADA',
+        rut: rutCandidato || '75.151.701-3',
+        rutEmpresa: rutCandidato || '75.151.701-3',
+        cupos: guardado.cupos || 10,
+        codigo: cleanInput || guardado.codigo || 'SENSE-B2B-ACCESO',
+        orden: cleanInput || guardado.codigo || 'SENSE-B2B-ACCESO'
       });
-      enviarTelemetriaPortal("PORTAL_REINGRESO_APR", {
-        mode: "b2b",
-        empresa: empresaFallback,
-        rut_empresa: rutFallback,
-        codigo: codigoFallback,
-        coincidencia_local: false
-      });
+      if (sessionId) params.set('session', sessionId);
+      if (reeval) params.set('reeval', reeval);
       navegarSeguro(`planes_b2b/consola_empresa_b2b.html?${params.toString()}`);
     }
 
@@ -1450,8 +1560,8 @@
           localStorage.setItem('sensometrika_b2c_mode', 'true');
           localStorage.setItem('sensometrika_plan_b2c', planSeleccionado);
           localStorage.removeItem('sensometrika_b2b_token');
-          enviarTelemetriaPortal("PORTAL_SELECCION_PLAN_B2C", {
-            mode: "b2c",
+          enviarTelemetriaPortal('PORTAL_SELECCION_PLAN_B2C', {
+            mode: 'b2c',
             plan_b2c: planSeleccionado
           });
           navegarSeguro(construirUrlConContexto(link.getAttribute('href'), 'b2c', null));
@@ -1464,8 +1574,8 @@
           const hrefDestino = link.getAttribute('href') || '';
           const etiqueta = link.getAttribute('data-b2b-label') || 'Bloque B2B';
           localStorage.setItem('sensometrika_b2c_mode', 'false');
-          enviarTelemetriaPortal("PORTAL_ACCESO_LINEA_B2B", {
-            mode: "b2b",
+          enviarTelemetriaPortal('PORTAL_ACCESO_LINEA_B2B', {
+            mode: 'b2b',
             destino: hrefDestino
           });
           abrirGateEmpresaB2B(hrefDestino, etiqueta);
