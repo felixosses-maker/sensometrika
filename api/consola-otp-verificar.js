@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const { createClient } = require('@supabase/supabase-js');
 
 function normRut(v = '') {
   return String(v).toUpperCase().replace(/[^0-9K]/g, '');
@@ -9,6 +8,28 @@ function normEmail(v = '') {
 }
 function sha256(text) {
   return crypto.createHash('sha256').update(String(text)).digest('hex');
+}
+
+async function sbRest(baseUrl, serviceKey, path, { method = 'GET', body = null, prefer = null } = {}) {
+  const url = `${baseUrl.replace(/\/+$/, '')}/rest/v1/${path}`;
+  const headers = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Type': 'application/json'
+  };
+  if (prefer) headers.Prefer = prefer;
+
+  const resp = await fetch(url, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const text = await resp.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch (_) {}
+  return { ok: resp.ok, status: resp.status, data: json, raw: text };
 }
 
 module.exports = async (req, res) => {
@@ -26,10 +47,6 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
-
     const body = req.body || {};
     const rutNorm = normRut(body.rutEmpresa || body.rut);
     const emailNorm = normEmail(body.email || body.correo);
@@ -41,56 +58,56 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'Datos inválidos. Ingresa el código de 6 dígitos.' });
     }
 
-    const { data: desafio } = await supabase
-      .from('empresa_otp_desafios')
-      .select('*')
-      .eq('rut_empresa_norm', rutNorm)
-      .eq('email_norm', emailNorm)
-      .is('consumido_en', null)
-      .order('creado_en', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const qDesafio = `empresa_otp_desafios?select=*&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}&email_norm=eq.${encodeURIComponent(emailNorm)}&consumido_en=is.null&order=creado_en.desc&limit=1`;
+    const desafioResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qDesafio);
+    const desafio = Array.isArray(desafioResp.data) ? desafioResp.data[0] : null;
 
     if (!desafio || new Date(desafio.expira_en) < new Date() || desafio.intentos >= desafio.max_intentos) {
-      await supabase.from('empresa_auditoria_acceso').insert({
-        rut_empresa_norm: rutNorm,
-        email_actor: emailNorm,
-        evento: 'OTP_FALLIDO',
-        detalle: { motivo: !desafio ? 'sin_desafio' : 'expirado_o_bloqueado' },
-        ip_origen: ip
+      await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
+        method: 'POST',
+        prefer: 'return=minimal',
+        body: {
+          rut_empresa_norm: rutNorm,
+          email_actor: emailNorm,
+          evento: 'OTP_FALLIDO',
+          detalle: { motivo: !desafio ? 'sin_desafio' : 'expirado_o_bloqueado' },
+          ip_origen: ip
+        }
       });
       return res.status(401).json({ error: 'Código inválido o expirado. Solicita uno nuevo.' });
     }
 
     const esperadoHash = sha256(`${rutNorm}:${emailNorm}:${codigo}`);
     if (esperadoHash !== desafio.codigo_hash) {
-      await supabase
-        .from('empresa_otp_desafios')
-        .update({ intentos: desafio.intentos + 1 })
-        .eq('id', desafio.id);
+      await sbRest(SUPABASE_URL, SUPABASE_KEY, `empresa_otp_desafios?id=eq.${encodeURIComponent(desafio.id)}`, {
+        method: 'PATCH',
+        prefer: 'return=minimal',
+        body: { intentos: Number(desafio.intentos || 0) + 1 }
+      });
 
-      await supabase.from('empresa_auditoria_acceso').insert({
-        rut_empresa_norm: rutNorm,
-        email_actor: emailNorm,
-        evento: 'OTP_FALLIDO',
-        detalle: { motivo: 'codigo_incorrecto', intento: desafio.intentos + 1 },
-        ip_origen: ip
+      await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
+        method: 'POST',
+        prefer: 'return=minimal',
+        body: {
+          rut_empresa_norm: rutNorm,
+          email_actor: emailNorm,
+          evento: 'OTP_FALLIDO',
+          detalle: { motivo: 'codigo_incorrecto', intento: Number(desafio.intentos || 0) + 1 },
+          ip_origen: ip
+        }
       });
       return res.status(401).json({ error: 'Código incorrecto.' });
     }
 
-    await supabase
-      .from('empresa_otp_desafios')
-      .update({ consumido_en: new Date().toISOString() })
-      .eq('id', desafio.id);
+    await sbRest(SUPABASE_URL, SUPABASE_KEY, `empresa_otp_desafios?id=eq.${encodeURIComponent(desafio.id)}`, {
+      method: 'PATCH',
+      prefer: 'return=minimal',
+      body: { consumido_en: new Date().toISOString() }
+    });
 
-    const { data: acceso } = await supabase
-      .from('empresa_accesos')
-      .select('rol, consolas_permitidas, nombre_usuario')
-      .eq('rut_empresa_norm', rutNorm)
-      .eq('email_norm', emailNorm)
-      .eq('estado', 'ACTIVO')
-      .maybeSingle();
+    const qAcceso = `empresa_accesos?select=rol,consolas_permitidas,nombre_usuario&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}&email_norm=eq.${encodeURIComponent(emailNorm)}&estado=eq.ACTIVO&limit=1`;
+    const accesoResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qAcceso);
+    const acceso = Array.isArray(accesoResp.data) ? accesoResp.data[0] : null;
 
     if (!acceso) {
       return res.status(403).json({ error: 'Acceso revocado o no autorizado.' });
@@ -100,30 +117,36 @@ module.exports = async (req, res) => {
     const tokenHash = sha256(sessionToken);
     const expiraEn = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
 
-    await supabase.from('empresa_sesiones_consola').insert({
-      token_hash: tokenHash,
-      rut_empresa_norm: rutNorm,
-      email_norm: emailNorm,
-      rol: acceso.rol,
-      consolas_permitidas: acceso.consolas_permitidas,
-      expira_en: expiraEn,
-      ip_origen: ip,
-      user_agent: ua
+    await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_sesiones_consola', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      body: {
+        token_hash: tokenHash,
+        rut_empresa_norm: rutNorm,
+        email_norm: emailNorm,
+        rol: acceso.rol,
+        consolas_permitidas: acceso.consolas_permitidas,
+        expira_en: expiraEn,
+        ip_origen: ip,
+        user_agent: ua
+      }
     });
 
-    await supabase.from('empresa_auditoria_acceso').insert({
-      rut_empresa_norm: rutNorm,
-      email_actor: emailNorm,
-      evento: 'LOGIN_OK',
-      detalle: { rol: acceso.rol, consolas: acceso.consolas_permitidas },
-      ip_origen: ip
+    await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      body: {
+        rut_empresa_norm: rutNorm,
+        email_actor: emailNorm,
+        evento: 'LOGIN_OK',
+        detalle: { rol: acceso.rol, consolas: acceso.consolas_permitidas },
+        ip_origen: ip
+      }
     });
 
-    const { data: compras } = await supabase
-      .from('habilitaciones_evaluaciones')
-      .select('id, empresa, codigo_compra, tipo_evaluacion, estado, session_id, created_at')
-      .eq('rut_empresa_normalizado', rutNorm)
-      .order('created_at', { ascending: false });
+    const qCompras = `habilitaciones_evaluaciones?select=id,empresa,codigo_compra,tipo_evaluacion,estado,session_id,created_at&rut_empresa_normalizado=eq.${encodeURIComponent(rutNorm)}&order=created_at.desc`;
+    const comprasResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qCompras);
+    const compras = Array.isArray(comprasResp.data) ? comprasResp.data : [];
 
     return res.status(200).json({
       success: true,
@@ -135,7 +158,7 @@ module.exports = async (req, res) => {
         rol: acceso.rol,
         consolasPermitidas: acceso.consolas_permitidas
       },
-      compras: compras || []
+      compras
     });
   } catch (err) {
     console.error('[otp-verificar] excepción:', err);

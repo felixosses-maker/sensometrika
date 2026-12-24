@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const { createClient } = require('@supabase/supabase-js');
 
 function normRut(v = '') {
   return String(v).toUpperCase().replace(/[^0-9K]/g, '');
@@ -9,6 +8,28 @@ function normEmail(v = '') {
 }
 function sha256(text) {
   return crypto.createHash('sha256').update(String(text)).digest('hex');
+}
+
+async function sbRest(baseUrl, serviceKey, path, { method = 'GET', body = null, prefer = null } = {}) {
+  const url = `${baseUrl.replace(/\/+$/, '')}/rest/v1/${path}`;
+  const headers = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Type': 'application/json'
+  };
+  if (prefer) headers.Prefer = prefer;
+
+  const resp = await fetch(url, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const text = await resp.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch (_) {}
+  return { ok: resp.ok, status: resp.status, data: json, raw: text };
 }
 
 module.exports = async (req, res) => {
@@ -27,10 +48,6 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
-
     const body = req.body || {};
     const rutNorm = normRut(body.rutEmpresa || body.rut);
     const emailNorm = normEmail(body.email || body.correo);
@@ -40,25 +57,25 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'Ingresa RUT empresa y correo autorizado.' });
     }
 
-    const { data: acceso, error: errAcceso } = await supabase
-      .from('empresa_accesos')
-      .select('id, nombre_usuario, rol, estado, expira_en')
-      .eq('rut_empresa_norm', rutNorm)
-      .eq('email_norm', emailNorm)
-      .eq('estado', 'ACTIVO')
-      .maybeSingle();
-
-    if (errAcceso) {
-      console.error('[otp-solicitar] error empresa_accesos:', errAcceso);
+    const q = `empresa_accesos?select=id,nombre_usuario,rol,estado,expira_en&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}&email_norm=eq.${encodeURIComponent(emailNorm)}&estado=eq.ACTIVO&limit=1`;
+    const accesoResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, q);
+    if (!accesoResp.ok) {
+      console.error('[otp-solicitar] sb acceso error:', accesoResp.status, accesoResp.raw);
       return res.status(500).json({ error: 'Error consultando permisos de empresa.' });
     }
 
-    await supabase.from('empresa_auditoria_acceso').insert({
-      rut_empresa_norm: rutNorm,
-      email_actor: emailNorm,
-      evento: 'OTP_SOLICITADO',
-      detalle: { autorizado: Boolean(acceso) },
-      ip_origen: ip
+    const acceso = Array.isArray(accesoResp.data) ? accesoResp.data[0] : null;
+
+    await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_auditoria_acceso', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      body: {
+        rut_empresa_norm: rutNorm,
+        email_actor: emailNorm,
+        evento: 'OTP_SOLICITADO',
+        detalle: { autorizado: Boolean(acceso) },
+        ip_origen: ip
+      }
     });
 
     if (!acceso || (acceso.expira_en && new Date(acceso.expira_en) < new Date())) {
@@ -72,16 +89,20 @@ module.exports = async (req, res) => {
     const codigoHash = sha256(`${rutNorm}:${emailNorm}:${otp}`);
     const expiraEn = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
-    const { error: errOtp } = await supabase.from('empresa_otp_desafios').insert({
-      rut_empresa_norm: rutNorm,
-      email_norm: emailNorm,
-      codigo_hash: codigoHash,
-      expira_en: expiraEn,
-      ip_origen: ip
+    const insOtp = await sbRest(SUPABASE_URL, SUPABASE_KEY, 'empresa_otp_desafios', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      body: {
+        rut_empresa_norm: rutNorm,
+        email_norm: emailNorm,
+        codigo_hash: codigoHash,
+        expira_en: expiraEn,
+        ip_origen: ip
+      }
     });
 
-    if (errOtp) {
-      console.error('[otp-solicitar] error insert otp:', errOtp);
+    if (!insOtp.ok) {
+      console.error('[otp-solicitar] sb otp error:', insOtp.status, insOtp.raw);
       return res.status(500).json({ error: 'No se pudo registrar el código OTP.' });
     }
 
@@ -110,7 +131,7 @@ module.exports = async (req, res) => {
 
       if (!resendResp.ok) {
         const errTxt = await resendResp.text();
-        console.error('[otp-solicitar] error Resend:', resendResp.status, errTxt);
+        console.error('[otp-solicitar] Resend error:', resendResp.status, errTxt);
         return res.status(502).json({ error: 'No se pudo despachar el correo OTP.' });
       }
     }
