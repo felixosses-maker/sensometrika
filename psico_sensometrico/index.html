@@ -761,10 +761,67 @@
     const STORAGE_KEY_CUPOS = 'smk_psico_cupos_seleccionados';
     const VALOR_UNITARIO_NETO = 21990;
     const MINIMO_BOLSA = 10;
+
+    const DEFAULT_SUPABASE_URL = 'https://kytuewhkhshrjddzoknv.supabase.co';
+    const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k';
+
     let tipoDocumentoSII = 'FACTURA';
     let indiceRutaLogo = 0;
     let envioOrdenEnCurso = false;
     const RUTAS_LOGO = ['./sensometrika.jpg', '../sensometrika.jpg', '../../sensometrika.jpg'];
+
+    function normalizarRutSupa(rut) {
+      return String(rut || '').replace(/[^0-9kK]/g, '').toUpperCase();
+    }
+
+    function obtenerClienteSupabasePsico() {
+      if (window.__smkPsicoSbClient) return window.__smkPsicoSbClient;
+      if (window.__smkSupabaseSingleton) {
+        window.__smkPsicoSbClient = window.__smkSupabaseSingleton;
+        return window.__smkPsicoSbClient;
+      }
+      const tel = window.SmkSupabaseTelemetry;
+      if (tel && tel.client) {
+        window.__smkPsicoSbClient = tel.client;
+        return window.__smkPsicoSbClient;
+      }
+      const url = (window.SUPABASE_URL || tel?.url || DEFAULT_SUPABASE_URL).trim();
+      const key = (window.SUPABASE_ANON_KEY || tel?.anonKey || DEFAULT_SUPABASE_ANON_KEY).trim();
+      if (window.supabase && typeof window.supabase.createClient === 'function' && url && key) {
+        window.__smkPsicoSbClient = window.supabase.createClient(url, key, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'smk_psico_auth_v1' }
+        });
+        window.__smkSupabaseSingleton = window.__smkPsicoSbClient;
+        return window.__smkPsicoSbClient;
+      }
+      return null;
+    }
+
+    async function registrarHabilitacionPsicoEnSupabase(ordenInfo, estado = 'DISPONIBLE') {
+      const client = obtenerClienteSupabasePsico();
+      const rutEmpNorm = normalizarRutSupa(ordenInfo.rutEmpresa);
+      if (!client || !rutEmpNorm) return false;
+
+      const cupos = ordenInfo.totalEvaluaciones || ordenInfo.cupos || MINIMO_BOLSA;
+      const fila = {
+        rut_empresa_normalizado: rutEmpNorm,
+        rut_empresa_display: ordenInfo.rutEmpresa,
+        rut_normalizado: rutEmpNorm,
+        rut_display: ordenInfo.rutEmpresa,
+        nombre: `${ordenInfo.encargadoApr || 'APR'} (${ordenInfo.cargoPrincipal || 'Perfil Cargo'} · ${cupos} eval.)`,
+        empresa: ordenInfo.razonSocial,
+        codigo_compra: ordenInfo.codigoEmpresa,
+        tipo_evaluacion: 'PSICOSENSOMETRICA',
+        estado,
+        session_id: ordenInfo.sessionId || null
+      };
+
+      const { error } = await client
+        .from('habilitaciones_evaluaciones')
+        .upsert([fila], { onConflict: 'rut_normalizado,codigo_compra,tipo_evaluacion' });
+
+      return !error;
+    }
 
     function generarSessionIdUnica() {
       const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
@@ -1193,6 +1250,8 @@
         redirectPostPago: construirRutaRelativaConsola(ordenPendiente)
       }));
 
+      await registrarHabilitacionPsicoEnSupabase(ordenPendiente, 'DISPONIBLE');
+
       if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
         await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
           company_id: ordenPendiente.razonSocial || 'B2B_PSICO',
@@ -1272,6 +1331,7 @@
       if (validadoQuery && ordenPendiente && sesionCoincide) {
         ordenPendiente.validado = true;
         localStorage.setItem('smk_psico_orden_pendiente', JSON.stringify(ordenPendiente));
+        registrarHabilitacionPsicoEnSupabase(ordenPendiente, 'DISPONIBLE');
         activarConsolaTrasValidacion(ordenPendiente, true);
       } else if (habilitadaSesion && ordenPendiente && ordenPendiente.validado && sesionCoincide) {
         activarConsolaTrasValidacion(ordenPendiente, false);
@@ -1400,6 +1460,13 @@
         tributacion: datosTributarios
       }));
 
+      const btn = document.getElementById('btnContinuarPago');
+      envioOrdenEnCurso = true;
+      btn.disabled = true;
+      btn.textContent = '⏳ ENVIANDO A MERCADO PAGO...';
+
+      await registrarHabilitacionPsicoEnSupabase(ordenPendiente, 'DISPONIBLE');
+
       if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
         await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
           company_id: razonSocial,
@@ -1475,11 +1542,6 @@
         correo: correoDte,
         codigoEmpresa
       }));
-
-      const btn = document.getElementById('btnContinuarPago');
-      envioOrdenEnCurso = true;
-      btn.disabled = true;
-      btn.textContent = '⏳ ENVIANDO A MERCADO PAGO...';
 
       let checkoutUrl = '';
 

@@ -765,7 +765,64 @@
     const ENDPOINT_CORREO = '/api/enviar-correo';
     const TARIFA_BASE_NETO = 24990;
     const MINIMO_BOLSA = 10;
+
+    const DEFAULT_SUPABASE_URL = 'https://kytuewhkhshrjddzoknv.supabase.co';
+    const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k';
+
     let tipoDocumentoRO = 'FACTURA';
+
+    function normalizarRutSupa(rut) {
+      return String(rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+    }
+
+    function obtenerClienteSupabaseRO() {
+      if (window.__smkRoSbClient) return window.__smkRoSbClient;
+      if (window.__smkSupabaseSingleton) {
+        window.__smkRoSbClient = window.__smkSupabaseSingleton;
+        return window.__smkRoSbClient;
+      }
+      const tel = window.SmkSupabaseTelemetry;
+      if (tel && tel.client) {
+        window.__smkRoSbClient = tel.client;
+        return window.__smkRoSbClient;
+      }
+      const url = (window.SUPABASE_URL || tel?.url || DEFAULT_SUPABASE_URL).trim();
+      const key = (window.SUPABASE_ANON_KEY || tel?.anonKey || DEFAULT_SUPABASE_ANON_KEY).trim();
+      if (window.supabase && typeof window.supabase.createClient === 'function' && url && key) {
+        window.__smkRoSbClient = window.supabase.createClient(url, key, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'smk_ro_auth_v1' }
+        });
+        window.__smkSupabaseSingleton = window.__smkRoSbClient;
+        return window.__smkRoSbClient;
+      }
+      return null;
+    }
+
+    async function registrarHabilitacionROEnSupabase(ordenInfo, estado = 'DISPONIBLE') {
+      const client = obtenerClienteSupabaseRO();
+      const rutEmpNorm = normalizarRutSupa(ordenInfo.rutEmpresa);
+      if (!client || !rutEmpNorm) return false;
+
+      const cupos = ordenInfo.cupos || MINIMO_BOLSA;
+      const fila = {
+        rut_empresa_normalizado: rutEmpNorm,
+        rut_empresa_display: ordenInfo.rutEmpresa,
+        rut_normalizado: rutEmpNorm,
+        rut_display: ordenInfo.rutEmpresa,
+        nombre: `${ordenInfo.encargado || 'APR'} (${ordenInfo.cargoPrincipal || 'Riesgo Operacional'} · ${cupos} eval.)`,
+        empresa: ordenInfo.empresa,
+        codigo_compra: ordenInfo.codigo,
+        tipo_evaluacion: 'RIESGO_OPERACIONAL',
+        estado,
+        session_id: ordenInfo.sessionId || null
+      };
+
+      const { error } = await client
+        .from('habilitaciones_evaluaciones')
+        .upsert([fila], { onConflict: 'rut_normalizado,codigo_compra,tipo_evaluacion' });
+
+      return !error;
+    }
 
     const CARGOS_RO = [
       {
@@ -1036,6 +1093,8 @@
       if (alcanceValidado.rutEmpresa) localStorage.setItem('smk_ro_rut_empresa', alcanceValidado.rutEmpresa);
       if (alcanceValidado.correo) localStorage.setItem('smk_ro_correo_encargado', alcanceValidado.correo);
 
+      await registrarHabilitacionROEnSupabase(alcanceValidado, 'DISPONIBLE');
+
       document.getElementById('bloqueSimulacionValidarRO').style.display = 'none';
       const urlDashboard = construirUrlDashboardRO(alcanceValidado);
       document.getElementById('txtEnlaceConsolaValidadaRO').value = urlDashboard;
@@ -1211,6 +1270,8 @@
         sessionId,
         tributacion: datosTributarios
       }));
+
+      await registrarHabilitacionROEnSupabase(ordenPendienteRO, 'DISPONIBLE');
 
       await enviarTelemetriaSupabase('RO_ORDEN_CREADA', {
         session_id: sessionId,

@@ -758,6 +758,9 @@
   <script>
     const ENDPOINT_MP = '/api/crear-orden-mp';
     const MINIMO_FOLIOS_B2B = 10;
+    const DEFAULT_SUPABASE_URL = 'https://kytuewhkhshrjddzoknv.supabase.co';
+    const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k';
+
     let cantidadBolsaB2B = MINIMO_FOLIOS_B2B;
     let tipoDocB2B = 'FACTURA';
     let indiceLogoB2B = 0;
@@ -824,6 +827,58 @@
     ];
 
     let planSeleccionadoId = PLANES_B2B[0].id;
+
+    function normalizarRutSupa(rut) {
+      return String(rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
+    }
+
+    function obtenerClienteSupabasePlanesB2B() {
+      if (window.__smkPlanesSbClient) return window.__smkPlanesSbClient;
+      if (window.__smkSupabaseSingleton) {
+        window.__smkPlanesSbClient = window.__smkSupabaseSingleton;
+        return window.__smkPlanesSbClient;
+      }
+      const tel = window.SmkSupabaseTelemetry;
+      if (tel && tel.client) {
+        window.__smkPlanesSbClient = tel.client;
+        return window.__smkPlanesSbClient;
+      }
+      const url = (window.SUPABASE_URL || tel?.url || DEFAULT_SUPABASE_URL).trim();
+      const key = (window.SUPABASE_ANON_KEY || tel?.anonKey || DEFAULT_SUPABASE_ANON_KEY).trim();
+      if (window.supabase && typeof window.supabase.createClient === 'function' && url && key) {
+        window.__smkPlanesSbClient = window.supabase.createClient(url, key, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'smk_planes_auth_v1' }
+        });
+        window.__smkSupabaseSingleton = window.__smkPlanesSbClient;
+        return window.__smkPlanesSbClient;
+      }
+      return null;
+    }
+
+    async function registrarHabilitacionSensometricaEnSupabase({ rutEmpresa, razonSocial, encargadoApr, codigoEmpresa, sessionId, cantidad }) {
+      const client = obtenerClienteSupabasePlanesB2B();
+      const rutEmpNorm = normalizarRutSupa(rutEmpresa);
+      if (!client || !rutEmpNorm) return false;
+
+      const fila = {
+        rut_empresa_normalizado: rutEmpNorm,
+        rut_empresa_display: rutEmpresa,
+        rut_normalizado: rutEmpNorm,
+        rut_display: rutEmpresa,
+        nombre: `${encargadoApr} (Bolsa ${cantidad} eval.)`,
+        empresa: razonSocial,
+        codigo_compra: codigoEmpresa,
+        tipo_evaluacion: 'SENSOMETRICA',
+        estado: 'DISPONIBLE',
+        session_id: sessionId || null
+      };
+
+      const { error } = await client
+        .from('habilitaciones_evaluaciones')
+        .upsert([fila], { onConflict: 'rut_normalizado,codigo_compra,tipo_evaluacion' });
+
+      return !error;
+    }
 
     function obtenerContextoUrl() {
       const qs = new URLSearchParams(window.location.search);
@@ -1193,6 +1248,19 @@
         tributacion: datosTributarios
       }));
 
+      const btn = document.getElementById('btnContinuarPlanesB2B');
+      btn.disabled = true;
+      btn.textContent = '⏳ PROCESANDO ORDEN Y FACTURACIÓN...';
+
+      await registrarHabilitacionSensometricaEnSupabase({
+        rutEmpresa,
+        razonSocial,
+        encargadoApr,
+        codigoEmpresa,
+        sessionId,
+        cantidad: cantidadBolsaB2B
+      });
+
       if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === 'function') {
         await window.SmkSupabaseTelemetry.registrarTelemetria('evaluaciones_pro_b2b', {
           company_id: razonSocial,
@@ -1254,10 +1322,6 @@
         session: sessionId,
         correo_apr: correoDte
       });
-
-      const btn = document.getElementById('btnContinuarPlanesB2B');
-      btn.disabled = true;
-      btn.textContent = '⏳ PROCESANDO ORDEN Y FACTURACIÓN...';
 
       try {
         const resp = await fetch(ENDPOINT_MP, {
