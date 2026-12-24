@@ -1,10 +1,5 @@
-import crypto from 'crypto';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE_KEY
-);
+const crypto = require('crypto');
+const { createClient } = require('@supabase/supabase-js');
 
 function normRut(v = '') {
   return String(v).toUpperCase().replace(/[^0-9K]/g, '');
@@ -16,14 +11,30 @@ function sha256(text) {
   return crypto.createHash('sha256').update(String(text)).digest('hex');
 }
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido' });
+module.exports = async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido.' });
+
+  const SUPABASE_URL = process.env.SUPABASE_URL;
+  const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    return res.status(500).json({ error: 'Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en el servidor.' });
+  }
 
   try {
-    const rutNorm = normRut(req.body?.rutEmpresa || req.body?.rut);
-    const emailNorm = normEmail(req.body?.email || req.body?.correo);
-    const codigo = String(req.body?.codigo || '').trim();
-    const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || null;
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+
+    const body = req.body || {};
+    const rutNorm = normRut(body.rutEmpresa || body.rut);
+    const emailNorm = normEmail(body.email || body.correo);
+    const codigo = String(body.codigo || '').trim();
+    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || null;
     const ua = String(req.headers['user-agent'] || '').slice(0, 300);
 
     if (!rutNorm || !emailNorm || !/^\d{6}$/.test(codigo)) {
@@ -68,13 +79,11 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Código incorrecto.' });
     }
 
-    // Marcar OTP consumido
     await supabase
       .from('empresa_otp_desafios')
       .update({ consumido_en: new Date().toISOString() })
       .eq('id', desafio.id);
 
-    // Confirmar membresía activa
     const { data: acceso } = await supabase
       .from('empresa_accesos')
       .select('rol, consolas_permitidas, nombre_usuario')
@@ -87,7 +96,6 @@ export default async function handler(req, res) {
       return res.status(403).json({ error: 'Acceso revocado o no autorizado.' });
     }
 
-    // Crear sesión de 12 horas
     const sessionToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = sha256(sessionToken);
     const expiraEn = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
@@ -111,7 +119,6 @@ export default async function handler(req, res) {
       ip_origen: ip
     });
 
-    // Ahora sí, devolver las compras/habilitaciones del RUT
     const { data: compras } = await supabase
       .from('habilitaciones_evaluaciones')
       .select('id, empresa, codigo_compra, tipo_evaluacion, estado, session_id, created_at')
@@ -131,6 +138,7 @@ export default async function handler(req, res) {
       compras: compras || []
     });
   } catch (err) {
+    console.error('[otp-verificar] excepción:', err);
     return res.status(500).json({ error: 'Error al verificar código.' });
   }
-}
+};
