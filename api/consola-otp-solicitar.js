@@ -3,9 +3,11 @@ const crypto = require('crypto');
 function normRut(v = '') {
   return String(v).toUpperCase().replace(/[^0-9K]/g, '');
 }
+
 function normEmail(v = '') {
   return String(v).trim().toLowerCase();
 }
+
 function sha256(text) {
   return crypto.createHash('sha256').update(String(text)).digest('hex');
 }
@@ -24,11 +26,13 @@ async function sbRest(baseUrl, serviceKey, path, { method = 'GET', body = null, 
     headers,
     body: body ? JSON.stringify(body) : undefined
   });
+
   const text = await resp.text();
   let json = null;
   try {
     json = text ? JSON.parse(text) : null;
   } catch (_) {}
+
   return { ok: resp.ok, status: resp.status, data: json, raw: text };
 }
 
@@ -36,15 +40,29 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido.' });
 
-  const SUPABASE_URL = process.env.SUPABASE_URL;
-  const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const RESEND_API_KEY = process.env.RESEND_API_KEY;
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Método no permitido.' });
+  }
+
+  const SUPABASE_URL =
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    '';
+  const SUPABASE_KEY =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    '';
+  const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 
   if (!SUPABASE_URL || !SUPABASE_KEY) {
-    return res.status(500).json({ error: 'Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en el servidor.' });
+    return res.status(500).json({
+      error: 'Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en el servidor.'
+    });
   }
 
   try {
@@ -57,11 +75,20 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'Ingresa RUT empresa y correo autorizado.' });
     }
 
-    const q = `empresa_accesos?select=id,nombre_usuario,rol,estado,expira_en&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}&email_norm=eq.${encodeURIComponent(emailNorm)}&estado=eq.ACTIVO&limit=1`;
-    const accesoResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, q);
+    const qAcceso =
+      `empresa_accesos?select=id,nombre_usuario,rol,estado,expira_en` +
+      `&rut_empresa_norm=eq.${encodeURIComponent(rutNorm)}` +
+      `&email_norm=eq.${encodeURIComponent(emailNorm)}` +
+      `&estado=eq.ACTIVO&limit=1`;
+
+    const accesoResp = await sbRest(SUPABASE_URL, SUPABASE_KEY, qAcceso);
     if (!accesoResp.ok) {
       console.error('[otp-solicitar] sb acceso error:', accesoResp.status, accesoResp.raw);
-      return res.status(500).json({ error: 'Error consultando permisos de empresa.' });
+      return res.status(500).json({
+        error: 'Error consultando permisos de empresa.',
+        status: accesoResp.status,
+        detail: String(accesoResp.raw || '').slice(0, 300)
+      });
     }
 
     const acceso = Array.isArray(accesoResp.data) ? accesoResp.data[0] : null;
@@ -103,7 +130,11 @@ module.exports = async (req, res) => {
 
     if (!insOtp.ok) {
       console.error('[otp-solicitar] sb otp error:', insOtp.status, insOtp.raw);
-      return res.status(500).json({ error: 'No se pudo registrar el código OTP.' });
+      return res.status(500).json({
+        error: 'No se pudo registrar el código OTP.',
+        status: insOtp.status,
+        detail: String(insOtp.raw || '').slice(0, 300)
+      });
     }
 
     if (RESEND_API_KEY) {
@@ -132,7 +163,11 @@ module.exports = async (req, res) => {
       if (!resendResp.ok) {
         const errTxt = await resendResp.text();
         console.error('[otp-solicitar] Resend error:', resendResp.status, errTxt);
-        return res.status(502).json({ error: 'No se pudo despachar el correo OTP.' });
+        return res.status(502).json({
+          error: 'No se pudo despachar el correo OTP.',
+          status: resendResp.status,
+          detail: String(errTxt || '').slice(0, 300)
+        });
       }
     }
 
@@ -142,6 +177,9 @@ module.exports = async (req, res) => {
     });
   } catch (err) {
     console.error('[otp-solicitar] excepción:', err);
-    return res.status(500).json({ error: 'Error al solicitar código de acceso.' });
+    return res.status(500).json({
+      error: 'Error al solicitar código de acceso.',
+      detail: err && err.message ? err.message : String(err)
+    });
   }
 };
