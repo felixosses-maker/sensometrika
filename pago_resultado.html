@@ -524,8 +524,8 @@
       const status = (urlParams.get('status') || urlParams.get('collection_status') || '').toLowerCase();
       const esDemoPago = urlParams.get('demo_pago') === '1';
       const paymentId = urlParams.get('payment_id') || urlParams.get('collection_id') || (esDemoPago ? 'SIMULACION-LOCAL' : 'MP-APROBADO');
-      const ordenParam = urlParams.get('orden') || urlParams.get('external_reference') || '';
-      const codigoCompraParam = urlParams.get('codigoCompra') || urlParams.get('codigo') || '';
+      const ordenParam = (urlParams.get('orden') || urlParams.get('external_reference') || '').trim();
+      const codigoCompraParam = (urlParams.get('codigoCompra') || urlParams.get('codigo') || '').trim();
       const ordenId = codigoCompraParam || ordenParam || `SENSE-B2B-${Date.now()}`;
       const ramaParam = (urlParams.get('rama') || '').toLowerCase();
       const segParam = (urlParams.get('seg') || '').toLowerCase();
@@ -553,8 +553,44 @@
         ? ordenRoPendRaw
         : (Object.keys(alcanceRoRaw).length ? alcanceRoRaw : ordenRoPagoRaw);
 
+      // Prioridad explícita por URL / prefijo de orden antes de caer en residuos de localStorage
+      const ordenEsRoExplicita = /^SENSE-RO-/i.test(ordenId);
+      const ordenEsB2BExplicita = /^SMK-|^SENSE-B2B-/i.test(ordenId);
+
+      const marcaExplicitaRoUrl = (
+        ordenEsRoExplicita ||
+        ramaParam.includes('riesgo') ||
+        moduloParam.includes('riesgo') ||
+        segParam.includes('riesgo')
+      );
+
+      const marcaExplicitaPsicoUrl = (
+        !marcaExplicitaRoUrl && (
+          ramaParam.includes('psico') ||
+          moduloParam.includes('psico') ||
+          segParam.includes('psico')
+        )
+      );
+
+      const marcaExplicitaPlanesB2BUrl = (
+        !marcaExplicitaRoUrl &&
+        !marcaExplicitaPsicoUrl && (
+          ramaParam.includes('planes_b2b') ||
+          moduloParam.includes('planes_b2b') ||
+          planParam.includes('basico') ||
+          planParam.includes('plus') ||
+          planParam.includes('full') ||
+          planParam.includes('alto_desempeno') ||
+          (segParam === 'b2b' && ordenEsB2BExplicita)
+        )
+      );
+
+      if (marcaExplicitaPlanesB2BUrl || marcaExplicitaPsicoUrl || segParam === 'b2c') {
+        limpiarEstadoRiesgoOperacional();
+      }
+
       let sesionPrev = Object.keys(sesionPendRaw).length ? sesionPendRaw : {};
-      if (!Object.keys(sesionPrev).length && Object.keys(ordenPsicoPrev).length) {
+      if (!Object.keys(sesionPrev).length && Object.keys(ordenPsicoPrev).length && !marcaExplicitaPlanesB2BUrl && !marcaExplicitaRoUrl) {
         sesionPrev = ordenPsicoPrev;
       }
 
@@ -566,80 +602,34 @@
         ordenPsicoPrev.env, ordenPsicoPrev.planId, ordenPsicoPrev.nombrePlan
       ].filter(Boolean).join(' ').toLowerCase();
 
-      const marcaExplicitaPsico = (
-        ramaParam.includes('psico') ||
-        moduloParam.includes('psico') ||
-        segParam.includes('psico') ||
-        String(sesionPrev.env || '').includes('psico') ||
-        String(ordenPsicoPrev.env || '').includes('psico') ||
-        Boolean(Object.keys(ordenPsicoPrev).length) ||
-        textoContextoPsico.includes('psicosensometrico') ||
-        textoContextoPsico.includes('psico')
-      );
-
-      const textoContextoRo = [
-        ramaParam, segParam, moduloParam, planParam,
-        sesionPendRaw.env, sesionPendRaw.planId, sesionPendRaw.nombrePlan, sesionPendRaw.redirectPostPago,
-        pedidoB2B.plan, pedidoB2B.planId, pedidoB2B.nombrePlan,
-        metaPedido.env, metaPedido.rama, metaPedido.tipo_evaluacion, metaPedido.destino_post_validacion,
-        roGuardadoPrev.env, roGuardadoPrev.planId, roGuardadoPrev.nombrePlan, roGuardadoPrev.redirectPostPago
-      ].filter(Boolean).join(' ').toLowerCase();
-
-      const marcaExplicitaRo = (
-        !marcaExplicitaPsico && (
-          textoContextoRo.includes('riesgo_operacional') ||
-          textoContextoRo.includes('riesgo operacional') ||
-          textoContextoRo.includes('riesgo') ||
-          textoContextoRo.includes('dashboard_empresa') ||
-          Boolean(roGuardadoPrev.redirectPostPago) ||
-          Boolean(Object.keys(roGuardadoPrev).length)
+      const esPsicoSensometrico = (
+        !marcaExplicitaRoUrl &&
+        !marcaExplicitaPlanesB2BUrl && (
+          marcaExplicitaPsicoUrl ||
+          String(sesionPrev.env || '').includes('psico') ||
+          String(ordenPsicoPrev.env || '').includes('psico') ||
+          textoContextoPsico.includes('psicosensometrico')
         )
       );
 
-      const esPsicoSensometrico = marcaExplicitaPsico;
-
-      const marcaExplicitaPlanesB2B = (
-        !marcaExplicitaRo &&
-        !esPsicoSensometrico && (
-          ramaParam.includes('planes_b2b') ||
-          moduloParam.includes('planes_b2b') ||
-          planParam.includes('basico') ||
-          planParam.includes('plus') ||
-          planParam.includes('full') ||
-          planParam.includes('alto_desempeno')
-        )
-      );
-
-      if ((marcaExplicitaPlanesB2B || esPsicoSensometrico) && !marcaExplicitaRo) {
-        limpiarEstadoRiesgoOperacional();
-      }
-
-      const ordenRoPend = (marcaExplicitaPlanesB2B || esPsicoSensometrico) && !marcaExplicitaRo ? {} : ordenRoPendRaw;
-      const alcanceRo = (marcaExplicitaPlanesB2B || esPsicoSensometrico) && !marcaExplicitaRo ? {} : alcanceRoRaw;
-      const ordenRoPago = (marcaExplicitaPlanesB2B || esPsicoSensometrico) && !marcaExplicitaRo ? {} : ordenRoPagoRaw;
-      const roGuardado = Object.keys(ordenRoPend).length
-        ? ordenRoPend
-        : (Object.keys(alcanceRo).length ? alcanceRo : ordenRoPago);
-
-      if (!Object.keys(sesionPrev).length && Object.keys(roGuardado).length && !marcaExplicitaPlanesB2B && !esPsicoSensometrico) {
-        sesionPrev = roGuardado;
-      }
+      const roActiva = (marcaExplicitaPlanesB2BUrl || esPsicoSensometrico || segParam === 'b2c') ? {} : roGuardadoPrev;
 
       const esRiesgoOperacional = (
         !esPsicoSensometrico &&
-        !marcaExplicitaPlanesB2B && (
-          marcaExplicitaRo ||
-          String(sesionPrev.env || '').includes('riesgo') ||
-          Boolean(Object.keys(ordenRoPend).length) ||
-          Boolean(Object.keys(alcanceRo).length) ||
-          Boolean(Object.keys(ordenRoPago).length)
+        !marcaExplicitaPlanesB2BUrl &&
+        segParam !== 'b2c' && (
+          marcaExplicitaRoUrl ||
+          (segParam !== 'b2b' && (
+            String(sesionPrev.env || '').includes('riesgo') ||
+            Boolean(Object.keys(roActiva).length)
+          ))
         )
       );
 
       const esFlujoB2C = (
         !esRiesgoOperacional &&
         !esPsicoSensometrico &&
-        !marcaExplicitaPlanesB2B && (
+        !marcaExplicitaPlanesB2BUrl && (
           segParam === 'b2c' ||
           sesionPrev.rol === 'particular' ||
           localStorage.getItem('sensometrika_b2c_mode') === 'true'
@@ -651,7 +641,7 @@
         !esPsicoSensometrico &&
         !esFlujoB2C && (
           segParam === 'b2b' ||
-          marcaExplicitaPlanesB2B ||
+          marcaExplicitaPlanesB2BUrl ||
           sesionPrev.rol === 'empresa' ||
           sesionPrev.rol === 'b2b' ||
           Object.keys(pedidoB2B).length > 0 ||
@@ -662,18 +652,18 @@
       const urlConsolaPsicoBase = 'psico_sensometrico/consola_empresa.html';
       const urlConsolaB2BBase = 'planes_b2b/consola_empresa_b2b.html';
       const urlDashboardRoBase = (
-        roGuardado.redirectPostPago ||
+        roActiva.redirectPostPago ||
         sesionPendRaw.redirectPostPago ||
         'riesgo_operacional/dashboard_empresa.html'
       );
 
-      const empresaRo = roGuardado.empresa || roGuardado.razonSocial || pedidoB2B.razonSocial || pedidoB2B.empresa || datosEmp.empresa || 'Empresa Acreditada';
-      const rutRo = roGuardado.rutEmpresa || pedidoB2B.rutEmpresa || pedidoB2B.rut || datosEmp.rutEmpresa || '';
-      const encargadoRo = roGuardado.encargado || pedidoB2B.responsable || pedidoB2B.nombre || datosEmp.apr || '';
-      const correoRo = roGuardado.correo || pedidoB2B.email || pedidoB2B.correo || datosEmp.correo || '';
-      const cuposRo = Number(roGuardado.cupos || metaPedido.cupos || pedidoB2B.cantidad || 10);
-      const codigoRo = roGuardado.codigo || metaPedido.codigo_empresa || metaPedido.codigo_orden || ordenId;
-      const sessionRo = roGuardado.sessionId || metaPedido.session || `SESION_RO_${Date.now()}`;
+      const empresaRo = roActiva.empresa || roActiva.razonSocial || pedidoB2B.razonSocial || pedidoB2B.empresa || datosEmp.empresa || 'Empresa Acreditada';
+      const rutRo = roActiva.rutEmpresa || pedidoB2B.rutEmpresa || pedidoB2B.rut || datosEmp.rutEmpresa || '';
+      const encargadoRo = roActiva.encargado || pedidoB2B.responsable || pedidoB2B.nombre || datosEmp.apr || '';
+      const correoRo = roActiva.correo || pedidoB2B.email || pedidoB2B.correo || datosEmp.correo || '';
+      const cuposRo = Number(roActiva.cupos || metaPedido.cupos || pedidoB2B.cantidad || 10);
+      const codigoRo = ordenEsRoExplicita ? ordenId : (roActiva.codigo || metaPedido.codigo_empresa || metaPedido.codigo_orden || ordenId);
+      const sessionRo = roActiva.sessionId || metaPedido.session || `SESION_RO_${Date.now()}`;
 
       const paramsRo = new URLSearchParams({
         rama: 'riesgo_operacional', mode: 'b2b', validado: '1', token: codigoRo,
@@ -682,10 +672,6 @@
       });
       const sepRo = urlDashboardRoBase.includes('?') ? '&' : '?';
       const urlDashboardRo = `${urlDashboardRoBase}${sepRo}${paramsRo.toString()}`;
-      const limpioRoBase = urlDashboardRoBase.replace(/^\/+/, '');
-      const urlDashboardRoOficial = /^https?:\/\//i.test(limpioRoBase)
-        ? `${limpioRoBase}${sepRo}${paramsRo.toString()}`
-        : `https://www.sensometrika.com/${limpioRoBase}${sepRo}${paramsRo.toString()}`;
 
       const empresaPsico =
         urlParams.get('empresa') || sesionPrev.razonSocial || ordenPsicoPrev.razonSocial ||
@@ -717,7 +703,7 @@
 
       const planPsico = (urlParams.get('plan') || sesionPrev.planId || ordenPsicoPrev.planId || planParam || 'PSICOSENSOMETRICO').toUpperCase();
       const sessionPsico = urlParams.get('session') || sesionPrev.sessionId || ordenPsicoPrev.sessionId || metaPedido.session || generarSessionIdPsico();
-      const codigoPsico = codigoCompraParam || sesionPrev.codigoCompra || sesionPrev.codigoEmpresa || ordenPsicoPrev.codigoCompra || ordenPsicoPrev.codigoEmpresa || ordenParam || ordenId;
+      const codigoPsico = codigoCompraParam || (esPsicoSensometrico ? (ordenPsicoPrev.codigoCompra || ordenPsicoPrev.codigoEmpresa || ordenParam) : ordenParam) || ordenId;
 
       const paramsPsico = new URLSearchParams({
         env: 'psicosensometrico', mode: 'b2b', validado: '1', token: codigoPsico,
@@ -781,9 +767,11 @@
       const esB2B = (!esRiesgoOperacional && !esPsicoSensometrico && (sesionPendiente.rol === 'empresa' || sesionPendiente.rol === 'b2b' || segParam === 'b2b' || esFlujoB2B));
       const tipoDoc = docParam || sesionPendiente.tipoDocumento || sesionPendiente.tipoDte || pedidoB2B.tributacion?.tipoDocumento || (esRiesgoOperacional || esPsicoSensometrico || esB2B ? 'FACTURA' : 'BOLETA');
 
+      const ordenMostrada = esRiesgoOperacional ? codigoRo : (esB2B ? ordenId : codigoPsico);
+
       sesionPendiente.pagoAprobado = true;
-      sesionPendiente.ordenId = ordenId;
-      sesionPendiente.codigoCompra = codigoPsico;
+      sesionPendiente.ordenId = ordenMostrada;
+      sesionPendiente.codigoCompra = ordenMostrada;
       sesionPendiente.sessionId = esPsicoSensometrico ? sessionPsico : (sesionPendiente.sessionId || '');
       sesionPendiente.paymentIdMP = paymentId;
       sesionPendiente.fechaPago = new Date().toISOString();
@@ -793,9 +781,9 @@
 
       const nombrePlanMostrado = esPsicoSensometrico
         ? (ordenPsicoPrev.nombrePlan || pedidoB2B.nombrePlan || sesionPendiente.nombrePlan || 'Evaluación Psicosensométrica por Perfil')
-        : (sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || 'Plan Sensometrika');
+        : (esB2B ? (pedidoB2B.nombrePlan || sesionPendiente.nombrePlan || 'Plan Corporativo B2B') : (sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || 'Plan Sensometrika'));
 
-      document.getElementById('comp-orden').innerText = codigoPsico;
+      document.getElementById('comp-orden').innerText = ordenMostrada;
       document.getElementById('comp-payment-id').innerText = paymentId;
       document.getElementById('comp-plan').innerText = nombrePlanMostrado;
       document.getElementById('comp-doc').innerText = tipoDoc === 'FACTURA' ? 'Factura Electrónica (DTE 33)' : 'Boleta Electrónica (DTE 39)';
@@ -916,7 +904,7 @@
         localStorage.removeItem('smk_psico_orden_pendiente');
 
         const alcanceValidadoRo = {
-          ...roGuardado, env: 'riesgo_operacional', empresa: empresaRo, razonSocial: empresaRo,
+          ...roActiva, env: 'riesgo_operacional', empresa: empresaRo, razonSocial: empresaRo,
           rutEmpresa: rutRo, encargado: encargadoRo, correo: correoRo, cupos: cuposRo,
           codigo: codigoRo, codigoCompra: codigoRo, sessionId: sessionRo, ordenId, paymentIdMP: paymentId,
           pagado: true, validado: true
@@ -946,23 +934,22 @@
         const rutB2B = pedidoB2B.rutEmpresa || planEmp.rutEmpresa || datosEmp.rutEmpresa || '';
         const aprB2B = pedidoB2B.responsable || planEmp.responsable?.nombre || planEmp.responsable || datosEmp.apr || '';
         const correoB2B = pedidoB2B.correo || planEmp.responsable?.correo || planEmp.correoInformes || datosEmp.correo || '';
-        const planB2B = (planParam || pedidoB2B.plan || pedidoB2B.planId || sesionPendiente.planId || datosEmp.plan || 'BASICO').toUpperCase();
+        const planB2B = (planParam || pedidoB2B.plan || pedidoB2B.planId || sesionPendiente.planId || datosEmp.plan || 'FULL').toUpperCase();
         const cuposB2B = Number(pedidoB2B.cantidad || pedidoB2B.folios || datosEmp.bolsa || localStorage.getItem('sensometrika_folios') || 10);
-        const nombrePlanB2B = sesionPendiente.nombrePlan || pedidoB2B.nombrePlan || `Plan ${planB2B} (${cuposB2B} eval.)`;
 
         localStorage.setItem('sensometrika_plan_pedido', JSON.stringify({
-          ...pedidoB2B, orden: ordenId, codigoCompra: codigoPsico, plan: planB2B, planId: planB2B,
+          ...pedidoB2B, orden: ordenId, codigoCompra: ordenId, plan: planB2B, planId: planB2B,
           cantidad: cuposB2B, empresa: empresaB2B, rutEmpresa: rutB2B, responsable: aprB2B, correo: correoB2B
         }));
         localStorage.setItem('sensometrika_datos_empresa', JSON.stringify({
           ...datosEmp, empresa: empresaB2B || datosEmp.empresa || '', rutEmpresa: rutB2B || datosEmp.rutEmpresa || '',
           apr: aprB2B || datosEmp.apr || '', correo: correoB2B || datosEmp.correo || '', plan: planB2B,
-          bolsa: cuposB2B, codigo: codigoPsico, codigoCompra: codigoPsico
+          bolsa: cuposB2B, codigo: ordenId, codigoCompra: ordenId
         }));
 
         const paramsB2B = new URLSearchParams({
           empresa: empresaB2B, rut: rutB2B, apr: aprB2B, correo: correoB2B,
-          plan: planB2B, cupos: String(cuposB2B), codigoCompra: codigoPsico, orden: ordenId, mode: 'b2b'
+          plan: planB2B, cupos: String(cuposB2B), codigoCompra: ordenId, orden: ordenId, mode: 'b2b'
         });
         btnContinuar.href = `${urlConsolaB2BBase}?${paramsB2B.toString()}`;
         btnContinuar.innerText = 'Ingresar a Consola Empresa B2B →';
@@ -974,7 +961,7 @@
 
         enviarTelemetriaPago("PAGO_APROBADO_B2B", {
           modality: "CORPORATIVO_B2B", company_id: empresaB2B || "CORPORATIVO_B2B", orden_id: ordenId,
-          codigo_compra: codigoPsico, payment_id: paymentId, plan: nombrePlanB2B, cupos: cuposB2B,
+          codigo_compra: ordenId, payment_id: paymentId, plan: nombrePlanMostrado, cupos: cuposB2B,
           tipo_documento: tipoDoc, demo_pago: esDemoPago
         }, true);
       } else {
