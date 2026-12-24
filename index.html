@@ -630,6 +630,18 @@
       margin-bottom: 2px;
     }
 
+    .aviso-info-otp {
+      display: none;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-left: 4px solid var(--accent-cyan);
+      color: #e0f2fe;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.74rem;
+      line-height: 1.4;
+    }
+
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -699,6 +711,15 @@
       font-size: 0.68rem;
       color: var(--text-muted);
       line-height: 1.35;
+    }
+
+    .actor-chip {
+      font-size: 0.7rem;
+      color: #a7f3d0;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      border-radius: 8px;
+      padding: 8px 10px;
     }
 
     .pie-contacto {
@@ -960,31 +981,63 @@
     </div>
   </div>
 
+  <!-- Modal Reingreso APR blindado con OTP -->
   <div id="modalReingresoAPR" class="modal-backdrop" onclick="if(event.target===this) cerrarModalReingresoAPR()">
     <div class="modal-card">
       <div style="display: flex; justify-content: space-between; align-items: center;">
         <span style="font-size: 0.85rem; font-weight: 900; color: #34d399; text-transform: uppercase;">
-          🔑 Reingreso a Consola APR (B2B)
+          🔐 Reingreso a Consola APR (B2B)
         </span>
         <button type="button" onclick="cerrarModalReingresoAPR()" style="background: none; border: none; color: #94a3b8; font-size: 1.15rem; cursor: pointer;">✕</button>
       </div>
 
       <div id="avisoModalReingreso" class="aviso-simulador" role="alert" aria-live="polite"></div>
+      <div id="avisoOtpNeutro" class="aviso-info-otp" role="status" aria-live="polite"></div>
 
-      <p style="font-size: 0.76rem; color: var(--text-muted); line-height: 1.45;">
-        Puedes usar el enlace <strong>"Ir a Consola APR"</strong> de tu correo o ingresar aquí el <strong>Código de Empresa</strong> o <strong>RUT Empresa</strong>:
-      </p>
+      <!-- Paso 1: RUT + Correo autorizado -->
+      <div id="aprPasoSolicitud" style="display:flex; flex-direction:column; gap:10px;">
+        <p style="font-size: 0.76rem; color: var(--text-muted); line-height: 1.45;">
+          Por resguardo corporativo, ingresa el <strong>RUT Empresa</strong> y un <strong>correo autorizado</strong> (APR titular o delegado) para recibir un código OTP de 6 dígitos.
+        </p>
 
-      <div class="form-group">
-        <label>Código de Empresa o RUT Empresa</label>
-        <input type="text" id="inputCodigoORutReingreso" class="form-control" placeholder="Ej: SMK-... o 75.151.701-3">
+        <div class="form-group">
+          <label>RUT Empresa *</label>
+          <input type="text" id="inputCodigoORutReingreso" class="form-control" maxlength="12" placeholder="Ej: 78.553.139-6">
+        </div>
+
+        <div class="form-group">
+          <label>Correo Autorizado (APR o Delegado) *</label>
+          <input type="email" id="inputCorreoReingresoAPR" class="form-control" placeholder="Ej: f.osses@socadep.com" autocomplete="email">
+        </div>
+
+        <button type="button" id="btnSolicitarOtpAPR" onclick="solicitarOtpReingresoAPR()" class="btn-action btn-b2b">
+          Enviar código de acceso (OTP) →
+        </button>
       </div>
 
-      <button type="button" onclick="ejecutarReingresoAPR()" class="btn-action btn-b2b">
-        Ingresar a mi Consola APR →
-      </button>
+      <!-- Paso 2: Verificación OTP -->
+      <div id="aprPasoVerificar" style="display:none; flex-direction:column; gap:10px;">
+        <div class="form-group">
+          <label>Código OTP de 6 dígitos *</label>
+          <input type="text" id="inputCodigoOtpAPR" class="form-control" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code">
+        </div>
 
+        <button type="button" id="btnVerificarOtpAPR" onclick="verificarOtpReingresoAPR()" class="btn-action btn-b2b">
+          Verificar e ingresar →
+        </button>
+
+        <div style="display:flex; gap:8px;">
+          <button type="button" onclick="solicitarOtpReingresoAPR()" class="btn-secondary-ghost">Reenviar código</button>
+          <button type="button" onclick="volverPasoSolicitudAPR()" class="btn-secondary-ghost">Cambiar RUT / correo</button>
+        </div>
+      </div>
+
+      <!-- Paso 3: Listado (solo tras OTP válido) -->
+      <div id="aprActorChip" class="actor-chip" style="display:none;"></div>
       <div id="resultadoHabilitacionesEmpresa" class="hab-lista"></div>
+      <button type="button" id="btnCerrarSesionAPR" onclick="cerrarSesionReingresoAPR()" class="btn-secondary-ghost" style="display:none;">
+        Cerrar sesión APR
+      </button>
     </div>
   </div>
 
@@ -992,9 +1045,7 @@
     const STORAGE_EMPRESA_KEY = 'sensometrika_datos_empresa';
     const STORAGE_B2B_ACTIVA_KEY = 'smk_b2b_empresa_activa';
     const STORAGE_PSICO_CONSOLA_KEY = 'smk_psico_consola_empresa';
-
-    const DEFAULT_SUPABASE_URL = 'https://kytuewhkhshrjddzoknv.supabase.co';
-    const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k';
+    const STORAGE_APR_SESION_KEY = 'smk_apr_sesion_verificada';
 
     const HAB_RUTAS_POR_TIPO = {
       SENSOMETRICA: 'planes_b2b/consola_empresa_b2b.html',
@@ -1042,42 +1093,14 @@
       }
     }
 
-    function obtenerClienteSupabasePortal() {
-      if (window.__smkPortalSbClient) return window.__smkPortalSbClient;
-      if (window.__smkSupabaseSingleton) {
-        window.__smkPortalSbClient = window.__smkSupabaseSingleton;
-        return window.__smkPortalSbClient;
+    function leerSesionAprVerificada() {
+      const s = parseJsonSafe(sessionStorage.getItem(STORAGE_APR_SESION_KEY), null);
+      if (!s || !s.sessionToken || !s.expiraEn) return null;
+      if (new Date(s.expiraEn) <= new Date()) {
+        sessionStorage.removeItem(STORAGE_APR_SESION_KEY);
+        return null;
       }
-      const tel = window.SmkSupabaseTelemetry;
-      if (tel && tel.client) {
-        window.__smkPortalSbClient = tel.client;
-        return window.__smkPortalSbClient;
-      }
-      const url = (window.SUPABASE_URL || tel?.url || DEFAULT_SUPABASE_URL).trim();
-      const key = (window.SUPABASE_ANON_KEY || tel?.anonKey || DEFAULT_SUPABASE_ANON_KEY).trim();
-      if (window.supabase && typeof window.supabase.createClient === 'function' && url && key) {
-        window.__smkPortalSbClient = window.supabase.createClient(url, key, {
-          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'smk_portal_auth_v1' }
-        });
-        window.__smkSupabaseSingleton = window.__smkPortalSbClient;
-        return window.__smkPortalSbClient;
-      }
-      return null;
-    }
-
-    async function consultarHabilitacionesEmpresaSupabase(rutEmpresa) {
-      const client = obtenerClienteSupabasePortal();
-      const rutNorm = normalizarRutSupa(rutEmpresa);
-      if (!client || !rutNorm) return { filas: [], error: null, sinCliente: !client };
-
-      const { data, error } = await client
-        .from('habilitaciones_evaluaciones')
-        .select('id, rut_empresa_normalizado, rut_empresa_display, rut_normalizado, rut_display, nombre, empresa, codigo_compra, tipo_evaluacion, estado, session_id, created_at')
-        .eq('rut_empresa_normalizado', rutNorm)
-        .in('estado', ['DISPONIBLE', 'EN_CURSO'])
-        .order('created_at', { ascending: false });
-
-      return { filas: data || [], error, sinCliente: false };
+      return s;
     }
 
     function leerEmpresaGuardada() {
@@ -1097,17 +1120,7 @@
 
       const completa = Boolean(empresa && validarRutChileno(rutEmpresa) && apr && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo));
 
-      return {
-        empresa,
-        rutEmpresa,
-        apr,
-        correo,
-        fono,
-        codigo,
-        cupos,
-        plan,
-        completa
-      };
+      return { empresa, rutEmpresa, apr, correo, fono, codigo, cupos, plan, completa };
     }
 
     function guardarEmpresaUnificada(datos) {
@@ -1142,13 +1155,12 @@
 
       const psicoPrev = parseJsonSafe(localStorage.getItem(STORAGE_PSICO_CONSOLA_KEY), null);
       if (psicoPrev) {
-        const psicoMerged = Object.assign({}, psicoPrev, {
+        localStorage.setItem(STORAGE_PSICO_CONSOLA_KEY, JSON.stringify(Object.assign({}, psicoPrev, {
           empresa: perfil.empresa,
           razonSocial: perfil.razonSocial,
           rutEmpresa: perfil.rutEmpresa,
           correoApr: perfil.correoApr
-        });
-        localStorage.setItem(STORAGE_PSICO_CONSOLA_KEY, JSON.stringify(psicoMerged));
+        })));
       }
 
       renderizarBarraEmpresaActiva();
@@ -1179,9 +1191,7 @@
           const esRutCandidato = /[0-9.-]*[0-9Kk]$/i.test(val) && !/^(SMK-|SENSE-)/i.test(val.trim());
           if (!esRutCandidato) return;
           const formateado = formatearRutChileno(val);
-          if (el.value !== formateado) {
-            el.value = formateado;
-          }
+          if (el.value !== formateado) el.value = formateado;
         });
       });
     }
@@ -1216,11 +1226,8 @@
       logo.src = candidatos[0];
       logo.addEventListener('error', () => {
         idx++;
-        if (idx < candidatos.length) {
-          logo.src = candidatos[idx];
-        } else {
-          logo.style.display = 'none';
-        }
+        if (idx < candidatos.length) logo.src = candidatos[idx];
+        else logo.style.display = 'none';
       });
     })();
 
@@ -1228,9 +1235,7 @@
       try {
         document.querySelectorAll('video').forEach((v) => {
           if (v.srcObject && typeof v.srcObject.getTracks === 'function') {
-            v.srcObject.getTracks().forEach((t) => {
-              try { t.stop(); } catch (e) {}
-            });
+            v.srcObject.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
             v.srcObject = null;
           }
         });
@@ -1244,9 +1249,7 @@
 
     function obtenerParametrosContexto() {
       const qs = new URLSearchParams(window.location.search);
-      const sessionId = qs.get('session') || '';
-      const reeval = qs.get('reeval') || '';
-      return { sessionId, reeval };
+      return { sessionId: qs.get('session') || '', reeval: qs.get('reeval') || '' };
     }
 
     function construirUrlConContexto(hrefBase, modoObjetivo, empresaPerfil) {
@@ -1288,14 +1291,26 @@
       box.innerHTML = '';
     }
 
+    function mostrarInfoOtp(mensaje) {
+      const box = document.getElementById('avisoOtpNeutro');
+      if (!box) return;
+      box.textContent = mensaje;
+      box.style.display = 'block';
+    }
+
+    function ocultarInfoOtp() {
+      const box = document.getElementById('avisoOtpNeutro');
+      if (!box) return;
+      box.style.display = 'none';
+      box.textContent = '';
+    }
+
     function abrirGateEmpresaB2B(hrefDestino, etiquetaDestino) {
       destinoB2BPendiente = hrefDestino || null;
       ocultarAviso('avisoGateEmpresa');
 
       const badge = document.getElementById('gateDestinoBadge');
-      if (badge) {
-        badge.textContent = etiquetaDestino ? `Destino: ${etiquetaDestino}` : 'Registro de Empresa B2B';
-      }
+      if (badge) badge.textContent = etiquetaDestino ? `Destino: ${etiquetaDestino}` : 'Registro de Empresa B2B';
 
       const emp = leerEmpresaGuardada();
       document.getElementById('gateEmpresaNombre').value = emp.empresa || '';
@@ -1306,9 +1321,7 @@
       document.getElementById('gateEmpresaCodigo').value = emp.codigo || '';
 
       const btnGuardada = document.getElementById('btnContinuarGuardadaGate');
-      if (btnGuardada) {
-        btnGuardada.style.display = (destinoB2BPendiente && emp.completa) ? 'block' : 'none';
-      }
+      if (btnGuardada) btnGuardada.style.display = (destinoB2BPendiente && emp.completa) ? 'block' : 'none';
 
       document.getElementById('modalGateEmpresaB2B').style.display = 'flex';
       document.getElementById('gateEmpresaNombre').focus();
@@ -1331,49 +1344,25 @@
 
       document.getElementById('gateEmpresaRut').value = rutEmpresa;
 
-      if (!empresa) {
-        mostrarAviso('avisoGateEmpresa', 'Dato requerido', 'Ingresa la Razón Social o nombre de la empresa.');
-        return;
-      }
-      if (!validarRutChileno(rutEmpresa)) {
-        mostrarAviso('avisoGateEmpresa', 'RUT inválido', 'Verifica el RUT de la empresa y su dígito verificador.');
-        return;
-      }
-      if (!apr) {
-        mostrarAviso('avisoGateEmpresa', 'Dato requerido', 'Ingresa el nombre del Encargado o APR.');
-        return;
-      }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
-        mostrarAviso('avisoGateEmpresa', 'Correo inválido', 'Ingresa un correo corporativo válido.');
-        return;
-      }
+      if (!empresa) return mostrarAviso('avisoGateEmpresa', 'Dato requerido', 'Ingresa la Razón Social o nombre de la empresa.');
+      if (!validarRutChileno(rutEmpresa)) return mostrarAviso('avisoGateEmpresa', 'RUT inválido', 'Verifica el RUT de la empresa y su dígito verificador.');
+      if (!apr) return mostrarAviso('avisoGateEmpresa', 'Dato requerido', 'Ingresa el nombre del Encargado o APR.');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) return mostrarAviso('avisoGateEmpresa', 'Correo inválido', 'Ingresa un correo corporativo válido.');
 
       const perfil = guardarEmpresaUnificada({ empresa, rutEmpresa, apr, correo, fono, codigo });
-      enviarTelemetriaPortal('PORTAL_EMPRESA_B2B_REGISTRADA', {
-        mode: 'b2b',
-        empresa: perfil.empresa,
-        rut_empresa: perfil.rutEmpresa,
-        destino: destinoB2BPendiente || 'GUARDADO'
-      });
+      enviarTelemetriaPortal('PORTAL_EMPRESA_B2B_REGISTRADA', { mode: 'b2b', empresa: perfil.empresa, rut_empresa: perfil.rutEmpresa });
 
       const destino = destinoB2BPendiente;
       cerrarGateEmpresaB2B();
-      if (destino) {
-        navegarSeguro(construirUrlConContexto(destino, 'b2b', perfil));
-      }
+      if (destino) navegarSeguro(construirUrlConContexto(destino, 'b2b', perfil));
     }
 
     function continuarConEmpresaGuardada() {
       const emp = leerEmpresaGuardada();
-      if (!emp.completa) {
-        mostrarAviso('avisoGateEmpresa', 'Datos incompletos', 'Completa y guarda los campos obligatorios de la empresa.');
-        return;
-      }
+      if (!emp.completa) return mostrarAviso('avisoGateEmpresa', 'Datos incompletos', 'Completa y guarda los campos obligatorios de la empresa.');
       const destino = destinoB2BPendiente;
       cerrarGateEmpresaB2B();
-      if (destino) {
-        navegarSeguro(construirUrlConContexto(destino, 'b2b', emp));
-      }
+      if (destino) navegarSeguro(construirUrlConContexto(destino, 'b2b', emp));
     }
 
     function switchPerfil(tipo) {
@@ -1396,9 +1385,7 @@
         renderizarBarraEmpresaActiva();
         if (perfilSubnote) perfilSubnote.className = 'perfil-subnote modo-b2b';
         if (perfilSubnoteBadge) perfilSubnoteBadge.textContent = 'B2B · Bloques corporativos';
-        if (perfilSubnoteText) {
-          perfilSubnoteText.textContent = 'Sensométricas, Psicosensométrica, Riesgo Operacional y Soluciones a Medida.';
-        }
+        if (perfilSubnoteText) perfilSubnoteText.textContent = 'Sensométricas, Psicosensométrica, Riesgo Operacional y Soluciones a Medida.';
         enviarTelemetriaPortal('PORTAL_PERFIL_B2B', { mode: 'b2b', session_id: sessionId || null });
       } else {
         localStorage.setItem('sensometrika_b2c_mode', 'true');
@@ -1410,59 +1397,56 @@
         secB2C.style.display = 'flex';
         if (perfilSubnote) perfilSubnote.className = 'perfil-subnote';
         if (perfilSubnoteBadge) perfilSubnoteBadge.textContent = 'B2C · Hasta 5 módulos';
-        if (perfilSubnoteText) {
-          perfilSubnoteText.textContent = 'Reactímetro, Palancas, Punteo, Visión y Audición según pase, con demo, simulación oficial e informe.';
-        }
+        if (perfilSubnoteText) perfilSubnoteText.textContent = 'Reactímetro, Palancas, Punteo, Visión y Audición según pase, con demo, simulación oficial e informe.';
         enviarTelemetriaPortal('PORTAL_PERFIL_B2C', { mode: 'b2c', session_id: sessionId || null });
       }
     }
 
-    function abrirModalReingresoAPR() {
+    function volverPasoSolicitudAPR() {
       ocultarAviso('avisoModalReingreso');
-      const resBox = document.getElementById('resultadoHabilitacionesEmpresa');
-      if (resBox) {
-        resBox.style.display = 'none';
-        resBox.innerHTML = '';
-      }
-      const modal = document.getElementById('modalReingresoAPR');
-      const input = document.getElementById('inputCodigoORutReingreso');
-      const guardado = leerEmpresaGuardada();
-      if (guardado.rutEmpresa) input.value = guardado.rutEmpresa;
-      else if (guardado.codigo) input.value = guardado.codigo;
-      modal.style.display = 'flex';
-      if (input) input.focus();
-      enviarTelemetriaPortal('PORTAL_MODAL_REINGRESO_APR', { mode: 'b2b' });
+      ocultarInfoOtp();
+      document.getElementById('aprPasoVerificar').style.display = 'none';
+      document.getElementById('aprPasoSolicitud').style.display = 'flex';
+      document.getElementById('inputCodigoOtpAPR').value = '';
     }
 
-    function cerrarModalReingresoAPR() {
-      document.getElementById('modalReingresoAPR').style.display = 'none';
-    }
+    function renderizarSesionVerificadaAPR(sesion) {
+      const actor = sesion.actor || {};
+      const consolas = Array.isArray(actor.consolasPermitidas) ? actor.consolasPermitidas : [];
+      const filas = Array.isArray(sesion.compras) ? sesion.compras : [];
 
-    function renderizarHabilitacionesEnModal(filas, rutDisplay, codigoFallback) {
+      document.getElementById('aprPasoSolicitud').style.display = 'none';
+      document.getElementById('aprPasoVerificar').style.display = 'none';
+
+      const chip = document.getElementById('aprActorChip');
+      chip.style.display = 'block';
+      chip.innerHTML = `Verificado: <strong>${actor.email || ''}</strong> · Rol: <strong>${actor.rol || ''}</strong> · Consolas: ${consolas.join(', ') || 'B2B'}`;
+
+      document.getElementById('btnCerrarSesionAPR').style.display = 'block';
+
       const cont = document.getElementById('resultadoHabilitacionesEmpresa');
-      if (!cont) return;
+      cont.style.display = 'flex';
 
       if (!filas.length) {
-        cont.style.display = 'none';
-        cont.innerHTML = '';
+        cont.innerHTML = '<p style="font-size:0.75rem; color:var(--text-muted);">No hay compras habilitadas para este RUT.</p>';
         return;
       }
 
       const guardado = leerEmpresaGuardada();
-      cont.style.display = 'flex';
       cont.innerHTML = filas.map((row) => {
         const tipo = String(row.tipo_evaluacion || '').toUpperCase();
         const baseHref = HAB_RUTAS_POR_TIPO[tipo] || 'planes_b2b/consola_empresa_b2b.html';
         const params = new URLSearchParams({
           mode: 'b2b',
-          from: 'supabase_habilitaciones',
+          from: 'otp_habilitaciones',
           empresa: row.empresa || guardado.empresa || 'EMPRESA',
-          rut: row.rut_display || guardado.rutEmpresa || rutDisplay,
-          rutEmpresa: row.rut_empresa_display || rutDisplay,
-          codigo: row.codigo_compra || codigoFallback || '',
-          orden: row.codigo_compra || codigoFallback || '',
+          rut: sesion.rutDisplay || guardado.rutEmpresa || '',
+          rutEmpresa: sesion.rutDisplay || guardado.rutEmpresa || '',
+          codigo: row.codigo_compra || '',
+          orden: row.codigo_compra || '',
           tipo_evaluacion: tipo,
-          session: row.session_id || ''
+          session: row.session_id || '',
+          auth_token: sesion.sessionToken
         });
         const url = `${baseHref}?${params.toString()}`;
 
@@ -1471,7 +1455,7 @@
             <div style="text-align:left;">
               <div class="hab-item-title">${tipo}</div>
               <div class="hab-item-meta">
-                Compra: ${row.codigo_compra || '-'} · Estado: ${row.estado} · Sesión: ${row.session_id || '-'}
+                Compra: ${row.codigo_compra || '-'} · Estado: ${row.estado || '-'} · Sesión: ${row.session_id || '-'}
               </div>
             </div>
             <button type="button" class="pillar-btn" onclick="navegarSeguro('${url}')">Abrir →</button>
@@ -1480,62 +1464,139 @@
       }).join('');
     }
 
-    async function ejecutarReingresoAPR() {
+    function cerrarSesionReingresoAPR() {
+      sessionStorage.removeItem(STORAGE_APR_SESION_KEY);
+      document.getElementById('aprActorChip').style.display = 'none';
+      document.getElementById('btnCerrarSesionAPR').style.display = 'none';
+      const cont = document.getElementById('resultadoHabilitacionesEmpresa');
+      cont.style.display = 'none';
+      cont.innerHTML = '';
+      volverPasoSolicitudAPR();
+    }
+
+    function abrirModalReingresoAPR() {
       ocultarAviso('avisoModalReingreso');
-      const valor = document.getElementById('inputCodigoORutReingreso').value.trim();
-      if (!valor) {
-        mostrarAviso('avisoModalReingreso', 'Dato requerido', 'Ingresa el Código de Empresa o el RUT de la empresa.');
+      ocultarInfoOtp();
+
+      const guardado = leerEmpresaGuardada();
+      const inputRut = document.getElementById('inputCodigoORutReingreso');
+      const inputCorreo = document.getElementById('inputCorreoReingresoAPR');
+      if (guardado.rutEmpresa && !inputRut.value) inputRut.value = guardado.rutEmpresa;
+      if (guardado.correo && !inputCorreo.value) inputCorreo.value = guardado.correo;
+
+      const sesionActiva = leerSesionAprVerificada();
+      document.getElementById('modalReingresoAPR').style.display = 'flex';
+
+      if (sesionActiva && (!guardado.rutEmpresa || normalizarRutSupa(sesionActiva.rutNorm) === normalizarRutSupa(guardado.rutEmpresa))) {
+        renderizarSesionVerificadaAPR(sesionActiva);
         return;
       }
 
-      localStorage.setItem('sensometrika_b2c_mode', 'false');
-      const guardado = leerEmpresaGuardada();
-      const rutFormateado = formatearRutChileno(valor);
-      const rutCandidato = validarRutChileno(rutFormateado) ? rutFormateado : guardado.rutEmpresa;
+      document.getElementById('aprActorChip').style.display = 'none';
+      document.getElementById('btnCerrarSesionAPR').style.display = 'none';
+      document.getElementById('resultadoHabilitacionesEmpresa').style.display = 'none';
+      document.getElementById('aprPasoVerificar').style.display = 'none';
+      document.getElementById('aprPasoSolicitud').style.display = 'flex';
+      inputRut.focus();
+      enviarTelemetriaPortal('PORTAL_MODAL_REINGRESO_APR_OTP', { mode: 'b2b' });
+    }
 
-      if (rutCandidato) {
-        const { filas, error, sinCliente } = await consultarHabilitacionesEmpresaSupabase(rutCandidato);
-        if (error) {
-          mostrarAviso('avisoModalReingreso', 'Error Supabase', error.message || 'No se pudieron consultar las habilitaciones.');
-          return;
-        }
-        if (!sinCliente && filas.length > 0) {
-          renderizarHabilitacionesEnModal(filas, rutCandidato, valor);
-          enviarTelemetriaPortal('PORTAL_REINGRESO_APR_SUPABASE', {
-            mode: 'b2b',
-            rut_empresa: normalizarRutSupa(rutCandidato),
-            total_habilitaciones: filas.length
-          });
-          return;
-        }
-        if (!sinCliente && filas.length === 0) {
-          mostrarAviso(
-            'avisoModalReingreso',
-            'Sin evaluaciones activas',
-            `No se encontraron filas DISPONIBLE/EN_CURSO en habilitaciones_evaluaciones para ${rutCandidato}.`
-          );
-          return;
-        }
+    function cerrarModalReingresoAPR() {
+      document.getElementById('modalReingresoAPR').style.display = 'none';
+    }
+
+    async function solicitarOtpReingresoAPR() {
+      ocultarAviso('avisoModalReingreso');
+      ocultarInfoOtp();
+
+      const rutFormateado = formatearRutChileno(document.getElementById('inputCodigoORutReingreso').value);
+      const email = document.getElementById('inputCorreoReingresoAPR').value.trim().toLowerCase();
+      document.getElementById('inputCodigoORutReingreso').value = rutFormateado;
+
+      if (!validarRutChileno(rutFormateado)) {
+        return mostrarAviso('avisoModalReingreso', 'RUT inválido', 'Ingresa un RUT de empresa válido (ej: 78.553.139-6).');
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return mostrarAviso('avisoModalReingreso', 'Correo inválido', 'Ingresa el correo autorizado del APR o delegado.');
       }
 
-      const cleanInput = valor.replace(/[^0-9KkA-Za-z-]/g, '').toUpperCase();
-      const { sessionId, reeval } = obtenerParametrosContexto();
-      const params = new URLSearchParams({
-        apr: guardado.apr || 'ENCARGADO APR',
-        correo: guardado.correo || '',
-        correo_apr: guardado.correo || '',
-        plan: guardado.plan || 'BASICO',
-        mode: 'b2b',
-        empresa: guardado.empresa || 'EMPRESA ACREDITADA',
-        rut: rutCandidato || '75.151.701-3',
-        rutEmpresa: rutCandidato || '75.151.701-3',
-        cupos: guardado.cupos || 10,
-        codigo: cleanInput || guardado.codigo || 'SENSE-B2B-ACCESO',
-        orden: cleanInput || guardado.codigo || 'SENSE-B2B-ACCESO'
-      });
-      if (sessionId) params.set('session', sessionId);
-      if (reeval) params.set('reeval', reeval);
-      navegarSeguro(`planes_b2b/consola_empresa_b2b.html?${params.toString()}`);
+      localStorage.setItem('sensometrika_b2c_mode', 'false');
+
+      const btn = document.getElementById('btnSolicitarOtpAPR');
+      if (btn) btn.disabled = true;
+
+      try {
+        const res = await fetch('/api/consola-otp-solicitar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rutEmpresa: rutFormateado, email })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return mostrarAviso('avisoModalReingreso', 'No se pudo enviar', data.error || 'Intenta nuevamente.');
+        }
+
+        document.getElementById('aprPasoSolicitud').style.display = 'none';
+        document.getElementById('aprPasoVerificar').style.display = 'flex';
+        mostrarInfoOtp(data.message || 'Si el RUT y correo están autorizados, enviamos un código de 6 dígitos.');
+        document.getElementById('inputCodigoOtpAPR').focus();
+      } catch (_e) {
+        mostrarAviso('avisoModalReingreso', 'Error de red', 'No se pudo contactar al servicio de verificación.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function verificarOtpReingresoAPR() {
+      ocultarAviso('avisoModalReingreso');
+
+      const rutFormateado = formatearRutChileno(document.getElementById('inputCodigoORutReingreso').value);
+      const email = document.getElementById('inputCorreoReingresoAPR').value.trim().toLowerCase();
+      const codigo = document.getElementById('inputCodigoOtpAPR').value.trim();
+
+      if (!validarRutChileno(rutFormateado)) {
+        return mostrarAviso('avisoModalReingreso', 'RUT inválido', 'Verifica el RUT de la empresa.');
+      }
+      if (!/^\d{6}$/.test(codigo)) {
+        return mostrarAviso('avisoModalReingreso', 'Código inválido', 'Ingresa el código OTP de 6 dígitos.');
+      }
+
+      const btn = document.getElementById('btnVerificarOtpAPR');
+      if (btn) btn.disabled = true;
+
+      try {
+        const res = await fetch('/api/consola-otp-verificar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rutEmpresa: rutFormateado, email, codigo })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success || !data.sessionToken) {
+          return mostrarAviso('avisoModalReingreso', 'Verificación fallida', data.error || 'Código inválido o expirado.');
+        }
+
+        const sesion = {
+          sessionToken: data.sessionToken,
+          expiraEn: data.expiraEn,
+          rutNorm: normalizarRutSupa(rutFormateado),
+          rutDisplay: rutFormateado,
+          actor: data.actor,
+          compras: data.compras || []
+        };
+        sessionStorage.setItem(STORAGE_APR_SESION_KEY, JSON.stringify(sesion));
+        ocultarInfoOtp();
+        renderizarSesionVerificadaAPR(sesion);
+        enviarTelemetriaPortal('PORTAL_REINGRESO_APR_OTP_OK', {
+          mode: 'b2b',
+          rut_empresa: sesion.rutNorm,
+          rol: data.actor?.rol || null,
+          total_habilitaciones: sesion.compras.length
+        });
+      } catch (_e) {
+        mostrarAviso('avisoModalReingreso', 'Error de red', 'No se pudo verificar el código.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     document.addEventListener('keydown', (e) => {
@@ -1560,10 +1621,7 @@
           localStorage.setItem('sensometrika_b2c_mode', 'true');
           localStorage.setItem('sensometrika_plan_b2c', planSeleccionado);
           localStorage.removeItem('sensometrika_b2b_token');
-          enviarTelemetriaPortal('PORTAL_SELECCION_PLAN_B2C', {
-            mode: 'b2c',
-            plan_b2c: planSeleccionado
-          });
+          enviarTelemetriaPortal('PORTAL_SELECCION_PLAN_B2C', { mode: 'b2c', plan_b2c: planSeleccionado });
           navegarSeguro(construirUrlConContexto(link.getAttribute('href'), 'b2c', null));
         });
       });
@@ -1574,10 +1632,7 @@
           const hrefDestino = link.getAttribute('href') || '';
           const etiqueta = link.getAttribute('data-b2b-label') || 'Bloque B2B';
           localStorage.setItem('sensometrika_b2c_mode', 'false');
-          enviarTelemetriaPortal('PORTAL_ACCESO_LINEA_B2B', {
-            mode: 'b2b',
-            destino: hrefDestino
-          });
+          enviarTelemetriaPortal('PORTAL_ACCESO_LINEA_B2B', { mode: 'b2b', destino: hrefDestino });
           abrirGateEmpresaB2B(hrefDestino, etiqueta);
         });
       });
