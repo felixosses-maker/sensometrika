@@ -163,10 +163,12 @@
       const parseFecha = (raw) => {
         if (!raw || raw === "--" || raw === "No aplica") return null;
         const s = String(raw).trim();
+        const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (ymd) return new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 23, 59, 59, 999);
+        const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 23, 59, 59, 999);
         const iso = new Date(s);
         if (!Number.isNaN(iso.getTime())) return iso;
-        const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-        if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
         return null;
       };
 
@@ -183,30 +185,39 @@
       async function buscarRegistro(folio, sessionId, rut) {
         const client = getClient();
         const folioNorm = String(folio || "").trim().toUpperCase();
+        const sessionNorm = String(sessionId || "").trim();
         const cleanRut = limpiarRut(rut);
 
         let certRow = null;
         let evalRow = null;
 
-        if (client && folioNorm) {
-          const cert = await client.from("certificados_folios").select("*").eq("folio", folioNorm).limit(1);
+        if (client && (folioNorm || sessionNorm)) {
+          let certQuery = client.from("certificados_folios").select("*").limit(1);
+          certQuery = folioNorm ? certQuery.ilike("folio", folioNorm) : certQuery.eq("session_id", sessionNorm);
+          const cert = await certQuery;
           if (!cert.error && Array.isArray(cert.data) && cert.data.length) certRow = cert.data[0];
         }
 
         if (client) {
-          let q = client
-            .from("evaluaciones_pro_b2b")
-            .select("module_code, evaluated_rut, evaluated_name, company_id, metrics, integrity_hash, created_at")
-            .eq("module_code", "INFORME_PERICIAL_CONSOLIDADO")
-            .order("created_at", { ascending: false })
-            .limit(100);
-          if (folioNorm) q = q.eq("metrics->>folio", folioNorm);
-          else if (sessionId) q = q.eq("metrics->>session_id", sessionId);
-          else if (cleanRut) q = q.ilike("evaluated_rut", `%${cleanRut.slice(0, -1) || cleanRut}%`);
+          const consultarEval = async (filtroFn) => {
+            let q = client
+              .from("evaluaciones_pro_b2b")
+              .select("module_code, evaluated_rut, evaluated_name, company_id, metrics, integrity_hash, created_at")
+              .eq("module_code", "INFORME_PERICIAL_CONSOLIDADO")
+              .order("created_at", { ascending: false })
+              .limit(100);
+            q = filtroFn(q);
+            const res = await q;
+            if (!res.error && Array.isArray(res.data) && res.data.length) {
+              return res.data.find((r) => !cleanRut || limpiarRut(r.evaluated_rut) === cleanRut) || res.data[0];
+            }
+            return null;
+          };
 
-          const res = await q;
-          if (!res.error && Array.isArray(res.data) && res.data.length) {
-            evalRow = res.data.find((r) => !cleanRut || limpiarRut(r.evaluated_rut) === cleanRut) || res.data[0];
+          if (folioNorm) evalRow = await consultarEval((q) => q.eq("metrics->>folio", folioNorm));
+          if (!evalRow && sessionNorm) evalRow = await consultarEval((q) => q.eq("metrics->>session_id", sessionNorm));
+          if (!evalRow && !folioNorm && !sessionNorm && cleanRut) {
+            evalRow = await consultarEval((q) => q.ilike("evaluated_rut", `%${cleanRut.slice(0, -1) || cleanRut}%`));
           }
         }
 
@@ -220,7 +231,7 @@
             hash,
             registro: {
               folio: certRow?.folio || m.folio || folioNorm,
-              sessionId: certRow?.session_id || m.session_id || sessionId,
+              sessionId: certRow?.session_id || m.session_id || sessionNorm,
               nombre: certRow?.evaluado || evalRow?.evaluated_name || m.nombre || pj.nombre,
               rut: certRow?.rut || evalRow?.evaluated_rut || m.rut || pj.rut,
               empresa: certRow?.empresa || evalRow?.company_id || m.empresa || pj.empresa,
@@ -239,7 +250,7 @@
         }
 
         const canon = window.SmkPsicoSync?.leerInformeCanonico
-          ? window.SmkPsicoSync.leerInformeCanonico({ folio: folioNorm, sessionId, rut: cleanRut })
+          ? window.SmkPsicoSync.leerInformeCanonico({ folio: folioNorm, sessionId: sessionNorm, rut: cleanRut })
           : null;
         if (canon && (!folioNorm || String(canon.folio || "").toUpperCase() === folioNorm)) {
           return { fuente: "local_canonico", hash: canon.hashIntegridad || "", registro: canon };
