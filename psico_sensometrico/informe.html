@@ -756,14 +756,14 @@
         try { return JSON.parse(raw); } catch (_e) { return null; }
       }
 
-      function normalizarBiometriaPaquete(rawBio, firmaFallback) {
+      // Separación estricta: la captura biométrica inicial nunca usa la firma como fallback.
+      function normalizarBiometriaPaquete(rawBio) {
         const obj = rawBio && typeof rawBio === "object" ? rawBio : {};
         const fotoInicial =
           obj.fotoInicialDataUrl ||
           obj.foto_inicial_url ||
           obj.foto_inicial ||
           obj.capturaInicial ||
-          firmaFallback ||
           null;
 
         const disparosRaw = Array.isArray(obj.disparos)
@@ -1480,21 +1480,29 @@
         );
 
         const firmaImg = supaResultado.firmaDataUrl || informeCanonico?.firma || informeCanonico?.firma_data_url || usuarioSesion?.firma || null;
+        const firmaPresente = Boolean(firmaImg || informeCanonico?.firmaPresente);
+
         const bioLocalRaw = parseJsonSafe(localStorage.getItem(`smk_psico_${cleanRut || "SINRUT"}_${sessionId}_biometria`))
           || parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${cleanRut || "SINRUT"}_${sessionId}_biometria`))
           || usuarioSesion?.biometria
           || sesionObj?.biometria;
         const bioRaw = bioLocalRaw || informeCanonico?.biometria || supaResultado.consolidadoRemoto?.biometria || supaResultado.biometriaRemota || {};
-        const bioPaquete = normalizarBiometriaPaquete(bioRaw, firmaImg);
+        const bioPaquete = normalizarBiometriaPaquete(bioRaw);
+
+        const tieneCapturaInicial = Boolean(bioPaquete.fotoInicialDataUrl);
         const disparosEvaluados = bioPaquete.disparos.filter((d) => typeof d.matched === "boolean");
         const hayNoMatchDisparo = disparosEvaluados.some((d) => d.matched === false);
-        const tieneEvidenciaBio = Boolean(bioPaquete.fotoInicialDataUrl || disparosEvaluados.length > 0 || bioPaquete.alertaManual);
+        const tieneEvidenciaBio = Boolean(tieneCapturaInicial || disparosEvaluados.length > 0 || bioPaquete.alertaManual);
         const bioBloqueo = !esModoInvite && (
           bioPaquete.alertaManual ||
           hayNoMatchDisparo ||
-          (bioPaquete.requiereMatchEstricto && tieneEvidenciaBio && !bioPaquete.fotoInicialDataUrl)
+          (bioPaquete.requiereMatchEstricto && (disparosEvaluados.length > 0 || tieneEvidenciaBio) && !tieneCapturaInicial)
         );
-        const biometriaIntegra = Boolean(bioPaquete.fotoInicialDataUrl || firmaImg || informeCanonico?.firmaPresente || informeCanonico?.registroBiometricoCumplido || Object.keys(modulosRemotos).length > 0 || sesionValidada);
+        const biometriaIntegra = Boolean(
+          tieneCapturaInicial ||
+          informeCanonico?.registroBiometricoCumplido ||
+          (esModoInvite && sesionValidada)
+        );
 
         const bioBloqueoEl = document.getElementById("bioBloqueoBox");
         const bioBloqueoDetalleEl = document.getElementById("bioBloqueoDetalle");
@@ -1555,7 +1563,7 @@
             return { aplica: true, estado: estadoNorm, resumenCorto: `Infracciones gravísimas (${grav})`, detalle: `HDV (${archivoNom}) registra infracciones gravísimas; gate crítico activo.`, alertaCritica: true, observacion: true, deduccionPct: 20 };
           }
           if (estadoNorm === "CON_ANOTACIONES" || grv > 0) {
-            return { aplica: true, estado: "CON_ANOTACIONES", resumenCorto: `Con anotaciones (${archivoNom})`, detalle: `HDV (${archivoNom}) cargada con anotaciones viales; deducción preventiva aplicada.`, alertaCritica: false, observacion: true, deduccionPct: 8 };
+            return { aplica: true, estado: estadoNorm, resumenCorto: `Con anotaciones (${archivoNom})`, detalle: `HDV (${archivoNom}) cargada con anotaciones viales; deducción preventiva aplicada.`, alertaCritica: false, observacion: true, deduccionPct: 8 };
           }
           return { aplica: true, estado: "SIN_ANOTACIONES", resumenCorto: `Sin anotaciones (${archivoNom})`, detalle: `HDV (${archivoNom}) verificada sin anotaciones viales registradas.`, alertaCritica: false, observacion: false, deduccionPct: 0 };
         }
@@ -1730,24 +1738,30 @@
               const simTxt = d.similitud !== null ? ` (${Math.round(d.similitud * 100)}%)` : "";
               return `#${d.indice} ${d.checkpoint}: ${d.matched ? "MATCH" : "NO MATCH"}${simTxt}`;
             }).join(" · ")
-          : (bioPaquete.fotoInicialDataUrl ? "Captura inicial registrada · Sin disparos adicionales reportados" : "Sin captura biométrica inicial");
+          : (tieneCapturaInicial
+            ? "Captura inicial registrada · Sin disparos adicionales reportados"
+            : "Sin captura biométrica inicial · Sin disparos adicionales reportados");
+
+        const estadoMatchTexto = bioBloqueo
+          ? "🚨 ALERTA / NO MATCH"
+          : (tieneCapturaInicial ? "✓ MATCH OK" : "Sin captura inicial");
 
         document.getElementById("metaValidacionSesion").textContent = sesionValidada ? "Validada" : "Pendiente";
-        document.getElementById("metaBioCumplimiento").textContent = bioBloqueo ? "Alerta / No Match" : (biometriaIntegra ? "Cumplido" : "Pendiente");
+        document.getElementById("metaBioCumplimiento").textContent = bioBloqueo ? "Alerta / No Match" : (tieneCapturaInicial ? "Cumplido" : "Pendiente");
         document.getElementById("gridFirmaValidacion").innerHTML = `
           <div class="firma-card">
             <span class="firma-card-tag">Captura Inicial Trabajador (Única)</span>
-            <div class="firma-box ${bioPaquete.fotoInicialDataUrl ? "has-photo" : ""}">${bioPaquete.fotoInicialDataUrl ? `<img src="${bioPaquete.fotoInicialDataUrl}" alt="Captura biométrica inicial">` : `<span>Sin captura inicial</span>`}</div>
-            <span class="firma-ts">${bioPaquete.fotoInicialDataUrl ? "Referencia de identidad ✓" : "Requerida para match"}</span>
+            <div class="firma-box ${tieneCapturaInicial ? "has-photo" : ""}">${tieneCapturaInicial ? `<img src="${bioPaquete.fotoInicialDataUrl}" alt="Captura biométrica inicial">` : `<span>Sin captura inicial</span>`}</div>
+            <span class="firma-ts">${tieneCapturaInicial ? "Referencia biométrica ✓" : "No registrada"}</span>
           </div>
           <div class="firma-card">
             <span class="firma-card-tag">Firma Digital del Evaluado</span>
-            <div class="firma-box ${firmaImg ? "has-img" : ""}">${firmaImg ? `<img src="${firmaImg}" alt="Firma">` : `<span>${biometriaIntegra ? "Respaldo de sesión sin imagen en este PC" : "Sin firma"}</span>`}</div>
+            <div class="firma-box ${firmaImg ? "has-img" : ""}">${firmaImg ? `<img src="${firmaImg}" alt="Firma">` : `<span>${firmaPresente ? "Respaldo de sesión sin imagen en este PC" : "Sin firma"}</span>`}</div>
             <span class="firma-ts">${firmaImg ? "Firmado ✓" : "Verificación de sesión"}</span>
           </div>
           <div class="validacion-sesion-panel">
             <div class="val-item"><span>Estado de Sesión</span><strong>${sesionValidada ? "✓ Validada" : "Pendiente"}</strong></div>
-            <div class="val-item"><span>Match Biométrico</span><strong>${bioBloqueo ? "🚨 ALERTA / NO MATCH" : (bioPaquete.fotoInicialDataUrl ? "✓ MATCH OK" : "Pendiente")}</strong></div>
+            <div class="val-item"><span>Match Biométrico</span><strong>${estadoMatchTexto}</strong></div>
             <div class="val-item"><span>ID Sesión</span><strong>${sessionId}</strong></div>
             <div class="val-item"><span>RUT Empresa / Código</span><strong>${rutEmpresa || "--"} · ${codigoCompra || "--"}</strong></div>
           </div>
@@ -2098,7 +2112,7 @@
           <tr><td><strong>Fatiga y vigilancia sostenida</strong></td><td>Vigilancia (${modMap.vigilancia?.principal ?? "--"} · ${modMap.vigilancia?.estabilidad ?? "--"}) · Carga Dual (${modMap.cargadual?.principal ?? "--"})</td><td>${badgeCruce(cruceFatiga.clasif)}</td><td>${cruceFatiga.dictamen}</td></tr>
           <tr><td><strong>Síntesis global de cruce</strong></td><td>${completadosCount}/${requeridos.length} módulos · Test ${modMap.test_factores?.principal || (testMarcado ? "OK" : "Pend.")}</td><td>${badgeCruce(cruceGlobal.clasif)}</td><td>${cruceGlobal.dictamen}</td></tr>
           <tr><td><strong>Antecedentes HDV</strong></td><td>${hdvAnalisis.resumenCorto} (-${hdvAnalisis.deduccionPct}%)</td><td>${badgeCruce(hdvAnalisis.alertaCritica ? "BLOQUEO_HDV" : (hdvAnalisis.observacion ? "OBSERVADO" : "SIN ALERTA"))}</td><td>${hdvAnalisis.detalle}</td></tr>
-          <tr><td><strong>Biometría y match de disparos</strong></td><td>${matchResumenTexto}</td><td>${badgeCruce(bioBloqueo ? "BLOQUEO_BIO" : (bioPaquete.fotoInicialDataUrl ? "AUDITADO" : "PENDIENTE"))}</td><td>${bioBloqueo ? bioBloqueoDetalleEl.textContent : "Identidad coherente con captura inicial (sin fotos adicionales)."}</td></tr>
+          <tr><td><strong>Biometría y match de disparos</strong></td><td>${matchResumenTexto}</td><td>${badgeCruce(bioBloqueo ? "BLOQUEO_BIO" : (tieneCapturaInicial ? "AUDITADO" : "PENDIENTE"))}</td><td>${bioBloqueo ? bioBloqueoDetalleEl.textContent : (tieneCapturaInicial ? "Identidad coherente con captura inicial (sin fotos adicionales)." : "Captura biométrica inicial no registrada.")}</td></tr>
         `;
 
         const prescripciones = [
@@ -2167,7 +2181,7 @@
             vigenciaMeses, vigenciaDias: fechasVig.dias, venceFecha: fechasVig.fechaVencimientoStr,
             hashIntegridad: hashHex, urlValidacion: qrUrl, linkInforme: urlInformeDirecto,
             fechaRealEvaluacionIso: fechaBaseIso || null, fechaEmisionIso: fechaBaseIso || null, fechaEmision: fechasVig.fechaEmisionStr,
-            firma: firmaImg || null, firmaPresente: Boolean(firmaImg),
+            firma: firmaImg || null, firmaPresente,
             biometria: {
               fotoInicialDataUrl: bioPaquete.fotoInicialDataUrl || null,
               disparos: disparosEvaluados.map((d) => ({
@@ -2209,7 +2223,7 @@
                   folio, session_id: sessionId, modelo_calculo: MODELO_CALCULO, rut_empresa: rutEmpresa || null, codigo_compra: codigoCompra || null,
                   token_trabajador: tokenTrabajador || null, informe_generado: true, sesion_cerrada: true,
                   sesion_validada: sesionValidada, registro_biometrico_cumplido: biometriaIntegra,
-                  firma_presente: Boolean(firmaImg), firma_data_url: firmaImg || null,
+                  firma_presente: firmaPresente, firma_data_url: firmaImg || null,
                   biometria: resumenInforme.biometria,
                   perfil_cargo: perfilCargoDetectado, estado_resumen: estadoResumenCorto, dictamen: dictamenCorto,
                   resumen_ejecutivo: resumenEjecutivoTexto, brechas_observacion: brechasObservacion,
