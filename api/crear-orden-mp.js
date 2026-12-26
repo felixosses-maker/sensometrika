@@ -61,6 +61,7 @@ module.exports = async (req, res) => {
 
     const rawDoc = tipoDocumento || tipoDte || datosTributarios?.tipoDocumento || datosTributarios?.tipoDte || (segmento === 'b2b' ? 'FACTURA' : 'BOLETA');
     const docTrib = String(rawDoc).toUpperCase();
+    const tipoDteNum = docTrib === 'BOLETA' ? 39 : 33;
 
     const tribRut = datosTributarios?.rut || datosTributarios?.rutEmpresa || rutEmpresa || rut || '';
     const tribRazon = datosTributarios?.razonSocial || razonSocial || nombre || '';
@@ -80,6 +81,26 @@ module.exports = async (req, res) => {
       ...(rutLimpio ? { identification: { type: 'RUT', number: rutLimpio } } : {})
     };
 
+    const metadataOrden = {
+      orden_id: ordenId,
+      segmento,
+      env: extraMetadata?.env || segmento,
+      perfil_cargo: extraMetadata?.perfilCargo || '',
+      cargo_evaluado: extraMetadata?.cargo || cargo || '',
+      cupos: Number(extraMetadata?.cupos || 0) || 0,
+      session_id: extraMetadata?.session || '',
+      plan_id: planId || '',
+      nombre_plan: nombrePlan || '',
+      tipo_documento: docTrib,
+      receptor_rut: tribRut,
+      receptor_razon_social: tribRazon,
+      receptor_giro: tribGiro,
+      receptor_direccion: tribDireccion,
+      receptor_comuna: tribComuna,
+      cargo_responsable: cargo || '',
+      receptor_correo: String(email).trim()
+    };
+
     const preferencia = {
       items: [
         {
@@ -93,25 +114,8 @@ module.exports = async (req, res) => {
       ],
       payer,
       external_reference: ordenId,
-      metadata: {
-        orden_id: ordenId,
-        segmento,
-        env: extraMetadata?.env || segmento,
-        perfil_cargo: extraMetadata?.perfilCargo || '',
-        cargo_evaluado: extraMetadata?.cargo || cargo || '',
-        cupos: extraMetadata?.cupos || '',
-        session_id: extraMetadata?.session || '',
-        plan_id: planId || '',
-        nombre_plan: nombrePlan || '',
-        tipo_documento: docTrib,
-        receptor_rut: tribRut,
-        receptor_razon_social: tribRazon,
-        receptor_giro: tribGiro,
-        receptor_direccion: tribDireccion,
-        receptor_comuna: tribComuna,
-        cargo_responsable: cargo || '',
-        receptor_correo: String(email).trim()
-      },
+      metadata: metadataOrden,
+      ...(esLocal ? {} : { notification_url: `${baseUrl}/api/webhook-pago` }),
       back_urls: {
         success: `${baseUrl}/pago_resultado.html?status=approved&orden=${ordenId}&seg=${segQuery(segmento)}&doc=${docTrib}${extraSuffix}`,
         failure: `${baseUrl}/pago_resultado.html?status=failure&orden=${ordenId}&seg=${segQuery(segmento)}`,
@@ -140,6 +144,16 @@ module.exports = async (req, res) => {
       });
     }
 
+    // Registro inicial en Supabase (no bloquea el checkout si falla)
+    await registrarOrdenInicialSupabase({
+      ordenId,
+      segmento,
+      metadataOrden,
+      montoTotal: montoNumerico,
+      tipoDte: tipoDteNum,
+      preferenceId: data.id
+    });
+
     return res.status(200).json({
       url: data.init_point,
       init_point: data.init_point,
@@ -154,4 +168,53 @@ module.exports = async (req, res) => {
 
 function segQuery(seg) {
   return seg === 'b2b' ? 'b2b' : 'b2c';
+}
+
+async function registrarOrdenInicialSupabase({ ordenId, segmento, metadataOrden, montoTotal, tipoDte, preferenceId }) {
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceKey) return;
+
+  const montoNeto = Math.round(montoTotal / 1.19);
+  const montoIva = montoTotal - montoNeto;
+
+  try {
+    await fetch(`${supabaseUrl}/rest/v1/ordenes_pago?on_conflict=orden_id`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=ignore-duplicates,return=minimal'
+      },
+      body: JSON.stringify({
+        orden_id: ordenId,
+        pasarela: 'mercadopago',
+        segmento,
+        rama: metadataOrden.env || segmento,
+        session_id: metadataOrden.session_id || null,
+        codigo_compra: ordenId,
+        plan_id: metadataOrden.plan_id || null,
+        nombre_plan: metadataOrden.nombre_plan || null,
+        cupos: metadataOrden.cupos || 0,
+        estado_pago: 'PENDIENTE',
+        moneda: 'CLP',
+        monto_neto: montoNeto,
+        monto_iva: montoIva,
+        monto_total: montoTotal,
+        tipo_dte: tipoDte,
+        receptor_rut: metadataOrden.receptor_rut || null,
+        receptor_razon_social: metadataOrden.receptor_razon_social || null,
+        receptor_giro: metadataOrden.receptor_giro || null,
+        receptor_direccion: metadataOrden.receptor_direccion || null,
+        receptor_comuna: metadataOrden.receptor_comuna || null,
+        receptor_email: metadataOrden.receptor_correo || null,
+        estado_sii: 'PENDIENTE_EMISION',
+        sii_verificacion_folio: '18082536',
+        metadata: { ...metadataOrden, preference_id: preferenceId }
+      })
+    });
+  } catch (err) {
+    console.warn('No se pudo pre-registrar orden en Supabase:', err.message);
+  }
 }

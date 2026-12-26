@@ -122,7 +122,7 @@
     .card-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
     .card-title { font-size: 0.84rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--accent-cyan); }
 
-    .status-tag { font-family: 'JetBrains Mono', monospace; font-size: 0.66rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid transparent; }
+    .status-tag { font-family: 'JetBrains Mono', monospace; font-size: 0.66rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; }
     .tag-ok { color: #6ee7b7; background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.35); }
     .tag-warn { color: #fde68a; background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35); }
     .tag-err { color: #fca5a5; background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.4); }
@@ -392,7 +392,7 @@
       <article class="kpi-card">
         <div class="kpi-label">Compras Registradas</div>
         <div class="kpi-val" id="kpiCompras">0</div>
-        <div class="kpi-sub" id="kpiComprasSub">Aprobadas: 0 • Pendientes: 0</div>
+        <div class="kpi-sub" id="kpiComprasSub">SII pendiente: 0 • Emitidas: 0</div>
       </article>
 
       <article class="kpi-card">
@@ -426,7 +426,7 @@
               <input type="email" id="invCorreo" class="input-ctrl" placeholder="prevencion@empresa.cl" />
             </div>
             <div class="field">
-              <label for="invTrabajador">Nombre Trabajador (opcional para completar en registro)</label>
+              <label for="invTrabajador">Nombre Trabajador (opcional)</label>
               <input type="text" id="invTrabajador" class="input-ctrl" placeholder="Ej. Juan Pérez González" />
             </div>
             <div class="field">
@@ -545,6 +545,17 @@
 
         <article class="card">
           <div class="card-header">
+            <span class="card-title">Conciliación Órdenes & Estado SII (Manual / PAC)</span>
+            <button type="button" class="btn-ctrl" style="padding: 5px 9px; font-size: 0.68rem;" onclick="registrarOrdenManualSii()">+ Registrar Orden</button>
+          </div>
+          <div class="health-meta" style="margin-bottom: 8px;">
+            Sin conexión automática PAC/SII detectada en checkout: usa esta cola para controlar DTE 33/39 pendientes y registrar el folio emitido.
+          </div>
+          <div id="listaOrdenesSii" class="feed-list" style="max-height: 240px;"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
             <span class="card-title">Enlaces Emitidos & Seguimiento</span>
             <span class="mono" style="font-size: 0.7rem; color: var(--text-muted);" id="lblConteoInv">0 registros</span>
           </div>
@@ -573,6 +584,7 @@
             <button type="button" class="chip-filter" data-filter="SUPABASE" onclick="filtrarEventos('SUPABASE', this)">Supabase</button>
             <button type="button" class="chip-filter" data-filter="CORREO" onclick="filtrarEventos('CORREO', this)">Correos</button>
             <button type="button" class="chip-filter" data-filter="COMPRA" onclick="filtrarEventos('COMPRA', this)">Compras</button>
+            <button type="button" class="chip-filter" data-filter="SII" onclick="filtrarEventos('SII', this)">SII</button>
             <button type="button" class="chip-filter" data-filter="RED" onclick="filtrarEventos('RED', this)">Red</button>
             <button type="button" class="chip-filter" data-filter="INVITE" onclick="filtrarEventos('INVITE', this)">Invitaciones</button>
           </div>
@@ -650,6 +662,7 @@
     const STORAGE_CFG = 'sensometrika_consola_cfg_v1';
     const STORAGE_INVITES = 'sensometrika_b2b_invitaciones_v1';
     const STORAGE_EVENTS = 'sensometrika_consola_eventos_v1';
+    const STORAGE_SII_ORDERS = 'sensometrika_ordenes_sii_v1';
 
     const RUTAS_ENTRADA_DEMO = {
       demo_empresa: 'demo_empresa/demo_empresa.html',
@@ -788,6 +801,127 @@
       }
     }
 
+    function obtenerOrdenesSii() {
+      let lista = [];
+      try {
+        lista = JSON.parse(localStorage.getItem(STORAGE_SII_ORDERS) || '[]');
+        if (!Array.isArray(lista)) lista = [];
+      } catch (_e) { lista = []; }
+
+      // Sembrar orden pendiente desde localStorage si existe pedido B2B/MP
+      try {
+        const pedido = JSON.parse(localStorage.getItem('sensometrika_plan_pedido') || 'null');
+        const ordenId = pedido && (pedido.orden || pedido.codigoCompra);
+        if (ordenId && !lista.some((o) => o.ordenId === ordenId)) {
+          const trib = pedido.tributacion || pedido.datosTributarios || {};
+          const tipoDoc = (trib.tipoDocumento || pedido.tipoDocumento || 'FACTURA').toUpperCase();
+          lista.unshift({
+            ordenId,
+            empresa: pedido.empresa || pedido.razonSocial || 'Cliente Portal',
+            rut: trib.rut || pedido.rutEmpresa || pedido.rut || '--',
+            tipoDoc: tipoDoc === 'BOLETA' ? 'DTE 39' : 'DTE 33',
+            monto: pedido.monto || '--',
+            estadoPago: 'PENDIENTE_VERIFICACION',
+            estadoSii: 'PENDIENTE_EMISION',
+            folioDte: '',
+            ts: new Date().toISOString()
+          });
+          localStorage.setItem(STORAGE_SII_ORDERS, JSON.stringify(lista));
+        }
+      } catch (_e) {}
+
+      return lista;
+    }
+
+    function guardarOrdenesSii(lista) {
+      localStorage.setItem(STORAGE_SII_ORDERS, JSON.stringify(lista));
+      renderizarOrdenesSii(lista);
+      actualizarKPIs();
+    }
+
+    function registrarOrdenManualSii() {
+      const ordenId = `SMK-${Date.now()}`;
+      const empresa = document.getElementById('invEmpresa').value.trim() || 'Empresa Mandante';
+      const lista = obtenerOrdenesSii();
+      lista.unshift({
+        ordenId,
+        empresa,
+        rut: '--',
+        tipoDoc: 'DTE 33',
+        monto: '--',
+        estadoPago: 'APROBADA_MANUAL',
+        estadoSii: 'PENDIENTE_EMISION',
+        folioDte: '',
+        ts: new Date().toISOString()
+      });
+      guardarOrdenesSii(lista);
+      registrarEvento('COMPRA', `Orden registrada: ${ordenId}`, `${empresa} • SII: PENDIENTE_EMISION`);
+      mostrarToast('Orden agregada a cola SII');
+    }
+
+    function marcarDteEmitido(ordenId) {
+      const folio = prompt(`Ingresa el folio DTE emitido en SII para ${ordenId}:`);
+      if (!folio || !folio.trim()) return;
+      const lista = obtenerOrdenesSii().map((o) =>
+        o.ordenId === ordenId ? { ...o, estadoSii: 'EMITIDA', folioDte: folio.trim() } : o
+      );
+      guardarOrdenesSii(lista);
+      registrarEvento('SII', `DTE emitido (${folio.trim()})`, `Orden ${ordenId} conciliada.`);
+      mostrarToast('Folio DTE guardado');
+    }
+
+    function renderizarOrdenesSii(lista) {
+      const cont = document.getElementById('listaOrdenesSii');
+      if (!lista.length) {
+        cont.innerHTML = `<div class="health-meta">Sin órdenes registradas en la cola tributaria.</div>`;
+        return;
+      }
+      cont.innerHTML = '';
+      lista.slice(0, 15).forEach((o) => {
+        const emitida = o.estadoSii === 'EMITIDA';
+        const card = document.createElement('div');
+        card.className = 'invite-card';
+        const top = document.createElement('div');
+        top.className = 'invite-card-top';
+        const info = document.createElement('div');
+        const t = document.createElement('div');
+        t.className = 'feed-title';
+        t.textContent = `${o.ordenId} · ${o.empresa}`;
+        const d = document.createElement('div');
+        d.className = 'feed-desc';
+        d.textContent = `${o.tipoDoc} • RUT: ${o.rut || '--'} • Pago: ${o.estadoPago}${o.folioDte ? ' • Folio: ' + o.folioDte : ''}`;
+        info.append(t, d);
+
+        const badge = document.createElement('span');
+        badge.className = `status-tag ${emitida ? 'tag-ok' : 'tag-warn'}`;
+        badge.textContent = emitida ? 'SII EMITIDA' : 'PENDIENTE SII';
+        top.append(info, badge);
+
+        const row = document.createElement('div');
+        row.className = 'btn-row';
+        const btnCopy = document.createElement('button');
+        btnCopy.type = 'button';
+        btnCopy.className = 'btn-ctrl';
+        btnCopy.style.cssText = 'padding:5px 9px;font-size:0.68rem;';
+        btnCopy.textContent = 'Copiar Datos SII';
+        btnCopy.onclick = () => copiarSeguro(`${o.ordenId} | ${o.empresa} | RUT ${o.rut} | ${o.tipoDoc}`);
+        row.appendChild(btnCopy);
+
+        if (!emitida) {
+          const btnEmit = document.createElement('button');
+          btnEmit.type = 'button';
+          btnEmit.className = 'btn-ctrl btn-success';
+          btnEmit.style.cssText = 'padding:5px 9px;font-size:0.68rem;';
+          btnEmit.textContent = 'Marcar DTE Emitido';
+          btnEmit.onclick = () => marcarDteEmitido(o.ordenId);
+          row.appendChild(btnEmit);
+        }
+
+        card.append(top, row);
+        cont.appendChild(card);
+      });
+    }
+
     function obtenerEventosLocales() {
       try {
         const arr = JSON.parse(localStorage.getItem(STORAGE_EVENTS) || '[]');
@@ -863,20 +997,24 @@
 
     function configurarRealtimeSupabase() {
       if (realtimeChannel && realtimeClient) {
-        realtimeClient.removeChannel(realtimeChannel);
+        try { realtimeClient.removeChannel(realtimeChannel); } catch (_e) {}
         realtimeChannel = null;
       }
       if (!cfg.url || !cfg.anonKey || !window.supabase || typeof window.supabase.createClient !== 'function') return;
 
-      realtimeClient = window.supabase.createClient(cfg.url, cfg.anonKey);
+      if (!realtimeClient) {
+        realtimeClient = window.supabase.createClient(cfg.url, cfg.anonKey);
+      }
       realtimeChannel = realtimeClient
         .channel(`smk_console_${cfg.tablaEventos}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: cfg.tablaEventos }, (payload) => {
           const r = payload.new || payload.old || {};
+          const mod = String(r.module_code || '');
+          const esCompra = mod.startsWith('PAGO_APROBADO');
           fusionarEventos([{
             id: `rt_${r.id || Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-            tipo: String(r.tipo || r.categoria || 'SUPABASE').toUpperCase(),
-            titulo: r.titulo || r.module_code || `Realtime ${payload.eventType}`,
+            tipo: esCompra ? 'COMPRA' : String(r.tipo || r.categoria || 'SUPABASE').toUpperCase(),
+            titulo: r.titulo || mod || `Realtime ${payload.eventType}`,
             desc: r.evaluated_name || r.company_id || 'Actualización recibida desde Supabase.',
             ts: r.created_at || new Date().toISOString()
           }]);
@@ -915,15 +1053,18 @@
           tag.className = 'status-tag tag-ok';
           meta.textContent = `Tabla "${cfg.tablaEventos}" • ${Array.isArray(rows) ? rows.length : 0} registros recientes`;
           if (Array.isArray(rows) && rows.length > 0) {
-            const normalizados = rows.map((r, idx) => ({
-              id: `sb_${r.id ?? idx}`,
-              tipo: String(r.tipo || r.categoria || r.module_code || 'SUPABASE').toUpperCase(),
-              titulo: r.titulo || r.evento || r.module_code || 'Evento Supabase',
-              desc: r.detalle || r.descripcion || r.evaluated_name || r.company_id || 'Registro sincronizado',
-              ts: r.created_at || r.timestamp || new Date().toISOString()
-            }));
-            const combinados = fusionarEventos(normalizados);
-            renderizarEventos(combinados);
+            const normalizados = rows.map((r, idx) => {
+              const mod = String(r.module_code || '');
+              const esCompra = mod.startsWith('PAGO_APROBADO');
+              return {
+                id: `sb_${r.id ?? idx}`,
+                tipo: esCompra ? 'COMPRA' : String(r.tipo || r.categoria || mod || 'SUPABASE').toUpperCase(),
+                titulo: r.titulo || r.evento || mod || 'Evento Supabase',
+                desc: r.detalle || r.descripcion || r.evaluated_name || r.company_id || 'Registro sincronizado',
+                ts: r.created_at || r.timestamp || new Date().toISOString()
+              };
+            });
+            renderizarEventos(fusionarEventos(normalizados));
           }
         } else {
           tag.textContent = `HTTP ${res.status}`;
@@ -1372,15 +1513,16 @@
     }
 
     function actualizarKPIs() {
-      const eventos = obtenerEventosLocales();
       const invites = obtenerInvitaciones();
+      const ordenes = obtenerOrdenesSii();
       const cupos = obtenerCuposDisponibles();
-      const compras = eventos.filter((e) => e.tipo === 'COMPRA').length;
+      const emitidasSii = ordenes.filter((o) => o.estadoSii === 'EMITIDA').length;
+      const pendientesSii = ordenes.length - emitidasSii;
       const activasInv = invites.filter((i) => i.estado === 'ACTIVA').length;
 
       document.getElementById('kpiCupos').textContent = String(cupos);
-      document.getElementById('kpiCompras').textContent = String(compras);
-      document.getElementById('kpiComprasSub').textContent = `Aprobadas: ${compras} • Pendientes: 0`;
+      document.getElementById('kpiCompras').textContent = String(ordenes.length);
+      document.getElementById('kpiComprasSub').textContent = `SII pendiente: ${pendientesSii} • Emitidas: ${emitidasSii}`;
       document.getElementById('kpiDemos').textContent = String(invites.length);
       document.getElementById('kpiDemosSub').textContent = `Activas: ${activasInv} • Total: ${invites.length}`;
 
@@ -1391,6 +1533,7 @@
     function simularEventoDemo() {
       const muestras = [
         ['COMPRA', 'Orden B2B Confirmada', 'Paquete de evaluaciones corporativas registrado.'],
+        ['SII', 'Cola Tributaria Revisada', 'DTE pendiente de emisión en portal SII.'],
         ['CORREO', 'Informe Enviado a APR', 'Comprobante y resumen enviados sin incidencias.'],
         ['VERCEL', 'Latencia de Edge Verificada', 'Respuesta estable en nodos activos.']
       ];
@@ -1429,9 +1572,11 @@
     async function refrescarTodo(silencioso = false) {
       await Promise.all([verificarTelemetriaRedYVercel(), verificarSupabase()]);
       const invites = obtenerInvitaciones();
+      const ordenes = obtenerOrdenesSii();
       renderizarEventos(obtenerEventosLocales());
       renderizarInvitaciones(invites);
       renderizarAgendaContactos(invites);
+      renderizarOrdenesSii(ordenes);
       actualizarEstadoCorreo();
       actualizarKPIs();
       document.getElementById('lblUltimaSync').textContent = `Sync: ${new Date().toTimeString().slice(0, 8)}`;
