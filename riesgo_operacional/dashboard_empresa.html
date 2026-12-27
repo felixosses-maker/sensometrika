@@ -1071,15 +1071,44 @@
         box.style.display = "block";
       }
 
+      function esCargoGenericoPlaceholder(nombre) {
+        const n = String(nombre || "").trim().toLowerCase();
+        return !n || n === "cargo operacional" || n === "cargo" || n === "perfil operacional";
+      }
+
       function normalizarCargosLista(rawCargos, cuposFallback) {
-        const arr = Array.isArray(rawCargos) ? rawCargos : [];
+        let fuente = rawCargos;
+        if (typeof fuente === "string") {
+          const trimmed = fuente.trim();
+          if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+            fuente = parseSafe(trimmed, []);
+          } else if (trimmed) {
+            fuente = trimmed.split(",").map(function (s) {
+              return { cargo: s.trim(), comprados: cuposFallback || 1 };
+            });
+          }
+        }
+        if (fuente && !Array.isArray(fuente) && typeof fuente === "object") {
+          fuente = Object.entries(fuente).map(function (entry) {
+            const val = entry[1];
+            if (val && typeof val === "object") {
+              return Object.assign({ cargo: entry[0] }, val);
+            }
+            return { cargo: entry[0], comprados: val };
+          });
+        }
+
+        const arr = Array.isArray(fuente) ? fuente : [];
         const limpios = arr
           .filter(function (c) {
-            return c && typeof c === "object" && Number(c.comprados ?? c.cantidad ?? c.asignados ?? c.cupos ?? 0) > 0;
+            if (!c || typeof c !== "object") return false;
+            const cant = Number(c.comprados ?? c.cantidad ?? c.asignados ?? c.cupos ?? c.unidades ?? 0);
+            const nombre = String(c.cargo || c.nombre || c.perfil || c.label || c.id || "").trim();
+            return cant > 0 && Boolean(nombre);
           })
           .map(function (c) {
-            const cant = Math.max(0, parseInt(c.comprados ?? c.cantidad ?? c.asignados ?? c.cupos ?? 0, 10) || 0);
-            const nombreCargo = String(c.cargo || c.nombre || c.id || "Cargo Operacional").trim();
+            const cant = Math.max(0, parseInt(c.comprados ?? c.cantidad ?? c.asignados ?? c.cupos ?? c.unidades ?? 0, 10) || 0);
+            const nombreCargo = String(c.cargo || c.nombre || c.perfil || c.label || c.id || "Cargo Operacional").trim();
             return {
               id: c.id || nombreCargo.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
               cargo: nombreCargo,
@@ -1100,72 +1129,129 @@
         return [];
       }
 
+      function extraerCargosDeObjeto(obj, cuposFallback) {
+        if (!obj || typeof obj !== "object") return [];
+        const candidatos = [
+          obj.comprados,
+          obj.cargos,
+          obj.cargosComprados,
+          obj.cargos_comprados,
+          obj.perfiles,
+          obj.detalleCargos,
+          obj.items,
+          obj.carrito
+        ];
+        for (let i = 0; i < candidatos.length; i++) {
+          const parsed = normalizarCargosLista(candidatos[i], 0);
+          if (parsed.length > 0) return parsed;
+        }
+        return normalizarCargosLista([], cuposFallback);
+      }
+
       function construirEstadoConsolidadoRO() {
         const guardada = parseSafe(localStorage.getItem(STORAGE_EMPRESA_RO), null) || parseSafe(localStorage.getItem("smk_ro_empresa"), null);
         const ordenPago = parseSafe(localStorage.getItem("smk_ro_orden_pago"), null);
         const empBase = parseSafe(localStorage.getItem("sensometrika_datos_empresa"), {});
+        const sesionApr = parseSafe(sessionStorage.getItem("smk_apr_sesion_verificada"), {});
+        const comprasSesion = Array.isArray(sesionApr && sesionApr.compras) ? sesionApr.compras : [];
 
         const fuentePrincipal = guardada || ordenPago || empBase || {};
-        const empresa = decodeURIComponent(urlParams.get("empresa") || "") || fuentePrincipal.empresa || "SENSOMETRIKA";
-        const rutEmpresa = decodeURIComponent(urlParams.get("rutEmpresa") || "") || fuentePrincipal.rutEmpresa || "78.553.139-6";
+        const empresa = decodeURIComponent(urlParams.get("empresa") || "") || fuentePrincipal.empresa || (ordenPago && ordenPago.empresa) || "SENSOMETRIKA";
+        const rutEmpresa = decodeURIComponent(urlParams.get("rutEmpresa") || "") || fuentePrincipal.rutEmpresa || (ordenPago && ordenPago.rutEmpresa) || "78.553.139-6";
         const correoApr =
           decodeURIComponent(urlParams.get("correo_apr") || urlParams.get("correo") || "") ||
           fuentePrincipal.correoApr ||
           fuentePrincipal.correo ||
           "contacto@sensometrika.com";
 
-        let lotes = Array.isArray(fuentePrincipal.comprasLotes)
-          ? fuentePrincipal.comprasLotes.map(function (l) {
-              const cuposLote = Math.max(0, parseInt(l.cupos ?? l.cuposTotal ?? 0, 10) || 0);
-              return {
-                codigoCompra: extraerCodigoCompra(l, "COMPRA_RO"),
-                rutEmpresa: limpiarRut(l.rutEmpresa || rutEmpresa),
-                razonSocial: l.razonSocial || l.empresa || empresa,
-                cupos: cuposLote,
-                cargos: normalizarCargosLista(l.cargos, cuposLote),
-                fecha: l.fecha || new Date().toISOString()
-              };
-            }).filter(function (l) { return l.cupos > 0; })
-          : [];
+        const lotesMap = new Map();
 
-        const cargosBase = normalizarCargosLista(
-          fuentePrincipal.comprados || fuentePrincipal.cargos,
-          fuentePrincipal.cuposTotal ?? fuentePrincipal.cupos ?? fuentePrincipal.cuposAsignados ?? 10
-        );
+        function registrarLote(l, rutDef, empDef) {
+          if (!l || typeof l !== "object") return;
+          const cuposLote = Math.max(0, parseInt(l.cupos ?? l.cuposTotal ?? l.cantidad ?? 0, 10) || 0);
+          const cargosLote = extraerCargosDeObjeto(l, cuposLote);
+          const sumaCargos = cargosLote.reduce(function (acc, c) { return acc + (parseInt(c.comprados, 10) || 0); }, 0);
+          const totalFinal = Math.max(cuposLote, sumaCargos);
+          if (totalFinal <= 0) return;
 
-        const sumaCargosBase = cargosBase.reduce(function (acc, c) { return acc + c.comprados; }, 0);
-        let cuposTotal = Math.max(
-          sumaCargosBase,
-          parseInt(fuentePrincipal.cuposTotal ?? fuentePrincipal.cupos ?? fuentePrincipal.cuposAsignados ?? 0, 10) || 0
-        );
+          const cod = extraerCodigoCompra(l, "COMPRA_RO");
+          const previo = lotesMap.get(cod);
+          if (!previo) {
+            lotesMap.set(cod, {
+              codigoCompra: cod,
+              rutEmpresa: limpiarRut(l.rutEmpresa || rutDef),
+              razonSocial: l.razonSocial || l.empresa || empDef,
+              cupos: totalFinal,
+              cargos: cargosLote,
+              fecha: l.fecha || new Date().toISOString()
+            });
+            return;
+          }
+
+          const previoSoloGenerico = previo.cargos.length === 1 && esCargoGenericoPlaceholder(previo.cargos[0].cargo);
+          const nuevoTieneEspecificos = cargosLote.length > 0 && !(cargosLote.length === 1 && esCargoGenericoPlaceholder(cargosLote[0].cargo));
+
+          if (previoSoloGenerico && nuevoTieneEspecificos) {
+            previo.cargos = cargosLote;
+          } else if (nuevoTieneEspecificos) {
+            cargosLote.forEach(function (c) {
+              const ex = previo.cargos.find(function (x) { return x.cargo.toLowerCase() === c.cargo.toLowerCase(); });
+              if (ex) {
+                ex.comprados = Math.max(ex.comprados, c.comprados);
+              } else {
+                previo.cargos.push(c);
+              }
+            });
+          }
+          previo.cupos = Math.max(previo.cupos, totalFinal);
+        }
+
+        const fuentesLotes = [
+          Array.isArray(fuentePrincipal.comprasLotes) ? fuentePrincipal.comprasLotes : [],
+          Array.isArray(ordenPago && ordenPago.comprasLotes) ? ordenPago.comprasLotes : [],
+          comprasSesion
+        ];
+        fuentesLotes.forEach(function (lista) {
+          lista.forEach(function (l) { registrarLote(l, rutEmpresa, empresa); });
+        });
+
+        const cargosGuardada = extraerCargosDeObjeto(guardada, 0);
+        const cargosOrden = extraerCargosDeObjeto(ordenPago, 0);
+        const cargosBase = cargosGuardada.some(function (c) { return !esCargoGenericoPlaceholder(c.cargo); })
+          ? cargosGuardada
+          : (cargosOrden.length > 0 ? cargosOrden : extraerCargosDeObjeto(fuentePrincipal, fuentePrincipal.cuposTotal ?? fuentePrincipal.cupos ?? 10));
 
         const cuposUrl = parseInt(urlParams.get("cupos") || "", 10);
         const codigoCompraUrl = decodeURIComponent(urlParams.get("codigoCompra") || urlParams.get("compraId") || urlParams.get("ordenId") || "").trim();
+        const cargosUrlRaw = decodeURIComponent(urlParams.get("cargos") || "").trim();
+        const cargoUrl = decodeURIComponent(urlParams.get("cargo") || "").trim();
 
         if (Number.isFinite(cuposUrl) && cuposUrl > 0) {
           const codUrl = codigoCompraUrl || extraerCodigoCompra(fuentePrincipal, `COMPRA_URL_${cuposUrl}`);
-          const cargoUrl = decodeURIComponent(urlParams.get("cargo") || "").trim();
-          const cargosUrl = cargoUrl
-            ? [{ id: cargoUrl.toLowerCase().replace(/[^a-z0-9]+/g, "_"), cargo: cargoUrl, comprados: cuposUrl }]
-            : cargosBase;
+          const cargosUrl = cargosUrlRaw
+            ? normalizarCargosLista(cargosUrlRaw, cuposUrl)
+            : (cargoUrl
+                ? [{ id: cargoUrl.toLowerCase().replace(/[^a-z0-9]+/g, "_"), cargo: cargoUrl, comprados: cuposUrl }]
+                : cargosBase);
+          registrarLote({
+            codigoCompra: codUrl,
+            rutEmpresa: rutEmpresa,
+            empresa: empresa,
+            cupos: cuposUrl,
+            cargos: cargosUrl
+          }, rutEmpresa, empresa);
+        }
 
-          const idxExistente = lotes.findIndex(function (l) { return l.codigoCompra === codUrl; });
-          if (idxExistente >= 0) {
-            lotes[idxExistente].cupos = cuposUrl;
-            lotes[idxExistente].cargos = cargosUrl;
-          } else {
-            lotes.push({
-              codigoCompra: codUrl,
-              rutEmpresa: limpiarRut(rutEmpresa),
-              razonSocial: empresa,
-              cupos: cuposUrl,
-              cargos: cargosUrl,
-              fecha: new Date().toISOString()
-            });
-          }
-          cuposTotal = lotes.reduce(function (acc, l) { return acc + (parseInt(l.cupos, 10) || 0); }, 0);
-        } else if (lotes.length === 0 && cuposTotal > 0) {
-          const codDef = codigoCompraUrl || extraerCodigoCompra(fuentePrincipal, "COMPRA_RO_ACTIVA");
+        let lotes = Array.from(lotesMap.values());
+        const sumaCargosBase = cargosBase.reduce(function (acc, c) { return acc + c.comprados; }, 0);
+        let cuposTotal = Math.max(
+          sumaCargosBase,
+          parseInt(fuentePrincipal.cuposTotal ?? fuentePrincipal.cupos ?? fuentePrincipal.cuposAsignados ?? 0, 10) || 0,
+          parseInt(ordenPago && (ordenPago.cuposTotal ?? ordenPago.cupos) || 0, 10) || 0
+        );
+
+        if (lotes.length === 0 && cuposTotal > 0) {
+          const codDef = codigoCompraUrl || extraerCodigoCompra(ordenPago, "") || extraerCodigoCompra(fuentePrincipal, "COMPRA_RO_ACTIVA");
           lotes.push({
             codigoCompra: codDef,
             rutEmpresa: limpiarRut(rutEmpresa),
@@ -1175,13 +1261,14 @@
             fecha: new Date().toISOString()
           });
         } else if (lotes.length > 0) {
-          cuposTotal = lotes.reduce(function (acc, l) { return acc + (parseInt(l.cupos, 10) || 0); }, 0);
+          const sumaLotes = lotes.reduce(function (acc, l) { return acc + (parseInt(l.cupos, 10) || 0); }, 0);
+          cuposTotal = Math.max(cuposTotal, sumaLotes);
         }
 
         const cargosConsolidados = [];
         lotes.forEach(function (l) {
           (l.cargos || []).forEach(function (c) {
-            const existente = cargosConsolidados.find(function (x) { return x.cargo === c.cargo; });
+            const existente = cargosConsolidados.find(function (x) { return x.cargo.toLowerCase() === c.cargo.toLowerCase(); });
             if (existente) {
               existente.comprados += parseInt(c.comprados, 10) || 0;
             } else {
@@ -1652,6 +1739,51 @@
         return null;
       }
 
+      function hidratarCargosRemotosRO(filas) {
+        if (!Array.isArray(filas) || filas.length === 0) return;
+        const empresaActualNorm = String(empresaDataRO.empresa || "").trim().toLowerCase();
+        let actualizo = false;
+
+        filas.forEach(function (f) {
+          const m = f.metrics || {};
+          const rutEmpFila = limpiarRut(m.rut_empresa || m.rutEmpresa || f.evaluated_rut || "");
+          const empFilaNorm = String(f.company_id || "").trim().toLowerCase();
+          const coincideEmpresa =
+            (!rutEmpresaLimpio && !empresaActualNorm) ||
+            (rutEmpresaLimpio && rutEmpFila === rutEmpresaLimpio) ||
+            (empresaActualNorm && empFilaNorm === empresaActualNorm);
+          if (!coincideEmpresa) return;
+
+          const cargosFila = extraerCargosDeObjeto(m, 0);
+          if (!cargosFila.length || cargosFila.every(function (c) { return esCargoGenericoPlaceholder(c.cargo); })) return;
+
+          const codFila = extraerCodigoCompra(m, "");
+          const loteDestino = codFila
+            ? (empresaDataRO.comprasLotes || []).find(function (l) { return l.codigoCompra === codFila; })
+            : (empresaDataRO.comprasLotes && empresaDataRO.comprasLotes[0]);
+
+          if (loteDestino && (!loteDestino.cargos || loteDestino.cargos.every(function (c) { return esCargoGenericoPlaceholder(c.cargo); }))) {
+            loteDestino.cargos = cargosFila;
+            actualizo = true;
+          }
+        });
+
+        if (actualizo) {
+          const consolidados = [];
+          (empresaDataRO.comprasLotes || []).forEach(function (l) {
+            (l.cargos || []).forEach(function (c) {
+              const ex = consolidados.find(function (x) { return x.cargo.toLowerCase() === c.cargo.toLowerCase(); });
+              if (ex) ex.comprados += parseInt(c.comprados, 10) || 0;
+              else consolidados.push({ id: c.id, cargo: c.cargo, comprados: parseInt(c.comprados, 10) || 0 });
+            });
+          });
+          if (consolidados.length) {
+            empresaDataRO.comprados = consolidados;
+            localStorage.setItem(STORAGE_EMPRESA_RO, JSON.stringify(empresaDataRO));
+          }
+        }
+      }
+
       function fusionarEmisionesRemotasEnNominaRO(filas) {
         if (!Array.isArray(filas) || filas.length === 0) return;
 
@@ -1738,6 +1870,7 @@
             pillEl.textContent = "● En Vivo · Multi-Terminal Conectado";
           }
 
+          hidratarCargosRemotosRO(filas);
           fusionarEmisionesRemotasEnNominaRO(filas);
 
           const mapa = {};
@@ -2076,6 +2209,7 @@
           filtroActualRO: filtroActualRO,
           codigoCompraSeleccionadoRO: codigoCompraSeleccionadoRO,
           cuposTotal: empresaDataRO.cuposTotal || 0,
+          cargosKey: (empresaDataRO.comprados || []).map(function (c) { return c.cargo + ":" + c.comprados; }).join("|"),
           nomina: nominaEmp.map(function (r) {
             return {
               token: r.token,
