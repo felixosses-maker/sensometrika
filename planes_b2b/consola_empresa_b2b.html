@@ -911,6 +911,13 @@
       return String(rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
     }
 
+    function crearSessionIntentoUnico(cRut) {
+      const rand = (window.crypto && typeof window.crypto.randomUUID === 'function')
+        ? window.crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase()
+        : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`.toUpperCase();
+      return `ATT_${ordenKey}_${cRut || 'TRAB'}_${Date.now()}_${rand}`;
+    }
+
     function normalizarTextoComparacion(txt) {
       return String(txt || '')
         .normalize('NFD')
@@ -1066,13 +1073,11 @@
 
     let listaOrdenesEmpresa = registrarOrdenEnHistorial();
 
-    const sessionBase = urlParams.get('session')
-      || `${ordenKey}_${Date.now()}`;
-
     let filtroNominaActual = 'TODOS';
     let ultimoEnlaceGenerado = '';
     let ultimoRegistroEmitido = null;
-    let estadosRemotosPorRut = {};
+    let estadosRemotosPorIntento = {};
+    let estadosRemotosLegadoPorRut = {};
     let suscripcionRealtimeActiva = false;
 
     function obtenerNomina() {
@@ -1113,15 +1118,16 @@
       const mapa = new Map();
 
       const claveUnica = (item) => {
+        const sId = String(item.session || item.attempt_id || '').trim();
+        if (sId) return `SES_${sId}`;
         const cRut = limpiarRut(item.rut);
-        const sId = String(item.session || '').trim();
-        return cRut ? `RUT_${cRut}` : `SES_${sId}`;
+        return `RUT_${cRut}`;
       };
 
       const incorporar = (item, desdeRemoto) => {
         if (!item) return;
         const cRut = limpiarRut(item.rut);
-        const sId = String(item.session || '').trim();
+        const sId = String(item.session || item.attempt_id || '').trim();
         if (!cRut && !sId) return;
 
         const key = claveUnica(item);
@@ -1135,7 +1141,8 @@
           correo_apr: (item.correo_apr || (previo && previo.correo_apr) || correoEncargadoAPR || '').trim(),
           plan: normalizarPlan(item.plan || (previo && previo.plan) || planBase),
           orden: (item.orden || (previo && previo.orden) || ordenActual).trim(),
-          session: sId || (previo && previo.session) || `${ordenKey}_${cRut || Date.now()}`,
+          session: sId || (previo && previo.session) || crearSessionIntentoUnico(cRut),
+          attempt_id: sId || (previo && previo.attempt_id) || '',
           correoEnviado: Boolean(item.correoEnviado || (previo && previo.correoEnviado)),
           canalCorreo: (item.correoEnviado || (previo && previo.correoEnviado))
             ? 'Enviado (sensometrika.com)'
@@ -1161,14 +1168,13 @@
           cargo: normalizado.cargo || previo.cargo,
           correo: normalizado.correo || previo.correo,
           telefono: normalizado.telefono || previo.telefono,
-          session: desdeRemoto && previo.session && previo.session.startsWith(ordenKey)
-            ? previo.session
-            : (normalizado.session || previo.session),
+          session: previo.session || normalizado.session,
+          attempt_id: previo.attempt_id || normalizado.attempt_id || previo.session || normalizado.session,
           correoEnviado: Boolean(previo.correoEnviado || normalizado.correoEnviado),
           canalCorreo: (previo.correoEnviado || normalizado.correoEnviado)
             ? 'Enviado (sensometrika.com)'
             : masReciente.canalCorreo,
-          fecha: fCurr >= fPrev ? normalizado.fecha : previo.fecha
+          fecha: desdeRemoto ? (previo.fecha || normalizado.fecha) : (fCurr >= fPrev ? normalizado.fecha : previo.fecha)
         });
       };
 
@@ -1247,14 +1253,17 @@
 
         const mapaFilas = new Map();
         [...filasEmpresa, ...filasPorRut].forEach((r, idx) => {
-          const k = `${limpiarRut(r.evaluated_rut)}_${r.module_code || ''}_${r.created_at || idx}`;
+          const m = r.metrics || {};
+          const sKey = String(m.session_id || m.attempt_id || '').trim();
+          const k = `${limpiarRut(r.evaluated_rut)}_${sKey || 'NO_SES'}_${r.module_code || ''}_${r.created_at || idx}`;
           if (!mapaFilas.has(k)) mapaFilas.set(k, r);
         });
         const todasEvals = Array.from(mapaFilas.values());
 
         const emisionesRemotas = [];
         const ordenesDetectadas = [];
-        const mapaEstados = {};
+        const mapaEstadosIntento = {};
+        const mapaEstadosLegado = {};
 
         todasEvals.forEach((row) => {
           const cRut = limpiarRut(row.evaluated_rut);
@@ -1262,6 +1271,7 @@
           const mod = String(row.module_code || '').toUpperCase();
           const empFila = normalizarTextoComparacion(row.company_id);
           const ordFila = normalizarTextoComparacion(m.orden || '');
+          const sId = String(m.session_id || m.attempt_id || '').trim();
 
           if (m.orden) {
             ordenesDetectadas.push({
@@ -1277,10 +1287,11 @@
             const coincideOrden = !ordComp || !ordFila || ordFila === ordComp;
             const coincideEmpresa = !empComp || empComp === 'EMPRESA MANDANTE' || !empFila || empFila.includes(empComp) || empComp.includes(empFila);
 
-            if (coincideOrden && coincideEmpresa && (cRut || m.session_id)) {
+            if (coincideOrden && coincideEmpresa && (cRut || sId)) {
               if (m.cupos_totales && parseInt(m.cupos_totales, 10) > 0 && ordFila === ordComp) {
                 totalCupos = parseInt(m.cupos_totales, 10);
               }
+              const sesionFinal = sId || `${ordenKey}_${cRut || Date.now()}`;
               emisionesRemotas.push({
                 nombre: (row.evaluated_name || m.nombre || 'TRABAJADOR').trim(),
                 rut: formatearRutChileno(row.evaluated_rut || m.rut || ''),
@@ -1290,7 +1301,8 @@
                 correo_apr: (m.correo_apr || correoEncargadoAPR || '').trim(),
                 plan: normalizarPlan(m.plan || row.modality_code || planBase),
                 orden: (m.orden || ordenActual).trim(),
-                session: (m.session_id || `${ordenKey}_${cRut || Date.now()}`).trim(),
+                session: sesionFinal,
+                attempt_id: sesionFinal,
                 correoEnviado: Boolean(m.correo_enviado),
                 canalCorreo: m.correo_enviado ? 'Enviado (sensometrika.com)' : 'Pendiente / Reintentar',
                 correoError: m.correo_error || '',
@@ -1303,15 +1315,21 @@
           if (!cRut) return;
           if (ordComp && ordFila && ordFila !== ordComp) return;
 
-          mapaEstados[cRut] = mapaEstados[cRut] || { ejecutado: false, enEjecucion: false };
-          mapaEstados[cRut].enEjecucion = true;
-
-          if (
+          const completo = (
             m.sesion_completa === true ||
             mod === 'INFORME_B2B_VISUALIZADO' ||
             mod === 'INFORME_B2B_IMPRIMIR_PDF'
-          ) {
-            mapaEstados[cRut].ejecutado = true;
+          );
+
+          if (sId) {
+            const keyIntento = `${cRut}__${sId}`;
+            mapaEstadosIntento[keyIntento] = mapaEstadosIntento[keyIntento] || { ejecutado: false, enEjecucion: false };
+            mapaEstadosIntento[keyIntento].enEjecucion = true;
+            if (completo) mapaEstadosIntento[keyIntento].ejecutado = true;
+          } else {
+            mapaEstadosLegado[cRut] = mapaEstadosLegado[cRut] || { ejecutado: false, enEjecucion: false };
+            mapaEstadosLegado[cRut].enEjecucion = true;
+            if (completo) mapaEstadosLegado[cRut].ejecutado = true;
           }
         });
 
@@ -1319,16 +1337,14 @@
           filasCerts.forEach((c) => {
             const cRut = limpiarRut(c.rut);
             if (!cRut) return;
-            mapaEstados[cRut] = mapaEstados[cRut] || { ejecutado: false, enEjecucion: false };
-            mapaEstados[cRut].ejecutado = true;
-            mapaEstados[cRut].enEjecucion = true;
-            const dict = String(c.dictamen || '').toUpperCase();
-            const est = c.aprobado === false || dict.includes('NO APTO') ? 'NO_APTO' : 'APROBADO';
-            localStorage.setItem(`sensometrika_dictamen_estado_${cRut}`, est);
+            mapaEstadosLegado[cRut] = mapaEstadosLegado[cRut] || { ejecutado: false, enEjecucion: false };
+            mapaEstadosLegado[cRut].ejecutado = true;
+            mapaEstadosLegado[cRut].enEjecucion = true;
           });
         }
 
-        estadosRemotosPorRut = mapaEstados;
+        estadosRemotosPorIntento = mapaEstadosIntento;
+        estadosRemotosLegadoPorRut = mapaEstadosLegado;
 
         if (ordenesDetectadas.length > 0) {
           ordenesDetectadas.forEach((od) => registrarOrdenEnHistorial(od));
@@ -1381,6 +1397,7 @@
 
     function construirUrlVerificacion(item) {
       const rutFormateado = formatearRutChileno(item.rut);
+      const attemptId = String(item.attempt_id || item.session || '').trim();
       const url = new URL('verificacion_trabajador.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
       url.searchParams.set('plan', planBase);
@@ -1389,7 +1406,9 @@
       url.searchParams.set('rut', rutFormateado);
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
       url.searchParams.set('empresa', empresaNombre);
-      url.searchParams.set('session', item.session);
+      url.searchParams.set('session', attemptId);
+      url.searchParams.set('attempt_id', attemptId);
+      url.searchParams.set('fresh', '1');
       url.searchParams.set('cupos', String(totalCupos));
       if (item.correo) url.searchParams.set('correo_trabajador', item.correo);
       if (rutEmpresa) url.searchParams.set('rutEmpresa', rutEmpresa);
@@ -1399,6 +1418,7 @@
 
     function construirUrlInforme(item) {
       const rutFormateado = formatearRutChileno(item.rut);
+      const attemptId = String(item.attempt_id || item.session || '').trim();
       const url = new URL('informe_b2b_planes.html', window.location.href);
       url.searchParams.set('mode', 'b2b');
       url.searchParams.set('vista', 'empresa');
@@ -1408,7 +1428,8 @@
       url.searchParams.set('rut', rutFormateado);
       url.searchParams.set('cargo', item.cargo || 'Conductor Transporte Carga / Pasajeros');
       url.searchParams.set('empresa', empresaNombre);
-      url.searchParams.set('session', item.session);
+      url.searchParams.set('session', attemptId);
+      url.searchParams.set('attempt_id', attemptId);
       if (correoEncargadoAPR) url.searchParams.set('correo_apr', correoEncargadoAPR);
       return url.toString();
     }
@@ -1430,6 +1451,7 @@
 
       const planLabel = etiquetaPlanLegible(planBase);
       const rutFormateado = formatearRutChileno(item.rut);
+      const attemptId = String(item.attempt_id || item.session || '').trim();
       const asunto = `Evaluación Sensométrica SENSOMETRIKA · ${empresaNombre} (${item.nombre})`;
       const texto =
         `Hola ${item.nombre},\n\n` +
@@ -1456,7 +1478,8 @@
             plan: planBase,
             orden: ordenActual,
             empresa: empresaNombre,
-            sessionId: item.session,
+            sessionId: attemptId,
+            attemptId,
             enlace,
             subject: asunto,
             text: texto
@@ -1480,52 +1503,26 @@
       }
     }
 
-    function tieneClaveCoincidente(prefijo, sufijo) {
-      if (localStorage.getItem(`${prefijo}_${sufijo}`) !== null) return true;
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k.startsWith(prefijo) && k.includes(sufijo)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    function leerDictamenPorRutOSesion(cRut, sId) {
-      const candidatos = [
-        localStorage.getItem(`sensometrika_dictamen_estado_${cRut}_${sId}`),
-        localStorage.getItem(`sensometrika_dictamen_estado_${cRut}`)
-      ];
-      for (const val of candidatos) {
-        if (val === 'APROBADO' || val === 'NO_APTO' || val === 'OBSERVADO' || val === 'DEMO_COMPLETADA') {
-          return val;
-        }
-      }
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k.startsWith(`sensometrika_dictamen_estado_${cRut}`)) {
-          const val = localStorage.getItem(k);
-          if (val === 'APROBADO' || val === 'NO_APTO' || val === 'OBSERVADO' || val === 'DEMO_COMPLETADA') {
-            return val;
-          }
-        }
+    function leerDictamenEstrictoPorSesion(cRut, sId) {
+      if (!cRut || !sId) return null;
+      const val = localStorage.getItem(`sensometrika_dictamen_estado_${cRut}_${sId}`);
+      if (val === 'APROBADO' || val === 'NO_APTO' || val === 'OBSERVADO' || val === 'DEMO_COMPLETADA') {
+        return val;
       }
       return null;
     }
 
     function evaluarEstadoTrabajador(item) {
       const cRut = limpiarRut(item.rut);
-      const sId = item.session;
-      const remoto = estadosRemotosPorRut[cRut];
+      const sId = String(item.attempt_id || item.session || '').trim();
+      const remotoIntento = sId ? estadosRemotosPorIntento[`${cRut}__${sId}`] : null;
 
-      if (remoto && remoto.ejecutado) {
+      if (remotoIntento && remotoIntento.ejecutado) {
         return { categoria: 'EJECUTADO', label: 'EJECUTADO', cls: 'b-ok' };
       }
 
-      const dictamenGuardado = leerDictamenPorRutOSesion(cRut, sId);
-      if (dictamenGuardado) {
+      const dictamenEstricto = leerDictamenEstrictoPorSesion(cRut, sId);
+      if (dictamenEstricto) {
         return { categoria: 'EJECUTADO', label: 'EJECUTADO', cls: 'b-ok' };
       }
 
@@ -1540,22 +1537,19 @@
         'fatiga', 'memoria_trabajo', 'memoria'
       ];
 
-      const tieneAlgunaEv = modulos.some((mod) =>
+      const tieneAlgunaEv = sId && modulos.some((mod) =>
         localStorage.getItem(`sensometrika_${mod}_${cRut}_${sId}`) !== null ||
-        localStorage.getItem(`sensometrika_last_${mod}_${cRut}_${sId}`) !== null ||
-        localStorage.getItem(`sensometrika_${mod}_${cRut}`) !== null ||
-        tieneClaveCoincidente(`sensometrika_${mod}_${cRut}`, sId) ||
-        tieneClaveCoincidente(`medico_${mod}_${cRut}`, sId)
+        localStorage.getItem(`sensometrika_last_${mod}_${cRut}_${sId}`) !== null
       );
 
-      if (tieneAlgunaEv || (remoto && remoto.enEjecucion)) {
+      if (tieneAlgunaEv || (remotoIntento && remotoIntento.enEjecucion)) {
         return { categoria: 'EN_EJECUCION', label: 'EN EJECUCIÓN', cls: 'b-warn' };
       }
 
-      const ingresoIniciado =
+      const ingresoIniciado = sId && (
         localStorage.getItem(`sensometrika_ts_inicio_${cRut}_${sId}`) !== null ||
-        localStorage.getItem(`smk_psicosensometrico_${cRut}_${sId}_verificado`) === 'true' ||
-        tieneClaveCoincidente(`sensometrika_ts_inicio_${cRut}`, sId);
+        localStorage.getItem(`smk_psicosensometrico_${cRut}_${sId}_verificado`) === 'true'
+      );
 
       if (ingresoIniciado) {
         return { categoria: 'EN_EJECUCION', label: 'EN EJECUCIÓN', cls: 'b-warn' };
@@ -1591,7 +1585,7 @@
       const detBanner = document.getElementById('lblDetalleEstadoB2B');
       if (titBanner && detBanner) {
         titBanner.textContent = `${empresaNombre.toUpperCase()} · Orden ${ordenActual}`;
-        detBanner.textContent = `Plan ${etiquetaPlanLegible(planBase)} con ${totalCupos} cupos asignados. Los enlaces, avances e informes se actualizan en tiempo real entre terminales.`;
+        detBanner.textContent = `Plan ${etiquetaPlanLegible(planBase)} con ${totalCupos} cupos asignados. Cada emisión genera un token único aislado; los enlaces, avances e informes se sincronizan en tiempo real.`;
       }
 
       const barraOrdenes = document.getElementById('barraOrdenesEmpresa');
@@ -1642,7 +1636,7 @@
       }
 
       filtrada.forEach((item) => {
-        const realIdx = nomina.findIndex((x) => x.session === item.session && limpiarRut(x.rut) === limpiarRut(item.rut));
+        const realIdx = nomina.findIndex((x) => String(x.session || '') === String(item.session || ''));
         const est = evaluarEstadoTrabajador(item);
         const rutMostrado = formatearRutChileno(item.rut);
         const enlace = construirUrlVerificacion({ ...item, rut: rutMostrado });
@@ -1750,6 +1744,10 @@
       }
       item.plan = planBase;
       item.rut = formatearRutChileno(item.rut);
+      const attemptId = String(item.attempt_id || item.session || '').trim() || crearSessionIntentoUnico(limpiarRut(item.rut));
+      item.session = attemptId;
+      item.attempt_id = attemptId;
+
       const enlace = construirUrlVerificacion(item);
       ultimoEnlaceGenerado = enlace;
       ultimoRegistroEmitido = item;
@@ -1775,7 +1773,8 @@
             plan: planBase,
             orden: ordenActual,
             cargo: item.cargo,
-            session_id: item.session,
+            session_id: attemptId,
+            attempt_id: attemptId,
             correo_trabajador: item.correo || null,
             correo_apr: correoEncargadoAPR || null,
             correo_enviado: res.ok,
@@ -1804,7 +1803,7 @@
         alert('Primero genere un enlace de trabajador.');
         return;
       }
-      const idx = nomina.findIndex((x) => x.session === targetItem.session && limpiarRut(x.rut) === limpiarRut(targetItem.rut));
+      const idx = nomina.findIndex((x) => String(x.session || '') === String(targetItem.session || ''));
       if (idx >= 0) await window.reenviarCorreoFila(idx);
     };
 
@@ -1834,17 +1833,15 @@
 
       const nomina = obtenerNomina();
       const cRut = limpiarRut(rut);
-      const existenteIdx = nomina.findIndex((x) => limpiarRut(x.rut) === cRut);
-      const sesionTrab = existenteIdx >= 0
-        ? nomina[existenteIdx].session
-        : `${sessionBase}_${cRut || Date.now()}`;
 
-      if (existenteIdx < 0 && nomina.length >= totalCupos) {
+      if (nomina.length >= totalCupos) {
         alert(`Ha alcanzado el límite de ${totalCupos} evaluaciones en esta orden (${ordenActual}).`);
         return;
       }
 
       if (btn) btn.disabled = true;
+
+      const sesionTrab = crearSessionIntentoUnico(cRut);
 
       const registro = {
         nombre,
@@ -1856,6 +1853,7 @@
         plan: planElegido,
         orden: ordenActual,
         session: sesionTrab,
+        attempt_id: sesionTrab,
         correoEnviado: false,
         canalCorreo: correo ? 'Pendiente / Reintentar' : 'Sin correo',
         correoError: '',
@@ -1871,12 +1869,7 @@
         registro.correoError = resCorreo.ok ? '' : resCorreo.error;
       }
 
-      if (existenteIdx >= 0) {
-        nomina[existenteIdx] = registro;
-      } else {
-        nomina.unshift(registro);
-      }
-
+      nomina.unshift(registro);
       guardarNomina(nomina);
       renderizarConsola();
 
@@ -1907,6 +1900,7 @@
             orden: ordenActual,
             cargo: cargo,
             session_id: sesionTrab,
+            attempt_id: sesionTrab,
             correo_trabajador: correo || null,
             correo_apr: correoEncargadoAPR || null,
             correo_enviado: resCorreo.ok,
