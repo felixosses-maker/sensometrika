@@ -1157,9 +1157,10 @@
 
         const fuentePrincipal = guardada || ordenPago || empBase || {};
         const empresa = decodeURIComponent(urlParams.get("empresa") || "") || fuentePrincipal.empresa || (ordenPago && ordenPago.empresa) || "SENSOMETRIKA";
-        const rutEmpresa = decodeURIComponent(urlParams.get("rutEmpresa") || "") || fuentePrincipal.rutEmpresa || (ordenPago && ordenPago.rutEmpresa) || "78.553.139-6";
+        const rutEmpresa = decodeURIComponent(urlParams.get("rutEmpresa") || "") || (sesionApr && sesionApr.rutNorm) || fuentePrincipal.rutEmpresa || (ordenPago && ordenPago.rutEmpresa) || "78.553.139-6";
         const correoApr =
           decodeURIComponent(urlParams.get("correo_apr") || urlParams.get("correo") || "") ||
+          (sesionApr && sesionApr.actor && sesionApr.actor.email) ||
           fuentePrincipal.correoApr ||
           fuentePrincipal.correo ||
           "contacto@sensometrika.com";
@@ -1298,7 +1299,7 @@
       }
 
       const empresaDataRO = construirEstadoConsolidadoRO();
-      const rutEmpresaLimpio = limpiarRut(empresaDataRO.rutEmpresa || "");
+      let rutEmpresaLimpio = limpiarRut(empresaDataRO.rutEmpresa || "");
 
       let codigoCompraSeleccionadoRO = decodeURIComponent(urlParams.get("codigoCompra") || "") || "TODAS";
       let filtroActualRO = "TODOS";
@@ -1681,7 +1682,7 @@
             sesionCerrada ||
             (infReg && (infReg.informeDisponible === true || infReg.enviadoEncargado === true)) ||
             (sesionGuardada && (sesionGuardada.estado === "EJECUTADO" || sesionGuardada.informeEmitido === true)) ||
-            (remoto && (remoto.sesionCerrada === true || remoto.folio || remoto.dictamen))
+            (remoto && (remoto.sesionCerrada === true || remoto.informeListo === true || remoto.folio || remoto.dictamen))
           )
         );
 
@@ -1828,7 +1829,7 @@
           const cRut = limpiarRut(rutRaw);
           if (!cRut) return;
 
-          const sessionId = String(m.session_trabajador || m.session || `SESION_RO_${cRut}_REMOTO`);
+          const sessionId = String(m.session_trabajador || m.session_id || m.session || `SESION_RO_${cRut}_REMOTO`);
           const yaExiste = nominaRO.some(function (r) {
             return r.sessionId === sessionId || (m.token_trabajador && r.token === m.token_trabajador);
           });
@@ -1876,7 +1877,7 @@
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
-            .limit(300);
+            .limit(1000);
 
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
@@ -1918,15 +1919,21 @@
               let alertaConsistencia = false;
               let roSubescalas = null;
               let sesionCerrada = false;
+              let informeListo = false;
 
               coinciden.forEach(function (f) {
                 const modCode = String(f.module_code || "").toUpperCase();
                 const m = f.metrics || {};
-                if (f.is_valid_test === false || m.alerta_consistencia === true) {
+                if (f.is_valid_test === false || m.alerta_consistencia === true || m.alerta_consistencia_cuestionario === true) {
                   alertaConsistencia = true;
                 }
-                if (modCode === "RO_SESION_CERRADA" || m.sesion_cerrada === true) {
+                if (
+                  modCode === "RO_SESION_CERRADA" ||
+                  modCode === "RO_INFORME_PERICIAL_CONSOLIDADO" ||
+                  m.sesion_cerrada === true
+                ) {
                   sesionCerrada = true;
+                  informeListo = true;
                 }
                 if (m.ro_presion_pct != null || m.ro_entorno_pct != null || m.ro_fatiga_pct != null) {
                   roSubescalas = {
@@ -1951,11 +1958,19 @@
                 if (modCode.indexOf("TEST") !== -1 || modCode.indexOf("OPERACIONAL") !== -1) {
                   modulosDetectados.add("test_operacional");
                 }
-                if (modCode.indexOf("INFORME_RO") !== -1 || modCode.indexOf("ENCARGADO") !== -1) {
+                if (
+                  modCode === "RO_INFORME_PERICIAL_CONSOLIDADO" ||
+                  modCode.indexOf("INFORME_RO") !== -1 ||
+                  modCode.indexOf("ENCARGADO") !== -1
+                ) {
+                  informeListo = true;
                   modulosDetectados.add("informe");
-                  if (m.veredicto || m.dictamen) dictamen = m.veredicto || m.dictamen;
+                  if (m.veredicto || m.dictamen || m.estado_resumen || m.categoria_dictamen) {
+                    dictamen = m.estado_resumen || m.categoria_dictamen || m.veredicto || m.dictamen;
+                  }
                   if (m.folio) folio = m.folio;
                   if (typeof m.indice_integrado === "number") indicePct = m.indice_integrado;
+                  else if (typeof m.pct_aptitud_final === "number") indicePct = m.pct_aptitud_final;
                 }
               });
 
@@ -1968,7 +1983,8 @@
                 eventosCount: coinciden.length,
                 alertaConsistencia: alertaConsistencia,
                 roSubescalas: roSubescalas,
-                sesionCerrada: sesionCerrada
+                sesionCerrada: sesionCerrada,
+                informeListo: informeListo
               };
             }
           });
@@ -2547,7 +2563,10 @@
       }
 
       async function sincronizarTiempoRealRO(forzarRender) {
-        nominaRO = parseSafe(localStorage.getItem(STORAGE_NOMINA_RO), nominaRO);
+        const localNom = parseSafe(localStorage.getItem(STORAGE_NOMINA_RO), null);
+        if (Array.isArray(localNom) && localNom.length >= nominaRO.length) {
+          nominaRO = localNom;
+        }
         await hidratarResultadosTiempoRealDesdeSupabaseRO();
         renderizarTodoRO(Boolean(forzarRender));
       }
@@ -2601,8 +2620,11 @@
       });
 
       window.addEventListener("storage", function () {
-        nominaRO = parseSafe(localStorage.getItem(STORAGE_NOMINA_RO), nominaRO);
-        renderizarTodoRO(false);
+        const localNom = parseSafe(localStorage.getItem(STORAGE_NOMINA_RO), null);
+        if (Array.isArray(localNom)) {
+          nominaRO = localNom;
+          renderizarTodoRO(false);
+        }
       });
 
       document.addEventListener("visibilitychange", function () {
@@ -2616,6 +2638,15 @@
       async function iniciarConsolaRO() {
         const actor = await window.__SMK_APR_GUARD_PROMISE__;
         if (!actor) return;
+
+        if (actor.rutEmpresaNorm) {
+          rutEmpresaLimpio = limpiarRut(actor.rutEmpresaNorm);
+          empresaDataRO.rutEmpresa = formatearRutChileno(rutEmpresaLimpio) || actor.rutEmpresaNorm;
+          localStorage.setItem(STORAGE_EMPRESA_RO, JSON.stringify(empresaDataRO));
+        }
+        if (actor.email && !empresaDataRO.correoApr) {
+          empresaDataRO.correoApr = actor.email;
+        }
 
         const rutInput = document.getElementById("inTrabajadorRut");
         if (rutInput && !rutInput.dataset.rutBound) {
