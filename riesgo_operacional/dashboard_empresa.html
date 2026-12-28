@@ -997,6 +997,7 @@
           }
 
           Object.keys(localStorage).forEach(function (clave) {
+            if (clave === "smk_ro_ultimo_informe" || clave === "smk_ro_informes_empresa") return;
             const esPrefijoPrevio = prefijos.some(function (p) {
               return clave.indexOf(p) === 0;
             });
@@ -1006,7 +1007,6 @@
           });
 
           localStorage.removeItem("smk_ro_modulos_rendidos");
-          localStorage.removeItem("smk_ro_ultimo_informe");
         }
 
         function prepararTokenNuevo(rutLimpio) {
@@ -1873,12 +1873,18 @@
         }
 
         try {
-          const resp = await sb
+          let query = sb
             .from("evaluaciones_pro_b2b")
             .select("*")
             .order("id", { ascending: false })
             .limit(1000);
 
+          const empFiltro = String(empresaDataRO.empresa || "").trim();
+          if (empFiltro && empFiltro.toUpperCase() !== "EMPRESA MANDANTE") {
+            query = query.eq("company_id", empFiltro);
+          }
+
+          const resp = await query;
           const filas = resp && resp.data;
           if ((resp && resp.error) || !Array.isArray(filas)) {
             if (pillEl) {
@@ -2138,12 +2144,11 @@
       }
 
       async function dispararInformeAutomaticoROSiCorresponde(item, det) {
+        if (!det || !det.sesionCerrada || !det.informeListo) return;
         const flagKey = `smk_ro_auto_informe_enviado_${item.sessionId}`;
         if (localStorage.getItem(flagKey) === "true") return;
 
-        localStorage.setItem(flagKey, "true");
         const urlInforme = construirLinkInformeRO(item, det);
-
         try {
           const resp = await fetch(ENDPOINT_CORREO, {
             method: "POST",
@@ -2159,12 +2164,17 @@
               rutTrabajador: item.rut,
               cargo: item.cargo,
               empresa: empresaDataRO.empresa,
+              sessionId: item.sessionId,
+              token: item.token,
               enlace: urlInforme,
               subject: `Informe de Riesgo Operacional · ${item.nombre} (${item.rut})`
             })
           });
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        } catch (_err) {}
+          localStorage.setItem(flagKey, "true");
+        } catch (_err) {
+          localStorage.removeItem(flagKey);
+        }
       }
 
       function copiarTextoRO(texto, tituloModal, cuerpoModal) {
@@ -2238,7 +2248,7 @@
 
           if (det.estado === "EJECUTADO" && det.informeListo) {
             ejecutadasCount++;
-            if (estadoPrevio !== "EJECUTADO") {
+            if (estadoPrevio !== "EJECUTADO" && det.sesionCerrada) {
               recienEjecutados.push(item);
             }
           }
