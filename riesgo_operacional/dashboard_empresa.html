@@ -650,13 +650,13 @@
     .badge-estado.ejecucion {
       background: rgba(56, 189, 248, 0.14);
       color: #38bdf8;
-      border-color: rgba(56, 189, 248, 0.35);
+      border: 1px solid rgba(56, 189, 248, 0.35);
     }
 
     .badge-estado.ejecutado {
       background: rgba(16, 185, 129, 0.14);
       color: #6ee7b7;
-      border-color: rgba(16, 185, 129, 0.35);
+      border: 1px solid rgba(16, 185, 129, 0.35);
     }
 
     .mail-status-ok {
@@ -920,6 +920,7 @@
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
       const STORAGE_EMPRESA_RO = "smk_ro_alcance_empresa";
       const STORAGE_NOMINA_RO = "smk_ro_nomina_enlaces_v1";
+      const enviosInformeROEnCurso = new Set();
 
       function limpiarRut(rut) {
         return String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
@@ -2144,17 +2145,29 @@
       }
 
       async function dispararInformeAutomaticoROSiCorresponde(item, det) {
-        if (!det || !det.sesionCerrada || !det.informeListo) return;
-        const flagKey = `smk_ro_auto_informe_enviado_${item.sessionId}`;
-        if (localStorage.getItem(flagKey) === "true") return;
+        if (!item || !item.sessionId || !det || !det.sesionCerrada || !det.informeListo) return;
+        if (!perteneceAEmpresaActualRO(item)) return;
 
+        const claveLock = `${item.sessionId}|${det.folio || item.token || ""}`;
+        if (enviosInformeROEnCurso.has(claveLock)) return;
+
+        const flagKey = `smk_ro_auto_informe_enviado_${item.sessionId}`;
+        if (localStorage.getItem(flagKey)) return;
+
+        enviosInformeROEnCurso.add(claveLock);
         const urlInforme = construirLinkInformeRO(item, det);
+        const idempotencyKey = `ro_dictamen:${limpiarRut(item.rut)}:${item.sessionId}:${det.folio || item.token}`;
+
         try {
           const resp = await fetch(ENDPOINT_CORREO, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": idempotencyKey
+            },
             body: JSON.stringify({
               tipo: "ro_dictamen_apr",
+              idempotencyKey: idempotencyKey,
               from: REMITENTE_OFICIAL,
               bcc: "contacto@sensometrika.com",
               replyTo: "contacto@sensometrika.com",
@@ -2164,6 +2177,9 @@
               rutTrabajador: item.rut,
               cargo: item.cargo,
               empresa: empresaDataRO.empresa,
+              rutEmpresa: item.rutEmpresa || empresaDataRO.rutEmpresa || "",
+              codigoCompra: item.codigoCompra || "",
+              folio: det.folio || null,
               sessionId: item.sessionId,
               token: item.token,
               enlace: urlInforme,
@@ -2171,9 +2187,15 @@
             })
           });
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          localStorage.setItem(flagKey, "true");
+          localStorage.setItem(flagKey, JSON.stringify({
+            enviadoEn: new Date().toISOString(),
+            rut: item.rut,
+            folio: det.folio || null
+          }));
         } catch (_err) {
-          localStorage.removeItem(flagKey);
+          // No borrar flagKey ante fallos transitorios; el reintento debe ser explícito o vía cola con idempotencyKey.
+        } finally {
+          enviosInformeROEnCurso.delete(claveLock);
         }
       }
 
@@ -2235,10 +2257,8 @@
         const nominaEmp = obtenerNominaEmpresaRO();
         let ejecutadasCount = 0;
         const detallesPorToken = {};
-        const recienEjecutados = [];
 
         nominaEmp.forEach(function (item) {
-          const estadoPrevio = item.estado;
           const det = obtenerDetalleProgresoTrabajadorRO(item);
           item.estado = det.estado;
           item.informeListo = det.informeListo;
@@ -2248,9 +2268,6 @@
 
           if (det.estado === "EJECUTADO" && det.informeListo) {
             ejecutadasCount++;
-            if (estadoPrevio !== "EJECUTADO" && det.sesionCerrada) {
-              recienEjecutados.push(item);
-            }
           }
         });
 
@@ -2276,10 +2293,6 @@
         }
         ultimoSnapshotRender = snapshotActual;
         guardarNominaRO();
-
-        recienEjecutados.forEach(function (item) {
-          dispararInformeAutomaticoROSiCorresponde(item, detallesPorToken[item.token]);
-        });
 
         renderizarSelectorCodigosCompraRO();
         renderizarChipsCargosComprados();
