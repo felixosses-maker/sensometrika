@@ -8,6 +8,20 @@ function normRut(v = '') {
   return String(v).toUpperCase().replace(/[^0-9K]/g, '');
 }
 
+function parseBody(req) {
+  if (!req || !req.body) return {};
+  if (typeof req.body === 'object') return req.body;
+  if (typeof req.body === 'string') {
+    try {
+      const parsed = JSON.parse(req.body);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  return {};
+}
+
 async function sbRest(baseUrl, serviceKey, path) {
   const url = `${baseUrl.replace(/\/+$/, '')}/rest/v1/${path}`;
   const resp = await fetch(url, {
@@ -29,6 +43,7 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'OPTIONS') return res.status(200).end();
 
@@ -49,7 +64,7 @@ module.exports = async (req, res) => {
   try {
     const authHeader = String(req.headers.authorization || '');
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const body = parseBody(req);
     const query = req.query || {};
 
     const token = String(body.token || query.token || bearer || '').trim();
@@ -68,16 +83,18 @@ module.exports = async (req, res) => {
     const resp = await sbRest(SUPABASE_URL, SUPABASE_KEY, q);
     const sesion = resp.ok && Array.isArray(resp.data) ? resp.data[0] : null;
 
-    if (!sesion || sesion.revocado_en || new Date(sesion.expira_en) <= new Date()) {
+    const expMs = sesion && sesion.expira_en ? Date.parse(sesion.expira_en) : NaN;
+    if (!sesion || sesion.revocado_en || Number.isNaN(expMs) || expMs <= Date.now()) {
       return res.status(401).json({ valid: false, error: 'Sesión expirada o inválida.' });
     }
 
-    if (rutReq && normRut(sesion.rut_empresa_norm) !== rutReq) {
+    const rutSesionNorm = normRut(sesion.rut_empresa_norm);
+    if (rutReq && rutSesionNorm !== rutReq) {
       return res.status(403).json({ valid: false, error: 'La sesión no corresponde a este RUT.' });
     }
 
     const permitidas = Array.isArray(sesion.consolas_permitidas)
-      ? sesion.consolas_permitidas.map((c) => String(c).toUpperCase().trim())
+      ? sesion.consolas_permitidas.map((c) => String(c).toUpperCase().trim()).filter(Boolean)
       : [];
 
     if (consolaReq && permitidas.length && !permitidas.includes(consolaReq)) {
@@ -90,7 +107,7 @@ module.exports = async (req, res) => {
         email: sesion.email_norm,
         rol: sesion.rol,
         consolasPermitidas: permitidas,
-        rutEmpresaNorm: sesion.rut_empresa_norm,
+        rutEmpresaNorm: rutSesionNorm,
         expiraEn: sesion.expira_en
       }
     });
