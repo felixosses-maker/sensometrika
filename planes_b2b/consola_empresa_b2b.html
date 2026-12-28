@@ -601,6 +601,20 @@
       color: #ffffff;
     }
 
+    .btn-informe-pend {
+      background: rgba(148, 163, 184, 0.1);
+      border: 1px dashed #334155;
+      color: #94a3b8;
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
     .intro-backdrop {
       display: none;
       position: fixed;
@@ -854,6 +868,15 @@
     const ENDPOINT_CORREO = '/api/enviar-correo';
     const REMITENTE_OFICIAL = 'Sensometrika <notificaciones@sensometrika.com>';
 
+    function escaparHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&')
+        .replace(/</g, '<')
+        .replace(/>/g, '>')
+        .replace(/"/g, '"')
+        .replace(/'/g, ''');
+    }
+
     function formatearRutChileno(raw) {
       const limpio = String(raw || '')
         .replace(/[^0-9Kk]/g, '')
@@ -911,13 +934,6 @@
       return String(rut || '').replace(/[^0-9Kk]/g, '').toUpperCase();
     }
 
-    function crearSessionIntentoUnico(cRut) {
-      const rand = (window.crypto && typeof window.crypto.randomUUID === 'function')
-        ? window.crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase()
-        : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`.toUpperCase();
-      return `ATT_${ordenKey}_${cRut || 'TRAB'}_${Date.now()}_${rand}`;
-    }
-
     function normalizarTextoComparacion(txt) {
       return String(txt || '')
         .normalize('NFD')
@@ -930,7 +946,7 @@
     const planPedido = parseJsonSafe(localStorage.getItem('sensometrika_plan_pedido')) || {};
     const datosEmpresa = parseJsonSafe(localStorage.getItem('sensometrika_datos_empresa')) || {};
 
-    const empresaNombre = (
+    let empresaNombre = (
       urlParams.get('empresa')
       || datosEmpresa.empresa
       || planPedido.empresa
@@ -939,7 +955,7 @@
       || 'EMPRESA MANDANTE'
     ).trim();
 
-    const rutEmpresa = (
+    let rutEmpresa = (
       urlParams.get('rut')
       || urlParams.get('rutEmpresa')
       || datosEmpresa.rutEmpresa
@@ -947,11 +963,11 @@
       || ''
     ).trim();
 
-    const rutEmpresaKey = limpiarRut(rutEmpresa) || 'GENERAL';
-    const claveUltimaConsola = `sensometrika_b2b_ultima_consola_${rutEmpresaKey}`;
-    const ultimaConsolaGuardada = parseJsonSafe(localStorage.getItem(claveUltimaConsola)) || {};
+    let rutEmpresaKey = limpiarRut(rutEmpresa) || 'GENERAL';
+    let claveUltimaConsola = `sensometrika_b2b_ultima_consola_${rutEmpresaKey}`;
+    let ultimaConsolaGuardada = parseJsonSafe(localStorage.getItem(claveUltimaConsola)) || {};
 
-    const correoEncargadoAPR = (
+    let correoEncargadoAPR = (
       urlParams.get('correo_apr')
       || urlParams.get('correoEncargado')
       || urlParams.get('correo')
@@ -964,11 +980,7 @@
       || ''
     ).trim();
 
-    if (esCorreoValido(correoEncargadoAPR)) {
-      localStorage.setItem('sensometrika_b2b_correo', correoEncargadoAPR);
-    }
-
-    const planBase = normalizarPlan(
+    let planBase = normalizarPlan(
       urlParams.get('plan')
       || ultimaConsolaGuardada.plan
       || planPedido.plan
@@ -992,7 +1004,7 @@
       ) || 10
     );
 
-    const ordenActual = (
+    let ordenActual = (
       urlParams.get('orden')
       || ultimaConsolaGuardada.orden
       || planPedido.orden
@@ -1001,10 +1013,42 @@
       || `ORDEN_${planBase}_${totalCupos}`
     ).trim();
 
-    const ordenKey = ordenActual.replace(/[^A-Za-z0-9_-]/g, '_');
-    const claveNomina = `sensometrika_b2b_nomina_${rutEmpresaKey}_${ordenKey}`;
-    const claveOrdenesEmpresa = `sensometrika_b2b_ordenes_${rutEmpresaKey}`;
-    const claveGuiaVista = `sensometrika_b2b_guia_vista_${rutEmpresaKey}_${ordenKey}`;
+    let ordenKey = ordenActual.replace(/[^A-Za-z0-9_-]/g, '_');
+    let claveNomina = `sensometrika_b2b_nomina_${rutEmpresaKey}_${ordenKey}`;
+    let claveOrdenesEmpresa = `sensometrika_b2b_ordenes_${rutEmpresaKey}`;
+    let claveGuiaVista = `sensometrika_b2b_guia_vista_${rutEmpresaKey}_${ordenKey}`;
+
+    function crearSessionIntentoUnico(cRut, ordKeyParam) {
+      const kOrden = String(ordKeyParam || ordenKey || 'ORDEN').replace(/[^A-Za-z0-9_-]/g, '_');
+      const rand = (window.crypto && typeof window.crypto.randomUUID === 'function')
+        ? window.crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase()
+        : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`.toUpperCase();
+      return `ATT_${kOrden}_${cRut || 'TRAB'}_${Date.now()}_${rand}`;
+    }
+
+    function alinearContextoConActor(actor) {
+      if (!actor) return;
+      const rutActorNorm = limpiarRut(actor.rutEmpresaNorm || actor.rutEmpresa || '');
+      if (rutActorNorm && rutActorNorm !== rutEmpresaKey) {
+        rutEmpresa = formatearRutChileno(rutActorNorm);
+        rutEmpresaKey = rutActorNorm;
+        claveUltimaConsola = `sensometrika_b2b_ultima_consola_${rutEmpresaKey}`;
+        ultimaConsolaGuardada = parseJsonSafe(localStorage.getItem(claveUltimaConsola)) || {};
+        ordenKey = ordenActual.replace(/[^A-Za-z0-9_-]/g, '_');
+        claveNomina = `sensometrika_b2b_nomina_${rutEmpresaKey}_${ordenKey}`;
+        claveOrdenesEmpresa = `sensometrika_b2b_ordenes_${rutEmpresaKey}`;
+        claveGuiaVista = `sensometrika_b2b_guia_vista_${rutEmpresaKey}_${ordenKey}`;
+      }
+      if (actor.empresa && (!empresaNombre || empresaNombre === 'EMPRESA MANDANTE')) {
+        empresaNombre = String(actor.empresa).trim();
+      }
+      if (actor.correo && esCorreoValido(actor.correo) && !esCorreoValido(correoEncargadoAPR)) {
+        correoEncargadoAPR = String(actor.correo).trim();
+      }
+      if (esCorreoValido(correoEncargadoAPR)) {
+        localStorage.setItem('sensometrika_b2b_correo', correoEncargadoAPR);
+      }
+    }
 
     function guardarConfigConsolaActual() {
       localStorage.setItem(claveUltimaConsola, JSON.stringify({
@@ -1088,7 +1132,7 @@
       localStorage.setItem(claveNomina, JSON.stringify(lista));
     }
 
-    async function esperarClienteSupabase(maxIntentos = 15) {
+    async function esperarClienteSupabase(maxIntentos = 20) {
       for (let i = 0; i < maxIntentos; i++) {
         if (window.SmkSupabaseTelemetry && window.SmkSupabaseTelemetry.client) {
           return window.SmkSupabaseTelemetry.client;
@@ -1141,7 +1185,7 @@
           correo_apr: (item.correo_apr || (previo && previo.correo_apr) || correoEncargadoAPR || '').trim(),
           plan: normalizarPlan(item.plan || (previo && previo.plan) || planBase),
           orden: (item.orden || (previo && previo.orden) || ordenActual).trim(),
-          session: sId || (previo && previo.session) || crearSessionIntentoUnico(cRut),
+          session: sId || (previo && previo.session) || crearSessionIntentoUnico(cRut, ordenKey),
           attempt_id: sId || (previo && previo.attempt_id) || '',
           correoEnviado: Boolean(item.correoEnviado || (previo && previo.correoEnviado)),
           canalCorreo: (item.correoEnviado || (previo && previo.correoEnviado))
@@ -1207,7 +1251,7 @@
             .select('evaluated_rut, evaluated_name, company_id, module_code, modality_code, metrics, is_valid_test, created_at')
             .ilike('company_id', `%${empresaNombre.trim()}%`)
             .order('created_at', { ascending: false })
-            .limit(250);
+            .limit(400);
           if (Array.isArray(data)) filasEmpresa = data;
         }
 
@@ -1237,13 +1281,13 @@
               .select('evaluated_rut, evaluated_name, company_id, module_code, modality_code, metrics, is_valid_test, created_at')
               .in('evaluated_rut', unicosRuts)
               .order('created_at', { ascending: false })
-              .limit(250),
+              .limit(400),
             sb
               .from('certificados_folios')
               .select('id, rut, folio, dictamen, aprobado, empresa')
               .in('rut', unicosRuts)
               .order('id', { ascending: false })
-              .limit(100)
+              .limit(150)
           ]);
           if (Array.isArray(evalsRut)) filasPorRut = evalsRut;
           if (Array.isArray(certsRut)) filasCerts = certsRut;
@@ -1288,8 +1332,9 @@
             const coincideEmpresa = !empComp || empComp === 'EMPRESA MANDANTE' || !empFila || empFila.includes(empComp) || empComp.includes(empFila);
 
             if (coincideOrden && coincideEmpresa && (cRut || sId)) {
-              if (m.cupos_totales && parseInt(m.cupos_totales, 10) > 0 && ordFila === ordComp) {
-                totalCupos = parseInt(m.cupos_totales, 10);
+              const cuposRow = parseInt(m.cupos_totales, 10);
+              if (cuposRow > 0 && ordFila === ordComp) {
+                totalCupos = Math.max(totalCupos, cuposRow);
               }
               const sesionFinal = sId || `${ordenKey}_${cRut || Date.now()}`;
               emisionesRemotas.push({
@@ -1628,7 +1673,7 @@
         tbody.innerHTML = `
           <tr>
             <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 18px;">
-              Aún no hay trabajadores registrados en esta compra (${ordenActual}). Complete el formulario superior para generar el primer enlace.
+              Aún no hay trabajadores registrados en esta compra (${escaparHtml(ordenActual)}). Complete el formulario superior para generar el primer enlace.
             </td>
           </tr>
         `;
@@ -1651,22 +1696,26 @@
         const correoTexto = item.canalCorreo || (correoOk ? 'Enviado (sensometrika.com)' : 'Pendiente / Reintentar');
         const planMostrado = etiquetaPlanLegible(planBase);
 
+        const celdaInforme = est.categoria === 'EJECUTADO'
+          ? `<a class="btn-informe" href="${construirUrlInforme({ ...item, rut: rutMostrado })}">📄 Ver Informe</a>`
+          : `<span class="btn-informe-pend">⏳ Pendiente</span>`;
+
         const tr = document.createElement('tr');
         tr.innerHTML = `
           <td>
-            <div style="font-weight: 800; color: #ffffff;">${item.nombre}</div>
-            <span class="sub-muted">${rutMostrado}${item.correo ? ` • ${item.correo}` : ''}</span>
+            <div style="font-weight: 800; color: #ffffff;">${escaparHtml(item.nombre)}</div>
+            <span class="sub-muted">${escaparHtml(rutMostrado)}${item.correo ? ` • ${escaparHtml(item.correo)}` : ''}</span>
           </td>
           <td>
-            <div>${item.cargo}</div>
-            <span class="sub-muted">Plan: ${planMostrado}</span>
+            <div>${escaparHtml(item.cargo)}</div>
+            <span class="sub-muted">Plan: ${escaparHtml(planMostrado)}</span>
           </td>
           <td>
-            <span class="${correoClase}" style="display:block; font-size:0.7rem;">${correoOk ? '✓' : '⚠'} ${correoTexto}</span>
-            <span class="sub-muted">${formatearFechaCorta(item.fecha)}</span>
+            <span class="${correoClase}" style="display:block; font-size:0.7rem;">${correoOk ? '✓' : '⚠'} ${escaparHtml(correoTexto)}</span>
+            <span class="sub-muted">${escaparHtml(formatearFechaCorta(item.fecha))}</span>
           </td>
           <td>
-            <span class="badge ${est.cls}">● ${est.label}</span>
+            <span class="badge ${est.cls}">● ${escaparHtml(est.label)}</span>
           </td>
           <td>
             <div class="action-stack">
@@ -1678,9 +1727,7 @@
               <a class="btn-mini" href="${enlace}">▶ Abrir</a>
             </div>
           </td>
-          <td>
-            <a class="btn-informe" href="${construirUrlInforme({ ...item, rut: rutMostrado })}">📄 Ver Informe</a>
-          </td>
+          <td>${celdaInforme}</td>
         `;
         tbody.appendChild(tr);
       });
@@ -1744,7 +1791,7 @@
       }
       item.plan = planBase;
       item.rut = formatearRutChileno(item.rut);
-      const attemptId = String(item.attempt_id || item.session || '').trim() || crearSessionIntentoUnico(limpiarRut(item.rut));
+      const attemptId = String(item.attempt_id || item.session || '').trim() || crearSessionIntentoUnico(limpiarRut(item.rut), ordenKey);
       item.session = attemptId;
       item.attempt_id = attemptId;
 
@@ -1841,7 +1888,7 @@
 
       if (btn) btn.disabled = true;
 
-      const sesionTrab = crearSessionIntentoUnico(cRut);
+      const sesionTrab = crearSessionIntentoUnico(cRut, ordenKey);
 
       const registro = {
         nombre,
@@ -1924,6 +1971,7 @@
       const actor = await window.__SMK_APR_GUARD_PROMISE__;
       if (!actor) return;
 
+      alinearContextoConActor(actor);
       vincularAutoFormatoRutTrabajador();
       sincronizarConsolaIndependienteUI();
 
@@ -1944,6 +1992,7 @@
     window.addEventListener('pageshow', async () => {
       const actor = await window.SMK_EXIGIR_SESION_APR('B2B');
       if (!actor) return;
+      alinearContextoConActor(actor);
       refrescarConsolaCompleta();
     });
 
