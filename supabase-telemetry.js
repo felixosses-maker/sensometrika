@@ -4,9 +4,11 @@
   const SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
   const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k";
   const COLA_KEY = "smk_supabase_cola_telemetria_v1";
+  const INTERVALO_DRENAJE_MS = 30000;
 
   let clientInstance = null;
   let flushing = false;
+  let timerDrenaje = null;
 
   function getClient() {
     if (clientInstance) return clientInstance;
@@ -41,16 +43,18 @@
     } catch (_e) {}
   }
 
-  function encolarPendiente(tabla, payload, conflictoCol) {
+  function encolarPendiente(tabla, payload, conflictoCol, ultimoError) {
     const cola = leerCola();
     cola.unshift({
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       tabla,
       payload,
       conflictoCol: conflictoCol || null,
+      ultimoError: ultimoError || null,
       ts: new Date().toISOString()
     });
     guardarCola(cola);
+    asegurarTimerDrenaje();
   }
 
   async function ejecutarEscritura(client, tabla, payload, conflictoCol) {
@@ -81,8 +85,8 @@
 
     const client = getClient();
     if (!client) {
-      encolarPendiente(tabla, payload, conflictoCol);
-      return { ok: false, modo: "sin_cliente_encolado" };
+      encolarPendiente(tabla, payload, conflictoCol, { code: "NO_CLIENT", message: "Cliente Supabase no disponible" });
+      return { ok: false, modo: "sin_cliente_encolado", code: "NO_CLIENT", message: "Cliente Supabase no disponible" };
     }
 
     try {
@@ -91,13 +95,30 @@
         if (error.code === "23505") {
           return { ok: true, modo: "duplicado_existente", data };
         }
-        encolarPendiente(tabla, payload, conflictoCol);
-        return { ok: false, modo: "error_bd_encolado", error };
+        const diag = { code: error.code || null, message: error.message || "Error BD" };
+        encolarPendiente(tabla, payload, conflictoCol, diag);
+        return {
+          ok: false,
+          modo: "error_bd_encolado",
+          code: diag.code,
+          message: diag.message,
+          error
+        };
       }
       return { ok: true, modo: "supabase_ok", data };
     } catch (err) {
-      encolarPendiente(tabla, payload, conflictoCol);
-      return { ok: false, modo: "red_encolado", error: err };
+      const diag = {
+        code: (err && err.code) || "NETWORK_ERROR",
+        message: (err && err.message) || "Error de red"
+      };
+      encolarPendiente(tabla, payload, conflictoCol, diag);
+      return {
+        ok: false,
+        modo: "red_encolado",
+        code: diag.code,
+        message: diag.message,
+        error: err
+      };
     }
   }
 
@@ -107,7 +128,10 @@
     if (!client) return { sincronizados: 0, pendientes: leerCola().length };
 
     const cola = leerCola();
-    if (!cola.length) return { sincronizados: 0, pendientes: 0 };
+    if (!cola.length) {
+      detenerTimerDrenaje();
+      return { sincronizados: 0, pendientes: 0 };
+    }
 
     flushing = true;
     const restantes = [];
@@ -120,17 +144,44 @@
           if (!error || error.code === "23505") {
             sincronizados++;
           } else {
-            restantes.push(item);
+            restantes.push({
+              ...item,
+              ultimoError: { code: error.code || null, message: error.message || "Error BD" }
+            });
           }
-        } catch (_e) {
-          restantes.push(item);
+        } catch (err) {
+          restantes.push({
+            ...item,
+            ultimoError: {
+              code: (err && err.code) || "NETWORK_ERROR",
+              message: (err && err.message) || "Error de red"
+            }
+          });
         }
       }
       guardarCola(restantes);
+      if (!restantes.length) detenerTimerDrenaje();
       return { sincronizados, pendientes: restantes.length };
     } finally {
       flushing = false;
     }
+  }
+
+  function asegurarTimerDrenaje() {
+    if (timerDrenaje) return;
+    timerDrenaje = global.setInterval(function () {
+      if (leerCola().length > 0) {
+        vaciarColaPendiente();
+      } else {
+        detenerTimerDrenaje();
+      }
+    }, INTERVALO_DRENAJE_MS);
+  }
+
+  function detenerTimerDrenaje() {
+    if (!timerDrenaje) return;
+    global.clearInterval(timerDrenaje);
+    timerDrenaje = null;
   }
 
   global.addEventListener("online", () => {
@@ -139,7 +190,10 @@
 
   global.addEventListener("DOMContentLoaded", () => {
     getClient();
-    vaciarColaPendiente();
+    if (leerCola().length > 0) {
+      asegurarTimerDrenaje();
+      vaciarColaPendiente();
+    }
   });
 
   global.SmkSupabaseTelemetry = {
