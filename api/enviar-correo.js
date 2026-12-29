@@ -17,45 +17,54 @@ function normalizarListaModulos(modulosRaw, fallbackTexto) {
   return fallbackTexto ? [String(fallbackTexto).trim()] : ['Solución a medida'];
 }
 
-function esTipoEnlaceTrabajador(tipo) {
-  return (
-    tipo === 'enlace_trabajador_ro' ||
-    tipo === 'enlace_trabajador_psico' ||
-    tipo === 'b2b_trabajador_link'
-  );
+function normalizarTipoCorreo(tipo) {
+  return String(tipo || '').trim().toLowerCase();
 }
 
-function esTipoInformePericial(tipo) {
-  return (
-    tipo === 'b2b_dictamen' ||
-    tipo === 'b2b_dictamen_apr' ||
-    tipo === 'ro_dictamen_apr' ||
-    tipo === 'ro_informe_pericial' ||
-    tipo === 'informe_pericial_ro' ||
-    tipo === 'psico_dictamen_apr' ||
-    tipo === 'psico_informe_pericial' ||
-    tipo === 'informe_pericial_psico'
-  );
-}
-
-function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
+function esTipoEnlaceTrabajador(tipoNorm, { rutTrabajador, soloEncargado } = {}) {
   if (
-    tipo === 'riesgo_operacional' ||
-    tipo === 'dashboard_riesgo_operacional' ||
-    tipo === 'dashboard_empresa_ro' ||
-    tipo === 'enlace_trabajador_ro' ||
-    tipo === 'ro_dictamen_apr' ||
-    tipo === 'ro_informe_pericial' ||
-    tipo === 'informe_pericial_ro'
+    tipoNorm === 'enlace_trabajador_ro' ||
+    tipoNorm === 'enlace_trabajador_psico' ||
+    tipoNorm === 'b2b_trabajador_link' ||
+    tipoNorm.includes('trabajador') ||
+    tipoNorm.includes('invitacion')
+  ) {
+    return true;
+  }
+  return Boolean(!soloEncargado && rutTrabajador && String(rutTrabajador).trim() && tipoNorm === '');
+}
+
+function esTipoInformePericial(tipoNorm) {
+  return (
+    tipoNorm === 'b2b_dictamen' ||
+    tipoNorm === 'b2b_dictamen_apr' ||
+    tipoNorm === 'ro_dictamen_apr' ||
+    tipoNorm === 'ro_informe_pericial' ||
+    tipoNorm === 'informe_pericial_ro' ||
+    tipoNorm === 'psico_dictamen_apr' ||
+    tipoNorm === 'psico_informe_pericial' ||
+    tipoNorm === 'informe_pericial_psico'
+  );
+}
+
+function esContextoRiesgoOperacional({ tipoNorm, plan, planNombre, detalles, enlaceEntrante }) {
+  if (
+    tipoNorm === 'riesgo_operacional' ||
+    tipoNorm === 'dashboard_riesgo_operacional' ||
+    tipoNorm === 'dashboard_empresa_ro' ||
+    tipoNorm === 'enlace_trabajador_ro' ||
+    tipoNorm === 'ro_dictamen_apr' ||
+    tipoNorm === 'ro_informe_pericial' ||
+    tipoNorm === 'informe_pericial_ro'
   ) {
     return true;
   }
   if (
-    tipo === 'psico_dictamen_apr' ||
-    tipo === 'psico_informe_pericial' ||
-    tipo === 'informe_pericial_psico' ||
-    tipo === 'enlace_trabajador_psico' ||
-    tipo === 'consola_empresa'
+    tipoNorm === 'psico_dictamen_apr' ||
+    tipoNorm === 'psico_informe_pericial' ||
+    tipoNorm === 'informe_pericial_psico' ||
+    tipoNorm === 'enlace_trabajador_psico' ||
+    tipoNorm === 'consola_empresa'
   ) {
     return false;
   }
@@ -82,13 +91,13 @@ function esContextoRiesgoOperacional({ tipo, plan, planNombre, detalles, enlaceE
   );
 }
 
-function esContextoPsicosensometrico({ tipo, plan, planNombre, detalles, enlaceEntrante }) {
+function esContextoPsicosensometrico({ tipoNorm, plan, planNombre, detalles, enlaceEntrante }) {
   if (
-    tipo === 'consola_empresa' ||
-    tipo === 'enlace_trabajador_psico' ||
-    tipo === 'psico_dictamen_apr' ||
-    tipo === 'psico_informe_pericial' ||
-    tipo === 'informe_pericial_psico'
+    tipoNorm === 'consola_empresa' ||
+    tipoNorm === 'enlace_trabajador_psico' ||
+    tipoNorm === 'psico_dictamen_apr' ||
+    tipoNorm === 'psico_informe_pericial' ||
+    tipoNorm === 'informe_pericial_psico'
   ) {
     return true;
   }
@@ -142,6 +151,34 @@ function describirPlanB2B(planRaw, { esPsico = false, esRiesgo = false } = {}) {
     return { codigo: 'PLUS', etiqueta: 'Plan Plus Laboral (Evaluación Sensométrica B2B)' };
   }
   return { codigo: 'BASICO', etiqueta: 'Plan Básico Laboral (Evaluación Sensométrica B2B)' };
+}
+
+function sanearEnlaceInvitacion(rawUrl) {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.pathname.includes('/planes_b2b/verificacion_trabajador.html')) {
+      parsed.pathname = parsed.pathname.replace(
+        '/planes_b2b/verificacion_trabajador.html',
+        '/psico_sensometrico/verificacion_trabajador.html'
+      );
+    }
+    const modeActual = String(parsed.searchParams.get('mode') || '').toLowerCase();
+    if (modeActual.includes('demo')) {
+      parsed.searchParams.set('mode', 'b2b');
+    }
+    parsed.searchParams.delete('demo_b2b');
+    parsed.searchParams.delete('full_flow');
+    if (!parsed.searchParams.has('nueva_evaluacion')) {
+      parsed.searchParams.set('nueva_evaluacion', '1');
+    }
+    return parsed.toString();
+  } catch (_err) {
+    return String(rawUrl)
+      .replace(/([?&])mode=demo_b2b(&|$)/gi, '$1mode=b2b$2')
+      .replace(/([?&])demo_b2b=[^&]*(&|$)/gi, '$1')
+      .replace(/([?&])full_flow=[^&]*(&|$)/gi, '$1');
+  }
 }
 
 function enriquecerEnlaceConParametros(rawUrl, extras = {}) {
@@ -337,8 +374,14 @@ module.exports = async (req, res) => {
       duracion_minutos
     } = req.body || {};
 
-    const esTrabajadorLink = esTipoEnlaceTrabajador(tipo);
-    const esDictamenB2B = esTipoInformePericial(tipo);
+    const tipoNorm = normalizarTipoCorreo(tipo);
+    const rutCandidato = rutTrabajador || rut || (detalles && detalles.rutTrabajador) || '';
+    const esTrabajadorLink = esTipoEnlaceTrabajador(tipoNorm, {
+      rutTrabajador: rutCandidato,
+      soloEncargado
+    });
+    const esDictamenB2B = esTipoInformePericial(tipoNorm);
+
     const rawDestinatario = esDictamenB2B || soloEncargado
       ? (correo_apr || emailDestino || email || (Array.isArray(to) ? to[0] : to) || '')
       : (emailDestino || email || (esTrabajadorLink ? '' : correo_apr) || correo_apr || (Array.isArray(to) ? to[0] : to) || '');
@@ -357,19 +400,26 @@ module.exports = async (req, res) => {
       nombreApr ||
       (esTrabajadorLink
         ? 'Trabajador(a)'
-        : (tipo === 'b2b' ||
-          tipo === 'b2b_apr_acceso' ||
-          tipo === 'b2b_acceso' ||
-          tipo === 'consola_empresa' ||
-          tipo === 'riesgo_operacional' ||
-          tipo === 'dashboard_empresa_ro' ||
+        : (tipoNorm === 'b2b' ||
+          tipoNorm === 'b2b_apr_acceso' ||
+          tipoNorm === 'b2b_acceso' ||
+          tipoNorm === 'consola_empresa' ||
+          tipoNorm === 'riesgo_operacional' ||
+          tipoNorm === 'dashboard_empresa_ro' ||
           esDictamenB2B
           ? 'Supervisión Técnica / APR'
           : 'Evaluado'));
-    const rutFinal = rutTrabajador || rut || (detalles && detalles.rutTrabajador) || 'N/A';
+    const rutFinal = rutCandidato || 'N/A';
+
+    if (esTrabajadorLink && (!rutCandidato || String(rutCandidato).trim().toUpperCase() === 'N/A')) {
+      return res.status(400).json({
+        success: false,
+        error: 'Falta RUT del trabajador para emitir una invitación nominal.'
+      });
+    }
 
     const esFlujoRiesgo = esContextoRiesgoOperacional({
-      tipo,
+      tipoNorm,
       plan,
       planNombre,
       detalles,
@@ -379,7 +429,7 @@ module.exports = async (req, res) => {
     const esFlujoSensometrico =
       !esFlujoRiesgo &&
       esContextoPsicosensometrico({
-        tipo,
+        tipoNorm,
         plan,
         planNombre,
         detalles,
@@ -390,13 +440,13 @@ module.exports = async (req, res) => {
       esFlujoRiesgo ||
       esFlujoSensometrico ||
       esTrabajadorLink ||
-      tipo === 'b2b' ||
-      tipo === 'b2b_apr_acceso' ||
-      tipo === 'b2b_acceso' ||
-      tipo === 'consola_empresa' ||
+      tipoNorm === 'b2b' ||
+      tipoNorm === 'b2b_apr_acceso' ||
+      tipoNorm === 'b2b_acceso' ||
+      tipoNorm === 'consola_empresa' ||
       esDictamenB2B;
 
-    const tipoToken = tipo === 'demo' ? 'demo' : (esFlujoB2B ? 'b2b' : 'b2c');
+    const tipoToken = tipoNorm === 'demo' ? 'demo' : (esFlujoB2B ? 'b2b' : 'b2c');
 
     let minutosVigencia = 2880;
     if (tipoToken === 'demo') {
@@ -417,7 +467,10 @@ module.exports = async (req, res) => {
 
     if (enlaceEntranteLimpio.length > 5 && !(esFlujoRiesgo && enlaceApuntaAPsico)) {
       const matchCustom = enlaceEntranteLimpio.match(/https?:\/\/[^\s\]\)\'\"]+/);
-      const baseEnlace = matchCustom ? matchCustom[0] : enlaceEntranteLimpio;
+      let baseEnlace = matchCustom ? matchCustom[0] : enlaceEntranteLimpio;
+      if (esTrabajadorLink) {
+        baseEnlace = sanearEnlaceInvitacion(baseEnlace);
+      }
       enlaceFinal = enriquecerEnlaceConParametros(baseEnlace, {
         ...(codCompraConsolidado ? { codigoCompra: String(codCompraConsolidado) } : {}),
         ...(sessionId ? { session: String(sessionId) } : {}),
@@ -554,8 +607,10 @@ module.exports = async (req, res) => {
 
     let asunto = '';
     let htmlContent = '';
+    let plantillaUsada = 'fallback_b2c';
 
-    if (tipo === 'cotizacion_b2b') {
+    if (tipoNorm === 'cotizacion_b2b') {
+      plantillaUsada = 'cotizacion_b2b';
       const ticketId = (detalles && detalles.ticketId) || codigoEmpresa || codigo || `SMK-COT-${Date.now()}`;
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa por definir';
       const modulosArr = normalizarListaModulos(detalles && detalles.modulos, planNombre || 'Solución a medida');
@@ -579,6 +634,7 @@ module.exports = async (req, res) => {
         horarioReunion
       });
     } else if (esDictamenB2B) {
+      plantillaUsada = 'dictamen_b2b';
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa Mandante';
       const rutEmpTexto = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
       const trabajadorNombre = nombreTrabajador || trabajador || nombre || 'Trabajador Evaluado';
@@ -675,6 +731,7 @@ module.exports = async (req, res) => {
         </html>
       `;
     } else if (esTrabajadorLink) {
+      plantillaUsada = 'trabajador_link';
       const razonSocial = empresa || (detalles && detalles.empresa) || 'Empresa Mandante';
       const cargoTexto = cargo || (detalles && detalles.cargo) || 'Operador / Conductor';
       const planRawValor = plan || (detalles && detalles.plan) || planNombre || '';
@@ -697,7 +754,12 @@ module.exports = async (req, res) => {
         ? 'EVALUACIÓN DE RIESGO OPERACIONAL'
         : (esFlujoSensometrico ? 'PASE PSICOSENSOMÉTRICO' : 'EVALUACIÓN SENSOMÉTRICA');
 
-      asunto = customSubject || `${etiquetaEvaluacion} · ${destinatarioNombre} (${razonSocial})`;
+      const asuntoSeguro =
+        customSubject && !/demo|pase psicosensométrico — sensometrika/i.test(String(customSubject))
+          ? customSubject
+          : `${etiquetaEvaluacion} · ${destinatarioNombre} (${razonSocial})`;
+      asunto = asuntoSeguro;
+
       htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -744,11 +806,12 @@ module.exports = async (req, res) => {
       `;
     } else if (
       esFlujoRiesgo ||
-      tipo === 'b2b' ||
-      tipo === 'b2b_apr_acceso' ||
-      tipo === 'b2b_acceso' ||
-      tipo === 'consola_empresa'
+      tipoNorm === 'b2b' ||
+      tipoNorm === 'b2b_apr_acceso' ||
+      tipoNorm === 'b2b_acceso' ||
+      tipoNorm === 'consola_empresa'
     ) {
+      plantillaUsada = 'consola_b2b';
       const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
       const planTexto = esFlujoRiesgo
@@ -816,6 +879,7 @@ module.exports = async (req, res) => {
         </html>
       `;
     } else {
+      plantillaUsada = 'fallback_b2c';
       const nombrePlanTexto = planNombre || (detalles && detalles.nombrePlan) || 'Pase Psicosensométrico';
       const planUpper = String(nombrePlanTexto).toUpperCase();
       let vigenciaPorDefecto = '48 horas o hasta completar el plan';
@@ -906,6 +970,7 @@ module.exports = async (req, res) => {
     return res.status(200).json({
       success: true,
       id: data.id,
+      plantillaUsada,
       destinatario: correoFinal,
       bcc: listaBcc,
       enlaceGenerado: enlaceFinal
