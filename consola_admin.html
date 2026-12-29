@@ -131,10 +131,45 @@
     .health-metric { font-family: 'JetBrains Mono', monospace; font-size: 1.25rem; font-weight: 800; color: #ffffff; margin: 4px 0; }
     .health-meta { font-size: 0.72rem; color: var(--text-muted); line-height: 1.4; }
 
-    .kpi-card { background: rgba(4, 9, 20, 0.88); border: 1px solid rgba(56, 189, 248, 0.18); border-radius: 14px; padding: 14px; }
+    .kpi-card {
+      background: rgba(4, 9, 20, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.18);
+      border-radius: 14px;
+      padding: 14px;
+      cursor: pointer;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .kpi-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent-cyan);
+      box-shadow: 0 8px 20px rgba(0, 229, 255, 0.12);
+    }
+    .kpi-card.active {
+      border-color: var(--accent-cyan);
+      background: rgba(14, 165, 233, 0.14);
+    }
     .kpi-label { font-size: 0.68rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
     .kpi-val { font-family: 'JetBrains Mono', monospace; font-size: 1.45rem; font-weight: 800; color: #ffffff; margin: 6px 0 4px; }
     .kpi-sub { font-size: 0.7rem; color: var(--accent-blue); }
+    .kpi-hint {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 0.62rem;
+      font-weight: 700;
+      color: var(--accent-cyan);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .kpi-drawer {
+      display: none;
+      background: linear-gradient(180deg, rgba(13, 24, 48, 0.96) 0%, rgba(6, 12, 26, 0.98) 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
+    }
+    .kpi-drawer.open { display: block; }
 
     .filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .chip-filter {
@@ -384,29 +419,41 @@
     </section>
 
     <section class="kpi-grid">
-      <article class="kpi-card">
+      <article class="kpi-card" id="kpiCard_CUPOS" onclick="abrirDetalleKPI('CUPOS')">
         <div class="kpi-label">Cupos en Bolsa</div>
         <div class="kpi-val" id="kpiCupos">0</div>
         <div class="kpi-sub" id="kpiCuposSub">Evaluaciones disponibles para emitir</div>
+        <span class="kpi-hint">Ver detalle ▾</span>
       </article>
 
-      <article class="kpi-card">
+      <article class="kpi-card" id="kpiCard_COMPRAS" onclick="abrirDetalleKPI('COMPRAS')">
         <div class="kpi-label">Compras Registradas</div>
         <div class="kpi-val" id="kpiCompras">0</div>
         <div class="kpi-sub" id="kpiComprasSub">SII pendiente: 0 • Emitidas: 0</div>
+        <span class="kpi-hint">Ver órdenes ▾</span>
       </article>
 
-      <article class="kpi-card">
+      <article class="kpi-card" id="kpiCard_PLANES" onclick="abrirDetalleKPI('PLANES')">
         <div class="kpi-label">Planes Activos</div>
         <div class="kpi-val" id="kpiPlanes">0</div>
         <div class="kpi-sub" id="kpiPlanesSub">B2C y Planes B2B vigentes</div>
+        <span class="kpi-hint">Ver planes ▾</span>
       </article>
 
-      <article class="kpi-card">
+      <article class="kpi-card" id="kpiCard_DEMOS" onclick="abrirDetalleKPI('DEMOS')">
         <div class="kpi-label">Enlaces Emitidos</div>
         <div class="kpi-val" id="kpiDemos">0</div>
         <div class="kpi-sub" id="kpiDemosSub">Trabajadores / Demos activos</div>
+        <span class="kpi-hint">Ver enlaces ▾</span>
       </article>
+    </section>
+
+    <section id="kpiDetailDrawer" class="kpi-drawer">
+      <div class="card-header">
+        <span class="card-title" id="kpiDrawerTitle">Detalle del Indicador</span>
+        <button type="button" class="btn-ctrl" style="padding:5px 10px;" onclick="cerrarDetalleKPI()">✕ Cerrar</button>
+      </div>
+      <div id="kpiDrawerBody" class="table-wrap"></div>
     </section>
 
     <section class="grid-2">
@@ -686,6 +733,7 @@
     let ultimoMensajeGenerado = '';
     let correosEnviadosOk = 0;
     let correosIntentados = 0;
+    let kpiDrawerActivo = null;
 
     function mostrarToast(msg) {
       const el = document.getElementById('toastAviso');
@@ -809,6 +857,145 @@
       } else {
         mostrarToast('PIN incorrecto');
       }
+    }
+
+    function cerrarDetalleKPI() {
+      kpiDrawerActivo = null;
+      document.getElementById('kpiDetailDrawer').classList.remove('open');
+      document.querySelectorAll('.kpi-card').forEach((el) => el.classList.remove('active'));
+    }
+
+    function abrirDetalleKPI(tipo) {
+      const drawer = document.getElementById('kpiDetailDrawer');
+      const title = document.getElementById('kpiDrawerTitle');
+      const body = document.getElementById('kpiDrawerBody');
+
+      if (kpiDrawerActivo === tipo && drawer.classList.contains('open')) {
+        cerrarDetalleKPI();
+        return;
+      }
+
+      kpiDrawerActivo = tipo;
+      document.querySelectorAll('.kpi-card').forEach((el) => el.classList.remove('active'));
+      const card = document.getElementById(`kpiCard_${tipo}`);
+      if (card) card.classList.add('active');
+
+      const invites = obtenerInvitaciones();
+      const ordenes = obtenerOrdenesSii();
+      const cupos = obtenerCuposDisponibles();
+
+      if (tipo === 'CUPOS') {
+        title.textContent = `Bolsa de Cupos (${cupos} disponibles)`;
+        const activas = invites.filter((i) => i.estado === 'ACTIVA').length;
+        body.innerHTML = `
+          <div class="health-meta" style="margin-bottom:10px;">
+            Cupos disponibles en bolsa local: <b>${cupos}</b> • Enlaces activos emitidos: <b>${activas}</b> • Total emitidos: <b>${invites.length}</b>.
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn-ctrl btn-primary" onclick="document.getElementById('invEmpresa').focus(); cerrarDetalleKPI();">Ir a emitir nuevo enlace</button>
+          </div>
+        `;
+      } else if (tipo === 'COMPRAS') {
+        title.textContent = `Compras Registradas & Estado SII (${ordenes.length})`;
+        if (!ordenes.length) {
+          body.innerHTML = `<div class="health-meta">Sin compras registradas todavía.</div>`;
+        } else {
+          body.innerHTML = `
+            <table>
+              <thead>
+                <tr>
+                  <th>Orden</th>
+                  <th>Empresa</th>
+                  <th>Doc</th>
+                  <th>Estado Pago</th>
+                  <th>Estado SII</th>
+                  <th>Folio</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${ordenes.map((o) => `
+                  <tr>
+                    <td class="mono">${escaparHtml(o.ordenId)}</td>
+                    <td><b>${escaparHtml(o.empresa)}</b></td>
+                    <td class="mono">${escaparHtml(o.tipoDoc || 'DTE 33')}</td>
+                    <td>${escaparHtml(o.estadoPago || '--')}</td>
+                    <td><span class="status-tag ${o.estadoSii === 'EMITIDA' ? 'tag-ok' : 'tag-warn'}">${escaparHtml(o.estadoSii)}</span></td>
+                    <td class="mono">${escaparHtml(o.folioDte || '--')}</td>
+                    <td>
+                      ${o.estadoSii === 'EMITIDA'
+                        ? '<span class="mono" style="color:var(--accent-green);">OK</span>'
+                        : `<button type="button" class="btn-ctrl btn-success" style="padding:4px 8px;font-size:0.68rem;" onclick="marcarDteEmitido('${escaparHtml(o.ordenId)}'); abrirDetalleKPI('COMPRAS');">Marcar DTE</button>`
+                      }
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          `;
+        }
+      } else if (tipo === 'PLANES') {
+        const filas = [
+          ...invites.map((i) => ({
+            cliente: `${i.empresa}${i.nombreTrabajador ? ' · ' + i.nombreTrabajador : ''}`,
+            canal: i.plan === 'DEMO_B2B' ? 'Demo B2B' : 'Enlace B2B',
+            estado: i.estado,
+            fecha: formatHora(i.creadaEn)
+          })),
+          { cliente: 'Plan B2B Sensométricos', canal: 'B2B', estado: 'ACTIVO', fecha: 'Hoy' },
+          { cliente: 'Evaluación Individual B2C', canal: 'B2C', estado: 'COMPLETADO', fecha: 'Hoy' }
+        ];
+        title.textContent = `Planes Activos (${filas.length})`;
+        body.innerHTML = `
+          <table>
+            <thead>
+              <tr><th>Cliente / Plan</th><th>Canal</th><th>Estado</th><th>Fecha</th></tr>
+            </thead>
+            <tbody>
+              ${filas.map((row) => `
+                <tr>
+                  <td><b>${escaparHtml(row.cliente)}</b></td>
+                  <td class="mono">${escaparHtml(row.canal)}</td>
+                  <td><span class="status-tag ${['ACTIVA','ACTIVO','COMPLETADO'].includes(row.estado) ? 'tag-ok' : 'tag-warn'}">${escaparHtml(row.estado)}</span></td>
+                  <td class="mono">${escaparHtml(row.fecha)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      } else if (tipo === 'DEMOS') {
+        title.textContent = `Enlaces Emitidos (${invites.length})`;
+        if (!invites.length) {
+          body.innerHTML = `<div class="health-meta">Aún no se han emitido enlaces.</div>`;
+        } else {
+          body.innerHTML = `
+            <table>
+              <thead>
+                <tr><th>Empresa / Trabajador</th><th>Plan</th><th>Estado</th><th>Usos</th><th>Acciones</th></tr>
+              </thead>
+              <tbody>
+                ${invites.map((inv) => `
+                  <tr>
+                    <td><b>${escaparHtml(inv.empresa)}</b>${inv.nombreTrabajador ? `<br><span class="health-meta">${escaparHtml(inv.nombreTrabajador)}</span>` : ''}</td>
+                    <td class="mono">${escaparHtml(inv.plan || 'DEMO_B2B')}</td>
+                    <td><span class="status-tag ${inv.estado === 'ACTIVA' ? 'tag-ok' : 'tag-err'}">${escaparHtml(inv.estado)}</span></td>
+                    <td class="mono">${inv.usosActuales}/${inv.maxUsos}</td>
+                    <td>
+                      <div class="btn-row">
+                        <button type="button" class="btn-ctrl" style="padding:4px 8px;font-size:0.68rem;" onclick="copiarSeguro('${escaparHtml(inv.url)}')">Copiar</button>
+                        <a href="${escaparHtml(inv.url)}" target="_blank" rel="noopener" class="btn-ctrl btn-primary" style="padding:4px 8px;font-size:0.68rem;text-decoration:none;">Abrir ↗</a>
+                      </div>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          `;
+        }
+      }
+
+      drawer.classList.add('open');
+      drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     function obtenerOrdenesSii() {
@@ -1583,17 +1770,17 @@
       } catch (_e) { return '--:--'; }
     }
 
-function escaparHtml(str) {
-  const ampCode = String.fromCharCode(38);
-  const comillaDoble = String.fromCharCode(34);
-  const comillaSimple = String.fromCharCode(39);
-  return String(str || '')
-    .split(ampCode).join(ampCode + 'amp;')
-    .split('<').join(ampCode + 'lt;')
-    .split('>').join(ampCode + 'gt;')
-    .split(comillaDoble).join(ampCode + 'quot;')
-    .split(comillaSimple).join(ampCode + '#39;');
-}
+    function escaparHtml(str) {
+      const ampCode = String.fromCharCode(38);
+      const comillaDoble = String.fromCharCode(34);
+      const comillaSimple = String.fromCharCode(39);
+      return String(str || '')
+        .split(ampCode).join(ampCode + 'amp;')
+        .split('<').join(ampCode + 'lt;')
+        .split('>').join(ampCode + 'gt;')
+        .split(comillaDoble).join(ampCode + 'quot;')
+        .split(comillaSimple).join(ampCode + '#39;');
+    }
 
     window.addEventListener('DOMContentLoaded', () => {
       cargarConfig();
