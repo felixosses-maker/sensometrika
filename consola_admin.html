@@ -413,7 +413,7 @@
         <article class="card">
           <div class="card-header">
             <span class="card-title">Emisión & Envío de Enlace Demo / Trabajador</span>
-            <span class="status-tag tag-ok" id="lblBadgeCupo">CUPOS: 10</span>
+            <span class="status-tag tag-ok" id="lblBadgeCupo">CUPOS: 0</span>
           </div>
 
           <div class="form-grid">
@@ -522,7 +522,7 @@
           </div>
 
           <div class="btn-row">
-            <button type="button" class="btn-ctrl btn-success" style="flex: 1; padding: 11px;" onclick="generarInvitacionEmpresa(false)">
+            <button type="button" id="btnGenerarEnlace" class="btn-ctrl btn-success" style="flex: 1; padding: 11px;" onclick="generarInvitacionEmpresa(false)">
               ✦ Generar Enlace
             </button>
             <button type="button" id="btnEnviarCorreoTrabajador" class="btn-ctrl btn-primary" style="flex: 1; padding: 11px;" onclick="generarInvitacionEmpresa(true)">
@@ -671,7 +671,7 @@
 
     const RUTAS_BLOQUES = {
       sensometricos: 'planes_b2b/verificacion_trabajador.html',
-      psicosensometrico: 'psico_sensometrico/consola_empresa.html',
+      psicosensometrico: 'psico_sensometrico/index.html',
       riesgo_operacional: 'riesgo_operacional/index.html'
     };
 
@@ -721,14 +721,16 @@
 
     function obtenerCuposDisponibles() {
       const rawFolios = localStorage.getItem('sensometrika_folios');
-      if (rawFolios !== null && !Number.isNaN(Number(rawFolios))) {
+      if (rawFolios !== null && rawFolios !== '' && !Number.isNaN(Number(rawFolios))) {
         return Math.max(0, parseInt(rawFolios, 10));
       }
       try {
         const emp = JSON.parse(localStorage.getItem('sensometrika_datos_empresa') || '{}');
-        if (typeof emp.bolsa === 'number') return Math.max(0, emp.bolsa);
+        if (typeof emp.bolsa === 'number' && !Number.isNaN(emp.bolsa)) {
+          return Math.max(0, emp.bolsa);
+        }
       } catch (_e) {}
-      return 10;
+      return 0;
     }
 
     function descontarCupoBolsa() {
@@ -747,8 +749,15 @@
       const cupos = obtenerCuposDisponibles();
       const badge = document.getElementById('lblBadgeCupo');
       const sub = document.getElementById('lblSubtituloBolsa');
-      if (badge) badge.textContent = `CUPOS: ${cupos}`;
+      const btnGen = document.getElementById('btnGenerarEnlace');
+      const btnMail = document.getElementById('btnEnviarCorreoTrabajador');
+      if (badge) {
+        badge.textContent = `CUPOS: ${cupos}`;
+        badge.className = `status-tag ${cupos > 0 ? 'tag-ok' : 'tag-warn'}`;
+      }
       if (sub) sub.textContent = `Bolsa Disponible: ${cupos} cupo(s) • Enlaces a Trabajadores & Telemetría`;
+      if (btnGen) btnGen.disabled = cupos <= 0;
+      if (btnMail) btnMail.disabled = cupos <= 0;
     }
 
     function cargarConfig() {
@@ -807,29 +816,6 @@
         lista = JSON.parse(localStorage.getItem(STORAGE_SII_ORDERS) || '[]');
         if (!Array.isArray(lista)) lista = [];
       } catch (_e) { lista = []; }
-
-      // Sembrar orden pendiente desde localStorage si existe pedido B2B/MP
-      try {
-        const pedido = JSON.parse(localStorage.getItem('sensometrika_plan_pedido') || 'null');
-        const ordenId = pedido && (pedido.orden || pedido.codigoCompra);
-        if (ordenId && !lista.some((o) => o.ordenId === ordenId)) {
-          const trib = pedido.tributacion || pedido.datosTributarios || {};
-          const tipoDoc = (trib.tipoDocumento || pedido.tipoDocumento || 'FACTURA').toUpperCase();
-          lista.unshift({
-            ordenId,
-            empresa: pedido.empresa || pedido.razonSocial || 'Cliente Portal',
-            rut: trib.rut || pedido.rutEmpresa || pedido.rut || '--',
-            tipoDoc: tipoDoc === 'BOLETA' ? 'DTE 39' : 'DTE 33',
-            monto: pedido.monto || '--',
-            estadoPago: 'PENDIENTE_VERIFICACION',
-            estadoSii: 'PENDIENTE_EMISION',
-            folioDte: '',
-            ts: new Date().toISOString()
-          });
-          localStorage.setItem(STORAGE_SII_ORDERS, JSON.stringify(lista));
-        }
-      } catch (_e) {}
-
       return lista;
     }
 
@@ -1003,7 +989,9 @@
       if (!cfg.url || !cfg.anonKey || !window.supabase || typeof window.supabase.createClient !== 'function') return;
 
       if (!realtimeClient) {
-        realtimeClient = window.supabase.createClient(cfg.url, cfg.anonKey);
+        realtimeClient = window.supabase.createClient(cfg.url, cfg.anonKey, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'smk_console_rt_v1' }
+        });
       }
       realtimeChannel = realtimeClient
         .channel(`smk_console_${cfg.tablaEventos}`)
@@ -1198,13 +1186,17 @@
       urlObj.searchParams.set('cargo', cargo);
       if (nombreTrabajador) urlObj.searchParams.set('nombre', nombreTrabajador);
       if (rutTrabajador) urlObj.searchParams.set('rut', rutTrabajador);
-      if (correo) urlObj.searchParams.set('correo_apr', correo);
+      if (correo) {
+        urlObj.searchParams.set('correo_apr', correo);
+        urlObj.searchParams.set('auto_dispatch_apr', '1');
+      }
       urlObj.searchParams.set('blocks', blocks.join(','));
       urlObj.searchParams.set('max_mod', String(modPorBloque));
       urlObj.searchParams.set('max_uses', String(maxUsos));
       urlObj.searchParams.set('exp', String(venceMs));
-      urlObj.searchParams.set('report', 'informe_b2b_planes.html');
-      urlObj.searchParams.set('auto_dispatch_apr', '1');
+      if (blocks.includes('sensometricos')) {
+        urlObj.searchParams.set('report', 'informe_b2b_planes.html');
+      }
 
       const finalUrl = urlObj.toString();
       const cuposRestantes = descontarCupoBolsa();
@@ -1271,7 +1263,7 @@
         const btnMail = document.getElementById('btnEnviarCorreoTrabajador');
         if (btnMail) btnMail.disabled = true;
         await enviarEnlacePorCorreo({ correo, empresa, nombreTrabajador, rutTrabajador, cargo, plan, url: finalUrl, idInv });
-        if (btnMail) btnMail.disabled = false;
+        actualizarIndicadorCupos();
       } else {
         mostrarToast(`Enlace generado. Restan ${cuposRestantes} cupo(s)`);
       }
@@ -1595,7 +1587,8 @@
         .replace(/&/g, '&')
         .replace(/</g, '<')
         .replace(/>/g, '>')
-        .replace(/"/g, '"');
+        .replace(/"/g, '"')
+        .replace(/'/g, ''');
     }
 
     window.addEventListener('DOMContentLoaded', () => {
