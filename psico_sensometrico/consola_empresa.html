@@ -1287,20 +1287,57 @@
         guardarNominaPsico();
       }
 
+      async function consultarEventosEmpresaPsico(sb, { empresaFiltro, rutEmp }) {
+        const PAGE_SIZE = 1000;
+        const MAX_PAGES = 10;
+        const filasAcumuladas = [];
+        let ultimoId = null;
+
+        for (let pagina = 0; pagina < MAX_PAGES; pagina++) {
+          let query = sb
+            .from("evaluaciones_pro_b2b")
+            .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
+            .order("id", { ascending: false })
+            .limit(PAGE_SIZE);
+
+          if (rutEmp) {
+            query = query.eq("metrics->>rut_empresa", rutEmp);
+          } else if (empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA") {
+            query = query.eq("company_id", empresaFiltro);
+          }
+
+          if (ultimoId !== null) {
+            query = query.lt("id", ultimoId);
+          }
+
+          const { data, error } = await query;
+          if (error) {
+            return { data: filasAcumuladas.length ? filasAcumuladas : null, error };
+          }
+
+          const lote = Array.isArray(data) ? data : [];
+          filasAcumuladas.push(...lote);
+
+          if (lote.length < PAGE_SIZE) break;
+          ultimoId = lote[lote.length - 1].id;
+        }
+
+        return { data: filasAcumuladas, error: null };
+      }
+
       async function hidratarResultadosTiempoRealDesdeSupabasePsico() {
         const sb = await esperarClienteSupabase(6);
         if (!sb) { actualizarIndicadorLive("local", "● En Vivo · Modo Local"); return; }
         try {
           const empresaFiltro = String(empresaDataPsico.empresa || "").trim();
-          const usarFiltroEmpresa = Boolean(empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA" && !rutEmpresaLimpio);
-          let query = sb.from("evaluaciones_pro_b2b").select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test").order("id", { ascending: false }).limit(1200);
-          if (usarFiltroEmpresa) query = query.eq("company_id", empresaFiltro);
-          let resp = await query;
-          let filas = resp?.data;
-          if (resp?.error && usarFiltroEmpresa) {
-            resp = await sb.from("evaluaciones_pro_b2b").select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test").order("id", { ascending: false }).limit(1200);
-            filas = resp?.data;
+          let resp = await consultarEventosEmpresaPsico(sb, { empresaFiltro, rutEmp: rutEmpresaLimpio });
+
+          // Fallback por company_id si el filtro JSONB por rut_empresa falla o no devuelve filas
+          if ((resp?.error || !Array.isArray(resp?.data) || resp.data.length === 0) && rutEmpresaLimpio && empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA") {
+            resp = await consultarEventosEmpresaPsico(sb, { empresaFiltro, rutEmp: "" });
           }
+
+          const filas = resp?.data;
           if (resp?.error || !Array.isArray(filas)) { actualizarIndicadorLive("local", "● En Vivo · Modo Local"); return; }
           if (!canalRealtime) actualizarIndicadorLive("live", "● En Vivo · Multi-Terminal Conectado");
 
