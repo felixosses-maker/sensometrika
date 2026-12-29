@@ -457,7 +457,11 @@
       const SUBOBJETOS_METRICAS = ["resumen", "informe", "evaluacion", "resultado", "consolidado", "consolidation", "metrics", "metricas", "indicadores", "scores", "payload", "data"];
 
       function obtenerParamSeguro(clave) { const v = urlParams.get(clave); return v !== null ? String(v).trim() : ""; }
-      function limpiarRut(rut) { return (SyncCore && typeof SyncCore.limpiarRut === "function') ? SyncCore.limpiarRut(rut) : String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase(); }
+      function limpiarRut(rut) {
+        return (SyncCore && typeof SyncCore.limpiarRut === "function")
+          ? SyncCore.limpiarRut(rut)
+          : String(rut || "").replace(/[^0-9Kk]/g, "").toUpperCase();
+      }
       function formatearRutChileno(valor) {
         const limpio = limpiarRut(valor);
         if (!limpio) return "";
@@ -513,7 +517,13 @@
       }
 
       function escaparHtml(str) {
-        return String(str || "").replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">").replace(/"/g, """).replace(/'/g, "'");
+        const amp = String.fromCharCode(38);
+        return String(str || "")
+          .replace(/&/g, amp + "#38;")
+          .replace(/</g, amp + "#60;")
+          .replace(/>/g, amp + "#62;")
+          .replace(new RegExp(String.fromCharCode(34), "g"), amp + "#34;")
+          .replace(new RegExp(String.fromCharCode(39), "g"), amp + "#39;");
       }
 
       function parseSafe(raw, fallback) {
@@ -831,8 +841,10 @@
           codigo: codigoCompraUrl || fuentePrincipal.codigo || fuentePrincipal.codigoEmpresa || lotes[0]?.codigoCompra || "COMPRA_PSICO_ACTIVA",
           sessionId: sessionFinal
         };
-        localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(estadoLimpio));
-        localStorage.setItem(`${STORAGE_EMPRESA_PSICO}_${sessionFinal}`, JSON.stringify(estadoLimpio));
+        try {
+          localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(estadoLimpio));
+          localStorage.setItem(`${STORAGE_EMPRESA_PSICO}_${sessionFinal}`, JSON.stringify(estadoLimpio));
+        } catch (_e) {}
         return estadoLimpio;
       }
 
@@ -857,7 +869,9 @@
         }).toString()}`;
       }
 
-      function guardarNominaPsico() { localStorage.setItem(STORAGE_NOMINA_PSICO, JSON.stringify(nominaPsico)); }
+      function guardarNominaPsico() {
+        try { localStorage.setItem(STORAGE_NOMINA_PSICO, JSON.stringify(nominaPsico)); } catch (_e) {}
+      }
 
       function filaPerteneceAEmpresaActualPsico(f) {
         const m = f?.metrics || {};
@@ -931,8 +945,10 @@
           empresaDataPsico.comprasLotes = lotesActualizados;
         }
         if (huboCambio) {
-          localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(empresaDataPsico));
-          if (empresaDataPsico.sessionId) localStorage.setItem(`${STORAGE_EMPRESA_PSICO}_${empresaDataPsico.sessionId}`, JSON.stringify(empresaDataPsico));
+          try {
+            localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(empresaDataPsico));
+            if (empresaDataPsico.sessionId) localStorage.setItem(`${STORAGE_EMPRESA_PSICO}_${empresaDataPsico.sessionId}`, JSON.stringify(empresaDataPsico));
+          } catch (_e) {}
         }
       }
 
@@ -1604,9 +1620,19 @@
       window.addEventListener("pagehide", limpiarRecursosTiempoReal);
 
       async function iniciarConsolaPsico() {
-        const actor = await window.__SMK_APR_GUARD_PROMISE__;
+        let actor = null;
+        try {
+          actor = await window.__SMK_APR_GUARD_PROMISE__;
+        } catch (_e) {
+          actor = null;
+        }
         if (!actor) return;
-        if (actor.rutEmpresaNorm) { rutEmpresaLimpio = limpiarRut(actor.rutEmpresaNorm); empresaDataPsico.rutEmpresa = formatearRutChileno(rutEmpresaLimpio) || actor.rutEmpresaNorm; localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(empresaDataPsico)); }
+
+        if (actor.rutEmpresaNorm) {
+          rutEmpresaLimpio = limpiarRut(actor.rutEmpresaNorm);
+          empresaDataPsico.rutEmpresa = formatearRutChileno(rutEmpresaLimpio) || actor.rutEmpresaNorm;
+          try { localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(empresaDataPsico)); } catch (_e) {}
+        }
         if (actor.email && !empresaDataPsico.correoApr) empresaDataPsico.correoApr = actor.email;
 
         const rutInput = document.getElementById("inTrabajadorRut");
@@ -1620,15 +1646,25 @@
           });
         }
 
-        await sincronizarTiempoRealPsico(true);
-        await suscribirRealtimeSupabasePsico();
+        try { renderizarTodoPsico(true); } catch (_e) {}
+
+        try {
+          await sincronizarTiempoRealPsico(true);
+          await suscribirRealtimeSupabasePsico();
+        } catch (_e) {
+          actualizarIndicadorLive("local", "● En Vivo · Modo Local");
+        }
+
         if (!timerPolling) timerPolling = setInterval(() => { if (window.__SMK_APR_ACTOR__) sincronizarTiempoRealPsico(false); }, 6000);
-        await enviarTelemetriaSupabase("PSICO_CONSOLA_EMPRESA_ABIERTA", {
-          cupos_totales: sanearCuposLote(empresaDataPsico.cuposTotal),
-          cupos_emitidos: obtenerNominaEmpresaPsico().length,
-          cupos_disponibles: Math.max(0, sanearCuposLote(empresaDataPsico.cuposTotal) - obtenerNominaEmpresaPsico().length),
-          cargos_comprados: empresaDataPsico.comprados || []
-        }, true);
+
+        try {
+          await enviarTelemetriaSupabase("PSICO_CONSOLA_EMPRESA_ABIERTA", {
+            cupos_totales: sanearCuposLote(empresaDataPsico.cuposTotal),
+            cupos_emitidos: obtenerNominaEmpresaPsico().length,
+            cupos_disponibles: Math.max(0, sanearCuposLote(empresaDataPsico.cuposTotal) - obtenerNominaEmpresaPsico().length),
+            cargos_comprados: empresaDataPsico.comprados || []
+          }, true);
+        } catch (_e) {}
       }
 
       if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciarConsolaPsico);
