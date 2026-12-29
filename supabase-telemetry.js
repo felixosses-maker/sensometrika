@@ -4,6 +4,7 @@
   const SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
   const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k";
   const COLA_KEY = "smk_supabase_cola_telemetria_v1";
+  const MAX_COLA = 150;
   const INTERVALO_DRENAJE_MS = 30000;
 
   let clientInstance = null;
@@ -13,7 +14,14 @@
   function getClient() {
     if (clientInstance) return clientInstance;
     if (global.supabase && typeof global.supabase.createClient === "function") {
-      clientInstance = global.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      clientInstance = global.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+          storageKey: "smk_telemetry_auth_v1"
+        }
+      });
     }
     return clientInstance;
   }
@@ -39,13 +47,14 @@
 
   function guardarCola(items) {
     try {
-      global.localStorage.setItem(COLA_KEY, JSON.stringify(items.slice(0, 150)));
+      const lista = Array.isArray(items) ? items : [];
+      global.localStorage.setItem(COLA_KEY, JSON.stringify(lista.slice(-MAX_COLA)));
     } catch (_e) {}
   }
 
   function encolarPendiente(tabla, payload, conflictoCol, ultimoError) {
     const cola = leerCola();
-    cola.unshift({
+    cola.push({
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       tabla,
       payload,
@@ -85,8 +94,16 @@
 
     const client = getClient();
     if (!client) {
-      encolarPendiente(tabla, payload, conflictoCol, { code: "NO_CLIENT", message: "Cliente Supabase no disponible" });
-      return { ok: false, modo: "sin_cliente_encolado", code: "NO_CLIENT", message: "Cliente Supabase no disponible" };
+      encolarPendiente(tabla, payload, conflictoCol, {
+        code: "NO_CLIENT",
+        message: "Cliente Supabase no disponible"
+      });
+      return {
+        ok: false,
+        modo: "sin_cliente_encolado",
+        code: "NO_CLIENT",
+        message: "Cliente Supabase no disponible"
+      };
     }
 
     try {
@@ -127,41 +144,56 @@
     const client = getClient();
     if (!client) return { sincronizados: 0, pendientes: leerCola().length };
 
-    const cola = leerCola();
-    if (!cola.length) {
+    const snapshot = leerCola();
+    if (!snapshot.length) {
       detenerTimerDrenaje();
       return { sincronizados: 0, pendientes: 0 };
     }
 
     flushing = true;
-    const restantes = [];
+    const idsSincronizados = new Set();
+    const erroresPorId = new Map();
     let sincronizados = 0;
 
     try {
-      for (const item of cola) {
+      for (const item of snapshot) {
         try {
           const { error } = await ejecutarEscritura(client, item.tabla, item.payload, item.conflictoCol);
           if (!error || error.code === "23505") {
+            if (item && item.id) idsSincronizados.add(item.id);
             sincronizados++;
           } else {
-            restantes.push({
-              ...item,
-              ultimoError: { code: error.code || null, message: error.message || "Error BD" }
+            erroresPorId.set(item.id, {
+              code: error.code || null,
+              message: error.message || "Error BD"
             });
           }
         } catch (err) {
-          restantes.push({
-            ...item,
-            ultimoError: {
-              code: (err && err.code) || "NETWORK_ERROR",
-              message: (err && err.message) || "Error de red"
-            }
+          erroresPorId.set(item.id, {
+            code: (err && err.code) || "NETWORK_ERROR",
+            message: (err && err.message) || "Error de red"
           });
         }
       }
-      guardarCola(restantes);
-      if (!restantes.length) detenerTimerDrenaje();
-      return { sincronizados, pendientes: restantes.length };
+
+      // Fusión segura: no pisa items encolados mientras se ejecutaba el flush
+      const colaActual = leerCola();
+      const fusionada = [];
+      for (const item of colaActual) {
+        if (item && item.id && idsSincronizados.has(item.id)) continue;
+        if (item && item.id && erroresPorId.has(item.id)) {
+          fusionada.push({
+            ...item,
+            ultimoError: erroresPorId.get(item.id)
+          });
+        } else {
+          fusionada.push(item);
+        }
+      }
+
+      guardarCola(fusionada);
+      if (!fusionada.length) detenerTimerDrenaje();
+      return { sincronizados, pendientes: fusionada.length };
     } finally {
       flushing = false;
     }
@@ -188,6 +220,15 @@
     vaciarColaPendiente();
   });
 
+  if (global.document && typeof global.document.addEventListener === "function") {
+    global.document.addEventListener("visibilitychange", () => {
+      if (global.document.visibilityState === "visible" && leerCola().length > 0) {
+        asegurarTimerDrenaje();
+        vaciarColaPendiente();
+      }
+    });
+  }
+
   global.addEventListener("DOMContentLoaded", () => {
     getClient();
     if (leerCola().length > 0) {
@@ -199,6 +240,12 @@
   global.SmkSupabaseTelemetry = {
     get client() {
       return getClient();
+    },
+    get url() {
+      return SUPABASE_URL;
+    },
+    get anonKey() {
+      return SUPABASE_ANON_KEY;
     },
     getClient,
     registrarTelemetria,

@@ -63,7 +63,9 @@ module.exports = async (req, res) => {
 
   try {
     const authHeader = String(req.headers.authorization || '');
-    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const bearer = bearerMatch ? bearerMatch[1].trim() : '';
+
     const body = parseBody(req);
     const query = req.query || {};
 
@@ -81,9 +83,15 @@ module.exports = async (req, res) => {
       `&token_hash=eq.${encodeURIComponent(tokenHash)}&limit=1`;
 
     const resp = await sbRest(SUPABASE_URL, SUPABASE_KEY, q);
-    const sesion = resp.ok && Array.isArray(resp.data) ? resp.data[0] : null;
 
+    if (!resp.ok) {
+      console.error('[sesion-validar] supabase error:', resp.status, resp.data);
+      return res.status(502).json({ valid: false, error: 'Error consultando sesión.' });
+    }
+
+    const sesion = Array.isArray(resp.data) ? resp.data[0] : null;
     const expMs = sesion && sesion.expira_en ? Date.parse(sesion.expira_en) : NaN;
+
     if (!sesion || sesion.revocado_en || Number.isNaN(expMs) || expMs <= Date.now()) {
       return res.status(401).json({ valid: false, error: 'Sesión expirada o inválida.' });
     }
@@ -97,8 +105,11 @@ module.exports = async (req, res) => {
       ? sesion.consolas_permitidas.map((c) => String(c).toUpperCase().trim()).filter(Boolean)
       : [];
 
-    if (consolaReq && permitidas.length && !permitidas.includes(consolaReq)) {
-      return res.status(403).json({ valid: false, error: 'Sin permiso para esta consola.' });
+    const rol = String(sesion.rol || '').toLowerCase().trim();
+    if (consolaReq && rol !== 'superadmin') {
+      if (!permitidas.length || !permitidas.includes(consolaReq)) {
+        return res.status(403).json({ valid: false, error: 'Sin permiso para esta consola.' });
+      }
     }
 
     return res.status(200).json({
