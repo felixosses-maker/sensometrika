@@ -21,17 +21,24 @@ function normalizarTipoCorreo(tipo) {
   return String(tipo || '').trim().toLowerCase();
 }
 
-function esTipoEnlaceTrabajador(tipoNorm, { rutTrabajador, soloEncargado } = {}) {
-  if (
+function esCorreoEncargadoOSimulador(tipoNorm, soloEncargado) {
+  return Boolean(
+    soloEncargado ||
+      tipoNorm === 'presentacion_simulador' ||
+      tipoNorm === 'encargado_demo' ||
+      tipoNorm === 'correo_encargado'
+  );
+}
+
+function esTipoEnlaceTrabajador(tipoNorm, { soloEncargado } = {}) {
+  if (esCorreoEncargadoOSimulador(tipoNorm, soloEncargado)) return false;
+  return (
     tipoNorm === 'enlace_trabajador_ro' ||
     tipoNorm === 'enlace_trabajador_psico' ||
     tipoNorm === 'b2b_trabajador_link' ||
     tipoNorm.includes('trabajador') ||
     tipoNorm.includes('invitacion')
-  ) {
-    return true;
-  }
-  return Boolean(!soloEncargado && rutTrabajador && String(rutTrabajador).trim() && tipoNorm === '');
+  );
 }
 
 function esTipoInformePericial(tipoNorm) {
@@ -376,13 +383,11 @@ module.exports = async (req, res) => {
 
     const tipoNorm = normalizarTipoCorreo(tipo);
     const rutCandidato = rutTrabajador || rut || (detalles && detalles.rutTrabajador) || '';
-    const esTrabajadorLink = esTipoEnlaceTrabajador(tipoNorm, {
-      rutTrabajador: rutCandidato,
-      soloEncargado
-    });
+    const esCorreoEncargado = esCorreoEncargadoOSimulador(tipoNorm, soloEncargado);
+    const esTrabajadorLink = esTipoEnlaceTrabajador(tipoNorm, { soloEncargado });
     const esDictamenB2B = esTipoInformePericial(tipoNorm);
 
-    const rawDestinatario = esDictamenB2B || soloEncargado
+    const rawDestinatario = esDictamenB2B || esCorreoEncargado
       ? (correo_apr || emailDestino || email || (Array.isArray(to) ? to[0] : to) || '')
       : (emailDestino || email || (esTrabajadorLink ? '' : correo_apr) || correo_apr || (Array.isArray(to) ? to[0] : to) || '');
     const correoFinal = String(rawDestinatario).trim();
@@ -406,12 +411,13 @@ module.exports = async (req, res) => {
           tipoNorm === 'consola_empresa' ||
           tipoNorm === 'riesgo_operacional' ||
           tipoNorm === 'dashboard_empresa_ro' ||
-          esDictamenB2B
+          esDictamenB2B ||
+          esCorreoEncargado
           ? 'Supervisión Técnica / APR'
           : 'Evaluado'));
     const rutFinal = rutCandidato || 'N/A';
 
-    if (esTrabajadorLink && (!rutCandidato || String(rutCandidato).trim().toUpperCase() === 'N/A')) {
+    if (esTrabajadorLink && !esCorreoEncargado && (!rutCandidato || String(rutCandidato).trim().toUpperCase() === 'N/A')) {
       return res.status(400).json({
         success: false,
         error: 'Falta RUT del trabajador para emitir una invitación nominal.'
@@ -440,6 +446,7 @@ module.exports = async (req, res) => {
       esFlujoRiesgo ||
       esFlujoSensometrico ||
       esTrabajadorLink ||
+      esCorreoEncargado ||
       tipoNorm === 'b2b' ||
       tipoNorm === 'b2b_apr_acceso' ||
       tipoNorm === 'b2b_acceso' ||
@@ -805,13 +812,14 @@ module.exports = async (req, res) => {
         </html>
       `;
     } else if (
+      esCorreoEncargado ||
       esFlujoRiesgo ||
       tipoNorm === 'b2b' ||
       tipoNorm === 'b2b_apr_acceso' ||
       tipoNorm === 'b2b_acceso' ||
       tipoNorm === 'consola_empresa'
     ) {
-      plantillaUsada = 'consola_b2b';
+      plantillaUsada = esCorreoEncargado ? 'encargado_simulador' : 'consola_b2b';
       const razonSocial = empresa || (detalles && detalles.razonSocial) || 'Empresa Acreditada';
       const rutEmpFinal = rutEmpresa || (detalles && detalles.rutEmpresa) || '--';
       const planTexto = esFlujoRiesgo
@@ -837,11 +845,15 @@ module.exports = async (req, res) => {
             </div>
             <div style="padding: 28px 24px;">
               <span style="display: inline-block; padding: 4px 12px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 20px; color: #34d399; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 14px;">
-                Credenciales Corporativas Activas
+                ${esCorreoEncargado ? 'Presentación & Acceso Simulador' : 'Credenciales Corporativas Activas'}
               </span>
               <h2 style="font-size: 18px; margin: 0 0 12px 0; color: #ffffff;">Estimado(a) ${destinatarioNombre}:</h2>
               <p style="font-size: 13px; line-height: 1.6; color: #94a3b8; margin: 0 0 18px 0;">
-                Hemos habilitado su <strong style="color: #ffffff;">${nombreConsola}</strong> para <strong style="color: #ffffff;">${razonSocial}</strong>. Guarde este correo para reingresar cuando lo necesite desde cualquier computador o teléfono móvil.
+                ${
+                  typeof customText === 'string' && customText.trim()
+                    ? customText.trim().replace(/\n/g, '<br>')
+                    : `Hemos habilitado su <strong style="color: #ffffff;">${nombreConsola}</strong> para <strong style="color: #ffffff;">${razonSocial}</strong>.`
+                }
               </p>
 
               <div style="background: #0b1320; border: 1px solid #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 22px; text-align: left;">
