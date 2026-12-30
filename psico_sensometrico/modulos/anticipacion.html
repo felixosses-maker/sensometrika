@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>SENSOMETRIKA | Velocidad de Anticipación</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+  <script src="../supabase-telemetry.js" defer></script>
+  <script src="../js/psico-sync-core.js"></script>
+  <style>
+    :root {
+      --bg-color: #060b13;
+      --card-bg: #0b1320;
+      --card-border: #1a2638;
+      --accent-cyan: #38bdf8;
+      --accent-green: #10b981;
+      --accent-red: #ef4444;
+      --accent-amber: #f59e0b;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --blue-btn: #0284c7;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 16px 12px 28px;
+      touch-action: manipulation;
+    }
+
+    .main-container {
+      width: 100%;
+      max-width: 470px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-header {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .brand-logo-img {
+      width: 180px;
+      max-width: 100%;
+      height: auto;
+      display: block;
+      mix-blend-mode: lighten;
+      filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.42));
+    }
+
+    .brand-subtitle {
+      color: var(--accent-cyan);
+      font-size: 0.7rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 1.3px;
+    }
+
+    .eval-card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 16px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+      position: relative;
+    }
+
+    .top-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-nav {
+      background: #0c182e;
+      border: 1px solid #1e3a6d;
+      color: var(--accent-cyan);
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }
+
+    .cam-preview-pip {
+      position: relative;
+      width: 60px;
+      height: 45px;
+      border: 1.5px solid var(--accent-cyan);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #030712;
+      flex-shrink: 0;
+    }
+
+    .cam-preview-pip.fuera-rango {
+      border-color: var(--accent-red);
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.55);
+    }
+
+    .cam-preview-pip video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      display: block;
+    }
+
+    .cam-tag {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(56, 189, 248, 0.92);
+      color: #030712;
+      font-size: 0.45rem;
+      font-weight: 900;
+      text-align: center;
+      text-transform: uppercase;
+    }
+
+    .cam-preview-pip.fuera-rango .cam-tag {
+      background: rgba(239, 68, 68, 0.95);
+      color: #ffffff;
+    }
+
+    .status-badge-container {
+      display: flex;
+      justify-content: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .status-badge {
+      background-color: #0f233d;
+      border: 1px solid #1d4ed8;
+      color: var(--accent-cyan);
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 0.73rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .dot-status {
+      width: 8px;
+      height: 8px;
+      background-color: var(--accent-cyan);
+      border-radius: 50%;
+    }
+
+    .track-viewport {
+      width: 100%;
+      height: 170px;
+      background: #020617;
+      border: 2px solid #1e293b;
+      border-radius: 14px;
+      position: relative;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    .road-grid {
+      position: absolute;
+      inset: 0;
+      background-image: linear-gradient(to right, rgba(30, 41, 59, 0.35) 1px, transparent 1px);
+      background-size: 32px 100%;
+    }
+
+    .road-lane {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      height: 2px;
+      border-top: 2px dashed #334155;
+      transform: translateY(-50%);
+    }
+
+    .blind-zone {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(15, 23, 42, 0.97),
+        rgba(15, 23, 42, 0.97) 10px,
+        rgba(30, 41, 59, 0.98) 10px,
+        rgba(30, 41, 59, 0.98) 20px
+      );
+      border-left: 2px solid #f59e0b;
+      border-right: 2px solid #475569;
+      z-index: 15;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fbbf24;
+      font-size: 0.65rem;
+      font-weight: 900;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+
+    .target-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 4px;
+      background: #10b981;
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.8);
+      z-index: 20;
+    }
+
+    .target-label {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      font-size: 0.6rem;
+      font-weight: 800;
+      color: #34d399;
+      background: rgba(6, 78, 59, 0.75);
+      padding: 2px 6px;
+      border-radius: 4px;
+      z-index: 22;
+    }
+
+    .moving-vehicle {
+      position: absolute;
+      top: 50%;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #7dd3fc, #0284c7);
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.9);
+      transform: translate(-50%, -50%);
+      z-index: 10;
+      display: none;
+    }
+
+    .distance-block-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(4, 8, 16, 0.92);
+      backdrop-filter: blur(4px);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 14px;
+      text-align: center;
+      gap: 8px;
+      border-radius: 12px;
+    }
+
+    .distance-block-overlay.visible { display: flex; }
+
+    .btn-bypass-bio {
+      background: #0f233d;
+      color: #38bdf8;
+      border: 1px solid #38bdf8;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .feedback-banner {
+      min-height: 24px;
+      text-align: center;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .btn-primary {
+      background-color: var(--blue-btn);
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 14px;
+      font-weight: 800;
+      font-size: 0.9rem;
+      cursor: pointer;
+      width: 100%;
+    }
+
+    .btn-marcar {
+      background-color: var(--accent-amber);
+      color: #090d16;
+      border: 2px solid #fde68a;
+      border-radius: 12px;
+      padding: 18px 14px;
+      font-weight: 900;
+      font-size: 1rem;
+      cursor: pointer;
+      width: 100%;
+      display: none;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      touch-action: none;
+    }
+
+    .btn-marcar:active {
+      transform: scale(0.985);
+      background-color: #fbbf24;
+    }
+
+    .btn-informe {
+      display: none;
+      width: 100%;
+      background-color: var(--accent-green);
+      color: #030712;
+      text-decoration: none;
+      text-align: center;
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 0.88rem;
+      font-weight: 800;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      text-align: center;
+      background-color: #070d17;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 10px 2px;
+      gap: 2px;
+    }
+
+    .metric-item { display: flex; flex-direction: column; gap: 3px; }
+    .metric-label { font-size: 0.50rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase; }
+    .metric-value { font-size: 0.78rem; font-weight: 800; color: #ffffff; font-variant-numeric: tabular-nums; }
+
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 11, 19, 0.88);
+      backdrop-filter: blur(5px);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      z-index: 1000;
+      padding: 14px;
+    }
+
+    .modal-content {
+      background-color: var(--card-bg);
+      border: 1px solid #1e3a5f;
+      border-radius: 14px;
+      padding: 20px;
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .modal-title { color: var(--accent-cyan); font-size: 1rem; font-weight: 800; text-align: center; }
+    .modal-body { font-size: 0.82rem; color: var(--text-main); line-height: 1.5; }
+    .modal-btn {
+      background-color: var(--accent-green);
+      color: #030712;
+      border: none;
+      padding: 11px;
+      border-radius: 8px;
+      font-weight: 800;
+      cursor: pointer;
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div class="main-container">
+    <header class="brand-header">
+      <img id="logoImg" src="sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
+      <span class="brand-subtitle">VELOCIDAD DE ANTICIPACIÓN Y ZONA CIEGA</span>
+    </header>
+
+    <div class="eval-card">
+      <div class="top-nav">
+        <button type="button" id="btnTopMenu" class="btn-nav">← Menú</button>
+        <div class="cam-preview-pip" id="camPipBox" title="Biometría y distancia referencial (45–65 cm)">
+          <video id="webcamVideo" autoplay playsinline muted></video>
+          <div class="cam-tag" id="camPipTag">Biometría</div>
+        </div>
+        <button type="button" id="btnInfo" class="btn-nav">ℹ Guía</button>
+      </div>
+
+      <div class="status-badge-container">
+        <div class="status-badge">
+          <span class="dot-status"></span>
+          <span id="badgeText">Demo Calibración (2 ensayos)</span>
+        </div>
+        <div class="status-badge" style="border-color:#1e3a6d; color:#cbd5e1;">
+          <span id="badgeProgreso">0 / 2</span>
+        </div>
+      </div>
+
+      <div id="trackViewport" class="track-viewport">
+        <div class="road-grid"></div>
+        <div class="road-lane"></div>
+        <div id="blindZone" class="blind-zone" style="left: 55%; right: 8%;">ZONA CIEGA / POLVO</div>
+        <div id="targetLine" class="target-line" style="left: 92%;"></div>
+        <span class="target-label">META</span>
+        <div id="movingVehicle" class="moving-vehicle"></div>
+
+        <div id="boxBlockDistancia" class="distance-block-overlay">
+          <span style="color: var(--accent-red); font-weight: 900; font-size: 0.9rem;">⚠️ POSTURA FUERA DE RANGO</span>
+          <span id="lblMotivoBloqueo" style="font-size: 0.72rem; color: #cbd5e1;">
+            Mantenga el dispositivo a una distancia de 45 a 65 cm.<br>
+            Actual: <b style="color: var(--accent-red);">-- cm</b>
+          </span>
+          <button type="button" id="btnBypassBio" class="btn-bypass-bio">Continuar sin cámara (Modo Táctil)</button>
+        </div>
+      </div>
+
+      <div id="feedbackBanner" class="feedback-banner">
+        Pulsa <b>INICIAR</b> y luego toca <b>¡MARCAR LLEGADA A META!</b> (o la pista) al cruzar la meta verde.
+      </div>
+
+      <button type="button" id="btnStart" class="btn-primary">INICIAR DEMO DE CALIBRACIÓN (2 ENSAYOS)</button>
+      <button type="button" id="btnMarcar" class="btn-marcar">¡MARCAR LLEGADA A META!</button>
+      <a id="linkVolverMenu" href="../menu_b2b.html" class="btn-informe">VOLVER AL MENÚ →</a>
+
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="metric-label">ERROR MEDIO</span>
+          <span id="mErrorAvg" class="metric-value" style="color:#38bdf8;">-- ms</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">DISPERSIÓN σ</span>
+          <span id="mSigma" class="metric-value">-- ms</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">PRECIPITACIÓN</span>
+          <span id="mPrecip" class="metric-value" style="color:#f59e0b;">0</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">PRECISIÓN</span>
+          <span id="mPrecision" class="metric-value" style="color:#10b981;">-- %</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">DISTANCIA</span>
+          <span id="m-distancia" class="metric-value" style="color:#10b981;">55 cm</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="modalSistema" class="modal-overlay">
+      <div class="modal-content">
+        <div id="modalTitle" class="modal-title">EVALUACIÓN FINALIZADA</div>
+        <div id="modalBody" class="modal-body"></div>
+        <button type="button" id="modalBtnClose" class="modal-btn">Continuar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const logoImg = document.getElementById("logoImg");
+      const candidatosLogo = ["sensometrika.jpg", "../sensometrika.jpg", "../../sensometrika.jpg"];
+      let idxLogo = 0;
+      logoImg.addEventListener("error", () => {
+        idxLogo++;
+        if (idxLogo < candidatosLogo.length) logoImg.src = candidatosLogo[idxLogo];
+        else logoImg.style.display = "none";
+      });
+
+      const params = new URLSearchParams(window.location.search);
+      const mode = (params.get("mode") || "b2b").toLowerCase();
+      const cargo = params.get("cargo") || localStorage.getItem("sensometrika_cargo") || "conductor_camion_minero";
+      const rutRaw = params.get("rut") || localStorage.getItem("sensometrika_rut") || "SINRUT";
+      const nombre = params.get("nombre") || localStorage.getItem("sensometrika_nombre") || "Evaluado";
+      const empresa = params.get("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
+      const cleanRut = rutRaw.replace(/[^0-9Kk]/g, "").toUpperCase() || "SINRUT";
+      const sessionId = params.get("session") || localStorage.getItem("sensometrika_session_activa") || `SESION_PSICO_${cleanRut}`;
+      const runScope = `${cleanRut}_${mode}_${sessionId}`;
+
+      function parseJsonSafe(raw) {
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (_e) { return null; }
+      }
+
+      function rutaSeguraRetorno() {
+        const ret = params.get("returnUrl") || "";
+        if (ret && !ret.startsWith("/") && !ret.startsWith("//") && !ret.includes("..") && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ret)) {
+          return ret;
+        }
+        return "../menu_b2b.html";
+      }
+
+      const videoEl = document.getElementById("webcamVideo");
+      const camPipBox = document.getElementById("camPipBox");
+      const camPipTag = document.getElementById("camPipTag");
+      const boxBlockDistancia = document.getElementById("boxBlockDistancia");
+      const lblMotivoBloqueo = document.getElementById("lblMotivoBloqueo");
+      const btnBypassBio = document.getElementById("btnBypassBio");
+      const mDist = document.getElementById("m-distancia");
+      const btnStart = document.getElementById("btnStart");
+      const btnMarcar = document.getElementById("btnMarcar");
+      const trackViewport = document.getElementById("trackViewport");
+      const feedbackBanner = document.getElementById("feedbackBanner");
+      const blindZone = document.getElementById("blindZone");
+      const targetLine = document.getElementById("targetLine");
+      const vehicle = document.getElementById("movingVehicle");
+      const linkVolverMenu = document.getElementById("linkVolverMenu");
+      linkVolverMenu.href = rutaSeguraRetorno();
+
+      const badgeText = document.getElementById("badgeText");
+      const badgeProgreso = document.getElementById("badgeProgreso");
+      const mErrorAvg = document.getElementById("mErrorAvg");
+      const mSigma = document.getElementById("mSigma");
+      const mPrecip = document.getElementById("mPrecip");
+      const mPrecision = document.getElementById("mPrecision");
+
+      const modal = document.getElementById("modalSistema");
+      const modalTitle = document.getElementById("modalTitle");
+      const modalBody = document.getElementById("modalBody");
+      const modalBtnClose = document.getElementById("modalBtnClose");
+
+      let distanciaMedidaCm = 55;
+      let bypassBiometriaActivo = false;
+      let rostroDetectado = false;
+      let camaraLista = false;
+      let mpCamera = null;
+      let streamActivo = null;
+
+      let fase = "DEMO";
+      let totalEnsayos = 2;
+      let ensayoActual = 0;
+      let animFrame = null;
+      let timerSiguienteEnsayo = null;
+      let activo = false;
+      let ultimoToqueTs = 0;
+
+      let startPctActual = 6;
+      let distanciaTotalPctActual = 86;
+      let duracionTotalMsActual = 2500;
+      let tInicio = 0;
+      let tCruceIdealMs = 0;
+      let erroresAbsMs = [];
+      let erroresConSignoMs = [];
+      let registrosEnsayo = [];
+      let precipitaciones = 0;
+
+      function detenerCamara() {
+        bypassBiometriaActivo = true;
+        if (mpCamera && typeof mpCamera.stop === "function") {
+          try { mpCamera.stop(); } catch (_e) {}
+        }
+        if (videoEl && videoEl.srcObject) {
+          try { videoEl.srcObject.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          videoEl.srcObject = null;
+        }
+        if (streamActivo) {
+          try { streamActivo.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          streamActivo = null;
+        }
+      }
+
+      function ejecutarRetornoMenu() {
+        activo = false;
+        cancelAnimationFrame(animFrame);
+        clearTimeout(timerSiguienteEnsayo);
+        detenerCamara();
+        window.location.href = rutaSeguraRetorno();
+      }
+
+      document.getElementById("btnTopMenu").addEventListener("click", ejecutarRetornoMenu);
+
+      async function enviarTelemetria(moduleCode, metrics, isValid) {
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          const prec = Number(metrics?.precisionPct ?? metrics?.precision_pct ?? 0);
+          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresa,
+            evaluator_id: "MODULO_PSICO_ANTICIPACION",
+            evaluated_rut: rutRaw,
+            evaluated_name: nombre,
+            module_code: moduleCode,
+            modality_code: "PSICOSENSOMETRICO_B2B",
+            metrics: {
+              session_id: sessionId,
+              run_scope: runScope,
+              cargo,
+              distancia_cm: distanciaMedidaCm,
+              ...metrics
+            },
+            integrity_hash: `SMK-ANT-${sessionId}-${Number.isFinite(prec) ? prec : 0}`,
+            is_valid_test: isValid
+          });
+        }
+      }
+
+      function yaEjecutadoEnEstaSesion() {
+        if (params.has("reeval")) return false;
+        try {
+          if (localStorage.getItem(`sensometrika_anticipacion_${cleanRut}_${sessionId}`) === "true") return true;
+          const prev = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_modulo_anticipacion`));
+          return Boolean(prev && (prev.completado === true || prev.estado === "completado"));
+        } catch (_e) { return false; }
+      }
+
+      function actualizarDistanciaUI(motivoSinRostro) {
+        if (bypassBiometriaActivo) {
+          mDist.textContent = rostroDetectado ? `${distanciaMedidaCm} cm` : "S/CAM";
+          mDist.style.color = "var(--accent-cyan)";
+          camPipBox.classList.remove("fuera-rango");
+          camPipTag.textContent = "Táctil";
+          boxBlockDistancia.classList.remove("visible");
+          return;
+        }
+        if (!rostroDetectado) {
+          mDist.textContent = "-- cm";
+          mDist.style.color = "var(--accent-cyan)";
+          camPipBox.classList.remove("fuera-rango");
+          camPipTag.textContent = "Biometría";
+          boxBlockDistancia.classList.remove("visible");
+          return;
+        }
+        mDist.textContent = `${distanciaMedidaCm} cm`;
+        if (distanciaMedidaCm >= 45 && distanciaMedidaCm <= 65) {
+          mDist.style.color = "var(--accent-green)";
+          camPipBox.classList.remove("fuera-rango");
+          camPipTag.textContent = "Biometría";
+          boxBlockDistancia.classList.remove("visible");
+        } else {
+          mDist.style.color = "var(--accent-red)";
+          camPipBox.classList.add("fuera-rango");
+          camPipTag.textContent = "Fuera";
+          lblMotivoBloqueo.innerHTML = `${motivoSinRostro || "Distancia sugerida: 45 a 65 cm."}<br>Actual: <b style="color:var(--accent-red);">${distanciaMedidaCm} cm</b>`;
+          boxBlockDistancia.classList.add("visible");
+        }
+      }
+
+      btnBypassBio.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        bypassBiometriaActivo = true;
+        actualizarDistanciaUI();
+      });
+
+      function iniciarMediaPipe() {
+        try {
+          if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") return;
+          const fm = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+          });
+          fm.setOptions({ maxNumFaces: 1, refineLandmarks: true, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+          fm.onResults((results) => {
+            if (!results.multiFaceLandmarks || !results.multiFaceLandmarks.length) {
+              rostroDetectado = false;
+              actualizarDistanciaUI();
+              return;
+            }
+            const l = results.multiFaceLandmarks[0];
+            const distNorm = Math.max(0.01, Math.hypot(l[33].x - l[263].x, l[33].y - l[263].y));
+            const rawCm = Math.round(9.5 / distNorm);
+            rostroDetectado = true;
+            distanciaMedidaCm = Math.round(rawCm * 0.5 + distanciaMedidaCm * 0.5);
+            actualizarDistanciaUI();
+          });
+          mpCamera = new Camera(videoEl, {
+            onFrame: async () => { if (!activo && !bypassBiometriaActivo) await fm.send({ image: videoEl }); },
+            width: 320,
+            height: 240
+          });
+          mpCamera.start()
+            .then(() => { camaraLista = true; streamActivo = videoEl.srcObject || null; })
+            .catch(() => { camaraLista = false; rostroDetectado = false; });
+        } catch (_e) { camaraLista = false; }
+      }
+
+      function calcularStats() {
+        if (!erroresAbsMs.length) return { avgAbs: 0, sigma: 0, precision: 0 };
+        const avgAbs = Math.round(erroresAbsMs.reduce((a, b) => a + b, 0) / erroresAbsMs.length);
+        const varianza = erroresAbsMs.reduce((acc, v) => acc + Math.pow(v - avgAbs, 2), 0) / erroresAbsMs.length;
+        const sigma = Math.round(Math.sqrt(varianza));
+        const precision = Math.max(0, Math.min(100, Math.round(100 - (avgAbs / 6))));
+        return { avgAbs, sigma, precision };
+      }
+
+      function actualizarMetricas() {
+        const s = calcularStats();
+        mErrorAvg.textContent = erroresAbsMs.length ? `${s.avgAbs} ms` : "-- ms";
+        mSigma.textContent = erroresAbsMs.length ? `${s.sigma} ms` : "-- ms";
+        mPrecip.textContent = String(precipitaciones);
+        mPrecision.textContent = erroresAbsMs.length ? `${s.precision}%` : "-- %";
+      }
+
+      function step() {
+        if (!activo) return;
+        const elapsed = performance.now() - tInicio;
+        const currentPct = startPctActual + (elapsed / duracionTotalMsActual) * distanciaTotalPctActual;
+        vehicle.style.left = `${Math.min(98, currentPct)}%`;
+        if (elapsed > duracionTotalMsActual + 1500) {
+          registrarRespuesta(elapsed - duracionTotalMsActual, true);
+          return;
+        }
+        animFrame = requestAnimationFrame(step);
+      }
+
+      function lanzarEnsayo() {
+        if (ensayoActual >= totalEnsayos) { finalizarBloque(); return; }
+        ensayoActual++;
+        badgeProgreso.textContent = `${ensayoActual} / ${totalEnsayos}`;
+
+        const blindStartPct = Math.floor(Math.random() * 17) + 48;
+        const targetPct = 92;
+        blindZone.style.left = `${blindStartPct}%`;
+        blindZone.style.right = `${100 - targetPct}%`;
+        targetLine.style.left = `${targetPct}%`;
+
+        duracionTotalMsActual = Math.floor(Math.random() * 1400) + 1900;
+        startPctActual = 6;
+        distanciaTotalPctActual = targetPct - startPctActual;
+
+        vehicle.style.display = "block";
+        vehicle.style.left = `${startPctActual}%`;
+        btnMarcar.style.display = "block";
+        btnMarcar.disabled = false;
+        feedbackBanner.innerHTML = `Ensayo ${ensayoActual}: toca <b>¡MARCAR LLEGADA A META!</b> al calcular el cruce.`;
+
+        activo = true;
+        tInicio = performance.now();
+        tCruceIdealMs = duracionTotalMsActual;
+        cancelAnimationFrame(animFrame);
+        animFrame = requestAnimationFrame(step);
+      }
+
+      function registrarRespuesta(diffConSigno, esTimeout = false) {
+        if (!activo) return;
+        activo = false;
+        cancelAnimationFrame(animFrame);
+        btnMarcar.style.display = "none";
+
+        const absErr = Math.round(Math.abs(diffConSigno));
+        const signedErr = Math.round(diffConSigno);
+        erroresAbsMs.push(absErr);
+        erroresConSignoMs.push(signedErr);
+        registrosEnsayo.push({
+          ensayo: ensayoActual,
+          fase,
+          errorConSignoMs: signedErr,
+          errorAbsMs: absErr,
+          estado: esTimeout ? "timeout_sin_respuesta" : "respondido"
+        });
+        if (!esTimeout && signedErr < -140) precipitaciones++;
+
+        const estadoTxt = esTimeout
+          ? `<span style="color:#ef4444;">Sin marca a tiempo (${signedErr >= 0 ? "+" : ""}${signedErr} ms)</span>`
+          : signedErr < -140
+          ? `<span style="color:#f59e0b;">Anticipado (${signedErr} ms)</span>`
+          : signedErr > 180
+          ? `<span style="color:#ef4444;">Tardío (+${signedErr} ms)</span>`
+          : `<span style="color:#10b981;">Ajustado (${signedErr >= 0 ? "+" : ""}${signedErr} ms)</span>`;
+
+        feedbackBanner.innerHTML = `Ensayo ${ensayoActual} registrado · ${estadoTxt}`;
+        actualizarMetricas();
+        clearTimeout(timerSiguienteEnsayo);
+        timerSiguienteEnsayo = setTimeout(lanzarEnsayo, 850);
+      }
+
+      function procesarToqueMeta(e) {
+        if (!activo) return;
+        if (e && e.cancelable) e.preventDefault();
+        const ahora = performance.now();
+        if (ahora - ultimoToqueTs < 120) return;
+        ultimoToqueTs = ahora;
+        registrarRespuesta((ahora - tInicio) - tCruceIdealMs, false);
+      }
+
+      btnMarcar.addEventListener("pointerdown", procesarToqueMeta, { passive: false });
+      btnMarcar.addEventListener("touchstart", procesarToqueMeta, { passive: false });
+      btnMarcar.addEventListener("click", procesarToqueMeta);
+      trackViewport.addEventListener("pointerdown", (e) => { if (activo) procesarToqueMeta(e); }, { passive: false });
+
+      function iniciarBloque(nuevaFase, cantidad) {
+        if (fase === "BLOQUEADO_SESION") return;
+        boxBlockDistancia.classList.remove("visible");
+        fase = nuevaFase;
+        totalEnsayos = cantidad;
+        ensayoActual = 0;
+        erroresAbsMs = [];
+        erroresConSignoMs = [];
+        registrosEnsayo = [];
+        precipitaciones = 0;
+        actualizarMetricas();
+        btnStart.style.display = "none";
+        linkVolverMenu.style.display = "none";
+        badgeText.textContent = fase === "DEMO"
+          ? `Demo Calibración (${cantidad} ensayos)`
+          : `Evaluación Oficial (${cantidad} ensayos)`;
+        badgeProgreso.textContent = `0 / ${cantidad}`;
+        lanzarEnsayo();
+      }
+
+      async function finalizarBloque() {
+        const s = calcularStats();
+        if (fase === "DEMO") {
+          fase = "PAUSA_OFICIAL";
+          vehicle.style.display = "none";
+          btnStart.style.display = "block";
+          btnStart.style.backgroundColor = "#10b981";
+          btnStart.textContent = "INICIAR EVALUACIÓN OFICIAL (6 ENSAYOS)";
+          badgeText.textContent = "Calibración Completada";
+          feedbackBanner.innerHTML = "Calibración lista. Pulsa para iniciar la <b>Evaluación Oficial (6 ensayos)</b>.";
+          await enviarTelemetria("ANTICIPACION_PSICO_DEMO", {
+            error_medio_ms: s.avgAbs,
+            sigma_ms: s.sigma,
+            precision_pct: s.precision,
+            precipitaciones
+          }, true);
+          mostrarModal(
+            "✓ DEMO COMPLETADA",
+            `Error medio: <b>${s.avgAbs} ms</b> · Precisión estimada: <b>${s.precision}%</b><br><br>Continúe con la <b>Evaluación Oficial (6 ensayos)</b>.`
+          );
+          return;
+        }
+
+        fase = "FINALIZADO";
+        vehicle.style.display = "none";
+        badgeText.textContent = "Evaluación Oficial Completada";
+        feedbackBanner.innerHTML = "Velocidad de Anticipación registrada correctamente.";
+
+        const aprobado = s.precision >= 70;
+        const payload = {
+          modulo: "anticipacion",
+          completado: true,
+          estado: "completado",
+          cargo,
+          rut: rutRaw,
+          sessionId,
+          aprobado,
+          puntaje: s.precision,
+          efectividad: s.precision,
+          efectividad_pct: s.precision,
+          errorMedioMs: s.avgAbs,
+          sigmaMs: s.sigma,
+          precisionPct: s.precision,
+          precipitaciones,
+          erroresConSignoMs,
+          registrosEnsayo,
+          distanciaCm: distanciaMedidaCm,
+          camaraActiva: camaraLista,
+          fechaHora: new Date().toISOString()
+        };
+
+        if (window.SmkPsicoSync && typeof window.SmkPsicoSync.guardarModuloSesion === "function") {
+          window.SmkPsicoSync.guardarModuloSesion(rutRaw, sessionId, "anticipacion", payload, mode);
+        } else {
+          localStorage.setItem(`smk_psicosensometrico_${runScope}_modulo_anticipacion`, JSON.stringify(payload));
+        }
+        localStorage.setItem(`sensometrika_anticipacion_${cleanRut}_${sessionId}`, "true");
+        localStorage.setItem(`sensometrika_last_anticipacion_${cleanRut}_${sessionId}`, JSON.stringify(payload));
+        await enviarTelemetria("ANTICIPACION_PSICO", payload, aprobado);
+
+        linkVolverMenu.style.display = "block";
+        mostrarModal(
+          "VELOCIDAD DE ANTICIPACIÓN REGISTRADA",
+          `<b>Cargo:</b> ${cargo}<br><b>Error temporal medio:</b> ${s.avgAbs} ms<br><b>Dispersión (σ):</b> ${s.sigma} ms<br><b>Precisión:</b> ${s.precision}%<br><b>Precipitaciones:</b> ${precipitaciones}`,
+          () => { ejecutarRetornoMenu(); }
+        );
+      }
+
+      function mostrarModal(titulo, cuerpo, callback) {
+        modalTitle.textContent = titulo;
+        modalBody.innerHTML = cuerpo;
+        modal.style.display = "flex";
+        modalBtnClose.onclick = () => {
+          modal.style.display = "none";
+          if (typeof callback === "function") callback();
+        };
+      }
+
+      btnStart.addEventListener("click", () => {
+        if (fase === "BLOQUEADO_SESION") return;
+        if (fase === "DEMO") iniciarBloque("DEMO", 2);
+        else if (fase === "PAUSA_OFICIAL") iniciarBloque("OFICIAL", 6);
+      });
+
+      document.getElementById("btnInfo").addEventListener("click", () => {
+        mostrarModal(
+          "¿CÓMO FUNCIONA VELOCIDAD DE ANTICIPACIÓN?",
+          "1. Evalúa el cálculo de velocidad y trayectoria cuando el estímulo entra en <b>zona ciega o polvo</b>.<br>" +
+          "2. Toca <b>¡MARCAR LLEGADA A META!</b> (o sobre la pista) en el instante en que estimes que cruza la línea verde.<br>" +
+          "3. Completa los 2 ensayos de demo y los 6 oficiales para registrar el módulo."
+        );
+      });
+
+      if (yaEjecutadoEnEstaSesion()) {
+        fase = "BLOQUEADO_SESION";
+        badgeText.textContent = "Ejecutado en esta sesión 🔒";
+        badgeProgreso.textContent = "6 / 6";
+        btnStart.style.display = "none";
+        linkVolverMenu.style.display = "block";
+        feedbackBanner.innerHTML = "Este módulo ya fue completado en la sesión activa.";
+      }
+
+      document.addEventListener("DOMContentLoaded", iniciarMediaPipe);
+    })();
+  </script>
+</body>
+</html>

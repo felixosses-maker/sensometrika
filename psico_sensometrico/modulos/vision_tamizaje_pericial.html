@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>SENSOMETRIKA | Tamizaje Visual Pericial</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+  <script src="../supabase-telemetry.js" defer></script>
+  <script src="../js/psico-sync-core.js"></script>
+  <style>
+    :root {
+      --bg-color: #060b13;
+      --card-bg: #0b1320;
+      --card-border: #1a2638;
+      --accent-cyan: #38bdf8;
+      --accent-green: #10b981;
+      --accent-red: #ef4444;
+      --accent-amber: #f59e0b;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --blue-btn: #0284c7;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      touch-action: manipulation;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 16px 12px 28px;
+    }
+
+    .main-container {
+      width: 100%;
+      max-width: 460px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-header {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .brand-logo-img {
+      width: 180px;
+      max-width: 100%;
+      height: auto;
+      display: block;
+      mix-blend-mode: lighten;
+      filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.42));
+    }
+
+    .brand-subtitle {
+      color: var(--accent-cyan);
+      font-size: 0.7rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 1.4px;
+    }
+
+    .eval-card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 16px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    }
+
+    .top-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-nav {
+      background: #0c182e;
+      border: 1px solid #1e3a6d;
+      color: var(--accent-cyan);
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .cam-preview-pip {
+      position: relative;
+      width: 60px;
+      height: 45px;
+      border: 1.5px solid var(--accent-cyan);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #030712;
+      flex-shrink: 0;
+    }
+
+    .cam-preview-pip.fuera-rango {
+      border-color: var(--accent-red);
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.5);
+    }
+
+    .cam-preview-pip video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      display: block;
+    }
+
+    .cam-tag {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(56, 189, 248, 0.92);
+      color: #030712;
+      font-size: 0.45rem;
+      font-weight: 900;
+      text-align: center;
+      text-transform: uppercase;
+    }
+
+    .cam-preview-pip.fuera-rango .cam-tag {
+      background: rgba(239, 68, 68, 0.95);
+      color: #ffffff;
+    }
+
+    .status-badge-container {
+      display: flex;
+      justify-content: center;
+    }
+
+    .status-badge {
+      background-color: #0f233d;
+      border: 1px solid #1d4ed8;
+      color: var(--accent-cyan);
+      padding: 5px 14px;
+      border-radius: 20px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot-status {
+      width: 8px;
+      height: 8px;
+      background-color: var(--accent-cyan);
+      border-radius: 50%;
+    }
+
+    .canvas-wrapper {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background-color: #070d17;
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    canvas#lienzo-visual {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .distance-block-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(6, 11, 19, 0.94);
+      z-index: 20;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      text-align: center;
+      gap: 8px;
+    }
+
+    .distance-block-title {
+      color: var(--accent-amber);
+      font-weight: 900;
+      font-size: 0.88rem;
+      text-transform: uppercase;
+    }
+
+    .distance-block-desc {
+      color: var(--text-main);
+      font-size: 0.76rem;
+      line-height: 1.4;
+    }
+
+    .btn-bypass-cam {
+      background: #162236;
+      color: var(--text-main);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .instruction-text {
+      text-align: center;
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      line-height: 1.38;
+    }
+
+    .options-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .btn-opt {
+      background-color: #0f1c2e;
+      border: 1px solid #1e3a6d;
+      color: var(--text-main);
+      font-size: 0.9rem;
+      font-weight: 700;
+      padding: 12px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    .btn-opt:hover { border-color: var(--accent-cyan); }
+
+    .btn-start {
+      background-color: var(--blue-btn);
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 13px;
+      font-weight: 800;
+      font-size: 0.9rem;
+      cursor: pointer;
+      width: 100%;
+      text-transform: uppercase;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      text-align: center;
+      background-color: #070d17;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 10px 6px;
+      gap: 6px;
+    }
+
+    .metric-item { display: flex; flex-direction: column; gap: 2px; }
+    .metric-label { font-size: 0.56rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase; }
+    .metric-value { font-size: 0.88rem; font-weight: 800; color: #ffffff; }
+
+    .pericial-disclaimer {
+      font-size: 0.68rem;
+      color: var(--text-muted);
+      background: #070d17;
+      border-left: 3px solid var(--accent-amber);
+      border-radius: 8px;
+      padding: 8px 10px;
+      line-height: 1.38;
+    }
+
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 11, 19, 0.9);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      z-index: 1000;
+      padding: 16px;
+    }
+
+    .modal-content {
+      background-color: var(--card-bg);
+      border: 1px solid #1e3a5f;
+      border-radius: 16px;
+      padding: 20px;
+      width: 100%;
+      max-width: 410px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .modal-title { color: var(--accent-cyan); font-size: 1rem; font-weight: 800; }
+    .modal-body { font-size: 0.82rem; color: #cbd5e1; line-height: 1.5; }
+    .modal-btn {
+      background-color: var(--accent-green);
+      color: #030712;
+      border: none;
+      padding: 11px;
+      border-radius: 8px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="main-container">
+    <header class="brand-header">
+      <img id="logoImg" src="sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
+      <span class="brand-subtitle" id="subtituloVisual">TAMIZAJE VISUAL PERICIAL · CROMÁTICO & ORIENTACIÓN</span>
+    </header>
+
+    <div class="eval-card">
+      <div class="top-nav">
+        <button type="button" id="btnVolverNav" class="btn-nav">← Menú</button>
+        <div class="cam-preview-pip" id="camPipBox" title="Biometría y distancia referencial (45–65 cm)">
+          <video id="webcamVideo" autoplay playsinline muted></video>
+          <div class="cam-tag" id="camTag">Biometría</div>
+        </div>
+        <button type="button" id="btnInfo" class="btn-nav">ℹ Encuadre</button>
+      </div>
+
+      <div class="status-badge-container">
+        <div class="status-badge">
+          <span class="dot-status"></span>
+          <span id="badgeText">Listo para tamizaje pericial</span>
+        </div>
+      </div>
+
+      <div class="canvas-wrapper">
+        <canvas id="lienzo-visual" width="360" height="270"></canvas>
+        <div id="boxBlockDistancia" class="distance-block-overlay">
+          <span class="distance-block-title" id="lblBloqueoTitulo">Distancia / Postura fuera de rango</span>
+          <span class="distance-block-desc">
+            Distancia estimada: <b id="lblDistDetalleVal">-- cm</b> (norma 45–65 cm).<br>
+            Ajuste su posición o continúe sin calibración óptica.
+          </span>
+          <button type="button" id="btnContinuarSinCam" class="btn-bypass-cam">Continuar sin calibración óptica</button>
+        </div>
+      </div>
+
+      <div class="instruction-text" id="instructionText">
+        Seleccione la opción que corresponde al estímulo mostrado.
+      </div>
+
+      <div id="gridOpciones" class="options-grid"></div>
+
+      <button type="button" id="btnStartVisual" class="btn-start">Iniciar Tamizaje Visual (6 láminas)</button>
+
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="metric-label">DISTANCIA</span>
+          <span id="metricaDistancia" class="metric-value" style="color:#38bdf8;">-- cm</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">LÁMINA</span>
+          <span id="metricaLamina" class="metric-value" style="color:#f59e0b;">0 / 6</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">ACIERTOS</span>
+          <span id="metricaAciertos" class="metric-value" style="color:#10b981;">0</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">RT PROM</span>
+          <span id="metricaRt" class="metric-value" style="color:#e2e8f0;">-- ms</span>
+        </div>
+      </div>
+
+      <div class="pericial-disclaimer">
+        <b>Encuadre Pericial (No Clínico):</b> Tamizaje de consistencia visual en pantalla. No equivale a examen oftalmológico, agudeza Snellen certificada ni diagnóstico médico ocupacional.
+      </div>
+    </div>
+
+    <div id="modalSistema" class="modal-overlay">
+      <div class="modal-content">
+        <div id="modalTitle" class="modal-title">TAMIZAJE REGISTRADO</div>
+        <div id="modalBody" class="modal-body"></div>
+        <button type="button" id="modalBtnClose" class="modal-btn">Continuar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById("lienzo-visual");
+      const ctx = canvas.getContext("2d");
+      const videoEl = document.getElementById("webcamVideo");
+      const camPipBox = document.getElementById("camPipBox");
+      const camTag = document.getElementById("camTag");
+      const badgeText = document.getElementById("badgeText");
+      const instructionText = document.getElementById("instructionText");
+      const gridOpciones = document.getElementById("gridOpciones");
+      const btnStart = document.getElementById("btnStartVisual");
+      const metricaDistancia = document.getElementById("metricaDistancia");
+      const metricaLamina = document.getElementById("metricaLamina");
+      const metricaAciertos = document.getElementById("metricaAciertos");
+      const metricaRt = document.getElementById("metricaRt");
+      const boxBlockDistancia = document.getElementById("boxBlockDistancia");
+      const lblBloqueoTitulo = document.getElementById("lblBloqueoTitulo");
+      const lblDistDetalleVal = document.getElementById("lblDistDetalleVal");
+
+      const logoImg = document.getElementById("logoImg");
+      const logos = ["sensometrika.jpg", "../sensometrika.jpg", "../../sensometrika.jpg"];
+      let logoIdx = 0;
+      logoImg.addEventListener("error", () => {
+        logoIdx++;
+        if (logoIdx < logos.length) logoImg.src = logos[logoIdx];
+        else logoImg.style.display = "none";
+      });
+
+      const params = new URLSearchParams(window.location.search);
+      const mode = (params.get("mode") || "b2b").toLowerCase();
+      const rutRaw = params.get("rut") || localStorage.getItem("sensometrika_rut") || "SINRUT";
+      const nombreParam = params.get("nombre") || localStorage.getItem("sensometrika_nombre") || "Evaluado";
+      const empresaParam = params.get("empresa") || localStorage.getItem("sensometrika_b2b_empresa") || "PSICOSENSOMETRICO_B2B";
+      const cleanRut = rutRaw.replace(/[^0-9Kk]/g, "").toUpperCase() || "SINRUT";
+      const sessionId = params.get("session") || localStorage.getItem("sensometrika_session_activa") || `SESION_PSICO_${cleanRut}`;
+      const runScope = `${cleanRut}_${mode}_${sessionId}`;
+
+      const DIST_MIN_CM = 45;
+      const DIST_MAX_CM = 65;
+
+      let mpCamera = null;
+      let mediaPipeIniciado = false;
+      let rostroDetectado = false;
+      let calibracionOpticaOk = false;
+      let distanciaMedidaCm = 55;
+      let fueraDeRangoDesdeTs = null;
+      let forzarSinCamara = false;
+      let simulacionActiva = false;
+      let pausadoPorDistancia = false;
+      let pasoActual = 0;
+      let aciertosCromatica = 0;
+      let aciertosOrientacion = 0;
+      let tiemposMs = [];
+      let inicioLaminaTs = 0;
+      let bancoPruebas = [];
+
+      function detenerBiometria() {
+        if (mpCamera && typeof mpCamera.stop === "function") {
+          try { mpCamera.stop(); } catch (_e) {}
+          mpCamera = null;
+        }
+        if (videoEl && videoEl.srcObject) {
+          try { videoEl.srcObject.getTracks().forEach((t) => t.stop()); } catch (_e) {}
+          videoEl.srcObject = null;
+        }
+      }
+
+      function rutaSeguraRetorno() {
+        const ret = params.get("returnUrl") || "";
+        if (ret && !ret.startsWith("/") && !ret.startsWith("//") && !ret.includes("..") && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ret)) {
+          return ret;
+        }
+        return "../menu_b2b.html";
+      }
+
+      async function enviarTelemetria(moduleCode, metrics, isValid) {
+        if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
+          const eff = Number(metrics?.efectividad_pct ?? 0);
+          await window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
+            company_id: empresaParam,
+            evaluator_id: "MODULO_VISION_TAMIZAJE_PERICIAL",
+            evaluated_rut: rutRaw,
+            evaluated_name: nombreParam,
+            module_code: moduleCode,
+            modality_code: "PSICOSENSOMETRICO_B2B",
+            metrics: {
+              session_id: sessionId,
+              run_scope: runScope,
+              encuadre: "tamizaje_pericial_no_clinico",
+              calibracion_optica_ok: calibracionOpticaOk && !forzarSinCamara,
+              distancia_cm: distanciaMedidaCm,
+              norma_distancia_cm: "45-65",
+              ...metrics
+            },
+            integrity_hash: `SMK-VIS-${sessionId}-${Number.isFinite(eff) ? eff : 0}`,
+            is_valid_test: isValid
+          });
+        }
+      }
+
+      function actualizarDistanciaUI(motivoSinRostro) {
+        if (forzarSinCamara) {
+          metricaDistancia.textContent = "MANUAL";
+          metricaDistancia.style.color = "var(--text-muted)";
+          camPipBox.classList.remove("fuera-rango");
+          camTag.textContent = "Manual";
+          boxBlockDistancia.style.display = "none";
+          pausadoPorDistancia = false;
+          return;
+        }
+
+        if (!rostroDetectado) {
+          metricaDistancia.textContent = "-- cm";
+          metricaDistancia.style.color = "var(--accent-red)";
+          camPipBox.classList.add("fuera-rango");
+          camTag.textContent = "Sin rostro";
+          if (simulacionActiva) {
+            pausadoPorDistancia = true;
+            lblBloqueoTitulo.textContent = motivoSinRostro || "Rostro no detectado";
+            lblDistDetalleVal.textContent = "-- cm";
+            boxBlockDistancia.style.display = "flex";
+          }
+          return;
+        }
+
+        metricaDistancia.textContent = `${distanciaMedidaCm} cm`;
+        const enRango = distanciaMedidaCm >= DIST_MIN_CM && distanciaMedidaCm <= DIST_MAX_CM;
+        metricaDistancia.style.color = enRango ? "var(--accent-green)" : "var(--accent-amber)";
+        camPipBox.classList.toggle("fuera-rango", !enRango);
+        camTag.textContent = enRango ? "Biometría" : "Fuera";
+
+        if (enRango) {
+          fueraDeRangoDesdeTs = null;
+          pausadoPorDistancia = false;
+          boxBlockDistancia.style.display = "none";
+          return;
+        }
+
+        if (!fueraDeRangoDesdeTs) fueraDeRangoDesdeTs = performance.now();
+        if (performance.now() - fueraDeRangoDesdeTs >= 1500 && simulacionActiva) {
+          pausadoPorDistancia = true;
+          lblBloqueoTitulo.textContent = distanciaMedidaCm < DIST_MIN_CM ? "Muy cerca de la pantalla" : "Muy lejos de la pantalla";
+          lblDistDetalleVal.textContent = `${distanciaMedidaCm} cm`;
+          boxBlockDistancia.style.display = "flex";
+        }
+      }
+
+      function iniciarMediaPipe() {
+        if (mediaPipeIniciado) return;
+        mediaPipeIniciado = true;
+        try {
+          if (typeof FaceMesh === "undefined" || typeof Camera === "undefined") {
+            rostroDetectado = false;
+            actualizarDistanciaUI("MediaPipe no disponible en este entorno.");
+            return;
+          }
+
+          const fm = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+          });
+
+          fm.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: true,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          });
+
+          fm.onResults((results) => {
+            if (!results.multiFaceLandmarks || !results.multiFaceLandmarks.length) {
+              rostroDetectado = false;
+              actualizarDistanciaUI("Rostro no detectado en el encuadre.");
+              return;
+            }
+            const l = results.multiFaceLandmarks[0];
+            const distNorm = Math.max(0.01, Math.hypot(l[33].x - l[263].x, l[33].y - l[263].y));
+            const rawCm = Math.max(25, Math.min(150, Math.round(9.5 / distNorm)));
+            rostroDetectado = true;
+            calibracionOpticaOk = true;
+            distanciaMedidaCm = Math.round(rawCm * 0.5 + distanciaMedidaCm * 0.5);
+            actualizarDistanciaUI();
+          });
+
+          mpCamera = new Camera(videoEl, {
+            onFrame: async () => {
+              if (videoEl.readyState >= 2 && !forzarSinCamara) {
+                await fm.send({ image: videoEl });
+              }
+            },
+            width: 320,
+            height: 240
+          });
+
+          mpCamera.start().catch(() => {
+            rostroDetectado = false;
+            calibracionOpticaOk = false;
+            actualizarDistanciaUI("Cámara sin permiso o no disponible.");
+          });
+        } catch (_e) {
+          rostroDetectado = false;
+          calibracionOpticaOk = false;
+          actualizarDistanciaUI("Error al inicializar telemetría facial.");
+        }
+      }
+
+      function mezclar(arr) {
+        const copy = [...arr];
+        for (let i = copy.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy;
+      }
+
+      function generarBanco() {
+        const cromaticas = mezclar([
+          { tipo: "cromatica", valor: "12", opciones: mezclar(["12", "74", "8", "Ninguno"]) },
+          { tipo: "cromatica", valor: "8", opciones: mezclar(["3", "8", "6", "Ninguno"]) },
+          { tipo: "cromatica", valor: "74", opciones: mezclar(["21", "74", "71", "Ninguno"]) }
+        ]);
+        const orientacion = mezclar([
+          { tipo: "orientacion", rotacion: 0, valor: "Derecha", opciones: ["Derecha", "Izquierda", "Arriba", "Abajo"] },
+          { tipo: "orientacion", rotacion: Math.PI, valor: "Izquierda", opciones: ["Derecha", "Izquierda", "Arriba", "Abajo"] },
+          { tipo: "orientacion", rotacion: -Math.PI / 2, valor: "Arriba", opciones: ["Derecha", "Izquierda", "Arriba", "Abajo"] }
+        ]);
+        bancoPruebas = [...cromaticas, ...orientacion];
+      }
+
+      function dibujarPlacaCromatica(numeroStr) {
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2;
+        const rMax = 96;
+        ctx.fillStyle = "#080d19";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const fondo = ["#15803d", "#16a34a", "#22c55e", "#4ade80", "#3f6212"];
+        const frente = ["#ea580c", "#f97316", "#dc2626", "#fb923c"];
+
+        for (let i = 0; i < 240; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = Math.sqrt(Math.random()) * (rMax - 8);
+          ctx.beginPath();
+          ctx.arc(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, 3.5 + Math.random() * 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = fondo[i % fondo.length];
+          ctx.fill();
+        }
+
+        const off = document.createElement("canvas");
+        off.width = canvas.width;
+        off.height = canvas.height;
+        const octx = off.getContext("2d");
+        octx.fillStyle = "#000";
+        octx.fillRect(0, 0, off.width, off.height);
+        octx.fillStyle = "#fff";
+        octx.font = "900 72px sans-serif";
+        octx.textAlign = "center";
+        octx.textBaseline = "middle";
+        octx.fillText(numeroStr, cx, cy + 2);
+        const imgData = octx.getImageData(0, 0, off.width, off.height).data;
+
+        for (let i = 0; i < 160; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = Math.sqrt(Math.random()) * (rMax - 12);
+          const x = Math.round(cx + Math.cos(ang) * rad);
+          const y = Math.round(cy + Math.sin(ang) * rad);
+          if (imgData[(y * off.width + x) * 4] > 128) {
+            ctx.beginPath();
+            ctx.arc(x, y, 4.2 + Math.random() * 3.2, 0, Math.PI * 2);
+            ctx.fillStyle = frente[i % frente.length];
+            ctx.fill();
+          }
+        }
+      }
+
+      function dibujarOptotipoE(rotacionRad) {
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2;
+        ctx.fillStyle = "#070d17";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rotacionRad);
+        ctx.fillStyle = "#f8fafc";
+        const u = 14;
+        ctx.fillRect(-2.5 * u, -2.5 * u, u, 5 * u);
+        ctx.fillRect(-1.5 * u, -2.5 * u, 4 * u, u);
+        ctx.fillRect(-1.5 * u, -0.5 * u, 3 * u, u);
+        ctx.fillRect(-1.5 * u, 1.5 * u, 4 * u, u);
+        ctx.restore();
+      }
+
+      function cargarLamina() {
+        if (pasoActual >= bancoPruebas.length) { finalizar(); return; }
+        const item = bancoPruebas[pasoActual];
+        inicioLaminaTs = performance.now();
+        metricaLamina.textContent = `${pasoActual + 1} / ${bancoPruebas.length}`;
+        metricaAciertos.textContent = String(aciertosCromatica + aciertosOrientacion);
+
+        if (item.tipo === "cromatica") {
+          badgeText.textContent = `Tamizaje Cromático · Lámina ${pasoActual + 1}`;
+          instructionText.textContent = "Identifique el patrón numérico en la lámina de tamizaje.";
+          dibujarPlacaCromatica(item.valor);
+        } else {
+          badgeText.textContent = `Tamizaje Orientación · Lámina ${pasoActual + 1}`;
+          instructionText.textContent = "Indique hacia dónde abren los trazos del optotipo.";
+          dibujarOptotipoE(item.rotacion);
+        }
+
+        gridOpciones.innerHTML = "";
+        item.opciones.forEach((opc) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-opt";
+          btn.textContent = opc;
+          btn.addEventListener("click", () => {
+            if (!simulacionActiva || pausadoPorDistancia) return;
+            const rt = Math.round(performance.now() - inicioLaminaTs);
+            tiemposMs.push(rt);
+            metricaRt.textContent = `${Math.round(tiemposMs.reduce((a, b) => a + b, 0) / tiemposMs.length)} ms`;
+            if (opc === item.valor) {
+              if (item.tipo === "cromatica") aciertosCromatica++;
+              else aciertosOrientacion++;
+            }
+            pasoActual++;
+            cargarLamina();
+          });
+          gridOpciones.appendChild(btn);
+        });
+      }
+
+      async function finalizar() {
+        simulacionActiva = false;
+        detenerBiometria();
+        gridOpciones.innerHTML = "";
+        btnStart.style.display = "block";
+        btnStart.textContent = "Repetir Tamizaje Visual";
+
+        const total = bancoPruebas.length;
+        const aciertos = aciertosCromatica + aciertosOrientacion;
+        const efectividadPct = Math.round((aciertos / total) * 100);
+        const rtPromedioMs = tiemposMs.length ? Math.round(tiemposMs.reduce((a, b) => a + b, 0) / tiemposMs.length) : null;
+        const calibOk = calibracionOpticaOk && !forzarSinCamara;
+        const distanciaOk = calibOk && rostroDetectado && distanciaMedidaCm >= DIST_MIN_CM && distanciaMedidaCm <= DIST_MAX_CM;
+        const sinObservacion = efectividadPct >= 80 && aciertosCromatica >= 2;
+
+        const payload = {
+          completado: true,
+          estado: "completado",
+          modulo: "vision_tamizaje_pericial",
+          encuadre: "tamizaje_pericial_no_clinico",
+          calibracion_optica_ok: calibOk,
+          distancia_cm: calibOk ? distanciaMedidaCm : null,
+          distancia_en_rango_ok: distanciaOk,
+          aciertos_cromatica: aciertosCromatica,
+          aciertos_orientacion: aciertosOrientacion,
+          efectividad_pct: efectividadPct,
+          precision: efectividadPct,
+          rt_promedio_ms: rtPromedioMs,
+          observacion_pericial: sinObservacion ? "SIN_BRECHA_TAMIZAJE" : "DERIVACION_PREVENTIVA_CENTRO_ACREDITADO"
+        };
+
+        if (window.SmkPsicoSync && typeof window.SmkPsicoSync.guardarModuloSesion === "function") {
+          window.SmkPsicoSync.guardarModuloSesion(rutRaw, sessionId, "vision_tamizaje", payload, mode);
+        } else {
+          localStorage.setItem(`smk_psicosensometrico_${runScope}_modulo_vision_tamizaje`, JSON.stringify(payload));
+        }
+        localStorage.setItem(`sensometrika_last_visual_${cleanRut}`, JSON.stringify(payload));
+        await enviarTelemetria("VISION_TAMIZAJE_PERICIAL", payload, sinObservacion);
+
+        const modal = document.getElementById("modalSistema");
+        document.getElementById("modalTitle").textContent = sinObservacion
+          ? "TAMIZAJE VISUAL REGISTRADO (SIN BRECHA)"
+          : "TAMIZAJE VISUAL CON OBSERVACIÓN PERICIAL";
+        document.getElementById("modalBody").innerHTML = `
+          <div>Cromático: <b>${aciertosCromatica}/3</b> · Orientación: <b>${aciertosOrientacion}/3</b></div>
+          <div>Efectividad: <b>${efectividadPct}%</b> · RT Promedio: <b>${rtPromedioMs ?? "--"} ms</b></div>
+          <div>Distancia: <b>${calibOk ? `${distanciaMedidaCm} cm` : "No calibrado"}</b></div>
+          <div style="margin-top:6px;color:#cbd5e1;">
+            ${sinObservacion
+              ? "Consistencia compatible con parámetros periciales (no constituye certificado médico)."
+              : "Brecha detectada en tamizaje: se recomienda derivación preventiva a centro acreditado."}
+          </div>
+        `;
+        modal.style.display = "flex";
+        document.getElementById("modalBtnClose").onclick = () => {
+          modal.style.display = "none";
+          window.location.href = rutaSeguraRetorno();
+        };
+      }
+
+      function iniciarEvaluacion() {
+        if (!forzarSinCamara && (!rostroDetectado || distanciaMedidaCm < DIST_MIN_CM || distanciaMedidaCm > DIST_MAX_CM)) {
+          lblBloqueoTitulo.textContent = !rostroDetectado
+            ? "Rostro no detectado frente a la cámara"
+            : (distanciaMedidaCm < DIST_MIN_CM ? "Muy cerca de la pantalla" : "Muy lejos de la pantalla");
+          lblDistDetalleVal.textContent = rostroDetectado ? `${distanciaMedidaCm} cm` : "-- cm";
+          boxBlockDistancia.style.display = "flex";
+          return;
+        }
+        boxBlockDistancia.style.display = "none";
+        simulacionActiva = true;
+        pausadoPorDistancia = false;
+        pasoActual = 0;
+        aciertosCromatica = 0;
+        aciertosOrientacion = 0;
+        tiemposMs = [];
+        btnStart.style.display = "none";
+        generarBanco();
+        cargarLamina();
+      }
+
+      btnStart.addEventListener("click", iniciarEvaluacion);
+
+      document.getElementById("btnContinuarSinCam").addEventListener("click", () => {
+        forzarSinCamara = true;
+        actualizarDistanciaUI();
+        iniciarEvaluacion();
+      });
+
+      document.getElementById("btnVolverNav").addEventListener("click", () => { detenerBiometria(); window.location.href = rutaSeguraRetorno(); });
+      document.getElementById("btnInfo").addEventListener("click", () => {
+        const modal = document.getElementById("modalSistema");
+        document.getElementById("modalTitle").textContent = "ENCUADRE PERICIAL DEL TAMIZAJE";
+        document.getElementById("modalBody").innerHTML = "Evalúa consistencia cromática y de orientación en pantalla con control biométrico de distancia (45–65 cm) y respaldo sin calibración. No emite diagnóstico clínico.";
+        modal.style.display = "flex";
+        document.getElementById("modalBtnClose").onclick = () => { modal.style.display = "none"; };
+      });
+
+      window.addEventListener("beforeunload", detenerBiometria);
+      window.addEventListener("pagehide", detenerBiometria);
+
+      ctx.fillStyle = "#070d17";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#38bdf8";
+      ctx.font = "bold 13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("SENSOMETRIKA · TAMIZAJE VISUAL PERICIAL", canvas.width / 2, canvas.height / 2);
+
+      iniciarMediaPipe();
+    })();
+  </script>
+</body>
+</html>

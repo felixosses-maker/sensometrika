@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SENSOMETRIKA | Menú Psicosensométrico</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="psico-sync-core.js"></script>
@@ -667,6 +667,7 @@
       const maxModParam = obtenerParamSeguro("max_mod");
       const correoAprUrl = obtenerParamSeguro("correo_apr") || obtenerParamSeguro("correoEncargado");
       const hdvArchivoParam = obtenerParamSeguro("hdv_archivo");
+      const permitirVerMenuCerrado = obtenerParamSeguro("verMenu") === "1";
 
       const usrPsicoCoincide = Boolean(
         usrPsico
@@ -718,6 +719,14 @@
       const claveBloqueadoDirecta = `smk_psicosensometrico_${rutKey}_${sessionId}_bloqueado`;
       const clavePostInformeScoped = `smk_psicosensometrico_${runScope}_post_informe`;
 
+      function tieneFlagPostCierre() {
+        return (
+          localStorage.getItem(clavePostInformeDirecta) === "true" ||
+          localStorage.getItem(claveBloqueadoDirecta) === "true" ||
+          localStorage.getItem(clavePostInformeScoped) === "true"
+        );
+      }
+
       function perteneceASesionActiva(registro) {
         const parsed = parseJsonSafe(registro);
         if (!parsed || typeof parsed !== "object") return false;
@@ -727,12 +736,6 @@
 
       function estaVerificadoParaSesion() {
         if (!sessionId) return false;
-        const postFlag =
-          localStorage.getItem(clavePostInformeDirecta) === "true" ||
-          localStorage.getItem(claveBloqueadoDirecta) === "true" ||
-          localStorage.getItem(clavePostInformeScoped) === "true";
-        if (postFlag) return true;
-
         const verifFlag = localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_verificado`) === "true";
         const idSesion = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${rutKey}_${sessionId}_identidad`));
         const idScoped = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${runScope}_identidad`));
@@ -772,6 +775,23 @@
       const rutEmpresaParam = obtenerParamSeguro("rutEmpresa") || idSesionConfirmado.rutEmpresa || (usrPsicoCoincide ? usrPsico.rutEmpresa : "") || "";
       const codigoCompraParam = obtenerParamSeguro("codigoCompra") || idSesionConfirmado.codigoCompra || (usrPsicoCoincide ? usrPsico.codigoCompra : "") || "";
       const tokenTrabajadorParam = obtenerParamSeguro("token") || idSesionConfirmado.token || (usrPsicoCoincide ? usrPsico.token : "") || "";
+
+      function construirUrlDestinoTrabajador() {
+        const params = new URLSearchParams(window.location.search);
+        params.set("env", "psicosensometrico");
+        params.set("postInforme", "1");
+        if (sessionId) params.set("session", sessionId);
+        if (rutEmpresaParam) params.set("rutEmpresa", rutEmpresaParam);
+        if (codigoCompraParam) params.set("codigoCompra", codigoCompraParam);
+        const nombreArch = hdvArchivoParam;
+        if (nombreArch) params.set("hdv_archivo", nombreArch);
+        return `resultado_trabajador.html?${params.toString()}`;
+      }
+
+      if (tieneFlagPostCierre() && !permitirVerMenuCerrado) {
+        window.location.replace(construirUrlDestinoTrabajador());
+        return;
+      }
 
       function tieneTelemetriaRealObjeto(modId, rawObj) {
         const parsed = parseJsonSafe(rawObj);
@@ -826,9 +846,9 @@
               const c2 = parseJsonSafe(localStorage.getItem(`sensometrika_last_${cid}_${rKey}_${scKey}`));
               if (tieneTelemetriaRealObjeto(modId, c2) && perteneceASesionActiva(c2)) return true;
               const c3 = parseJsonSafe(localStorage.getItem(`sensometrika_psico_${cid}_${rKey}_${scKey}`));
-              if (tieneTelemetriaRealObjeto(modId, c3) && (!c3.sessionId && !c3.session || perteneceASesionActiva(c3))) return true;
+              if (tieneTelemetriaRealObjeto(modId, c3) && ((!c3.sessionId && !c3.session) || perteneceASesionActiva(c3))) return true;
               const c4 = parseJsonSafe(localStorage.getItem(`sensometrika_${cid}_${rKey}_${scKey}`));
-              if (tieneTelemetriaRealObjeto(modId, c4) && (!c4.sessionId && !c4.session || perteneceASesionActiva(c4))) return true;
+              if (tieneTelemetriaRealObjeto(modId, c4) && ((!c4.sessionId && !c4.session) || perteneceASesionActiva(c4))) return true;
             }
           }
         }
@@ -1040,7 +1060,7 @@
         document.getElementById("guiaPreviaPsico").classList.remove("visible");
       };
 
-      function dispararEventoMenu(moduleCode, extraMetrics = {}) {
+      function dispararEventoMenu(moduleCode, extraMetrics = {}, keepalive = false) {
         if (window.SmkSupabaseTelemetry && typeof window.SmkSupabaseTelemetry.registrarTelemetria === "function") {
           return Promise.resolve(window.SmkSupabaseTelemetry.registrarTelemetria("evaluaciones_pro_b2b", {
             company_id: fallbackEmpresa || "PSICOSENSOMETRICO_B2B",
@@ -1049,6 +1069,7 @@
             evaluated_name: fallbackNombre,
             module_code: moduleCode,
             modality_code: planEfectivo ? `PLAN_${planEfectivo.toUpperCase()}` : `PERFIL_${perfilCargo.toUpperCase()}`,
+            keepalive,
             metrics: {
               cargo: fallbackCargo,
               perfil_cargo: perfilCargo,
@@ -1133,7 +1154,11 @@
       document.getElementById("lblRutCargo").textContent = `RUT: ${env.rut || fallbackRut} | Cargo: ${env.cargo || fallbackCargo}`;
 
       if (identidad && identidad.foto && identidad.foto.startsWith("data:image")) {
-        document.getElementById("avatarBox").innerHTML = `<img src="${identidad.foto}" alt="${env.nombre || fallbackNombre}">`;
+        const avatarBox = document.getElementById("avatarBox");
+        const img = document.createElement("img");
+        img.src = identidad.foto;
+        img.alt = String(env.nombre || fallbackNombre);
+        avatarBox.replaceChildren(img);
       }
 
       const listaEl = document.getElementById("listaModulos");
@@ -1148,7 +1173,7 @@
       const lblHdvMenuTexto = document.getElementById("lblHdvMenuTexto");
       const inpHdvMenuArchivo = document.getElementById("inpHdvMenuArchivo");
 
-      let enviandoInformeEnCurso = false;
+      let promesaEnvioCorreo = null;
       let cerrandoSesionEnCurso = false;
       let estadosModulosActuales = [];
       let totalRequeridosActual = MODULOS.length;
@@ -1220,18 +1245,6 @@
         if (maxModEfectivo) params.set("max_mod", maxModEfectivo);
         if (correoEncargadoEmpresa) params.set("correo_apr", correoEncargadoEmpresa);
         return `informe.html?${params.toString()}`;
-      }
-
-      function construirUrlDestinoTrabajador() {
-        const params = new URLSearchParams(queryBase.startsWith("?") ? queryBase.slice(1) : queryBase);
-        params.set("env", "psicosensometrico");
-        params.set("postInforme", "1");
-        if (sessionId) params.set("session", sessionId);
-        if (rutEmpresaParam) params.set("rutEmpresa", rutEmpresaParam);
-        if (codigoCompraParam) params.set("codigoCompra", codigoCompraParam);
-        const nombreArch = hdvEstadoObj?.archivoNombre || hdvArchivoParam;
-        if (requiereHdv && nombreArch) params.set("hdv_archivo", nombreArch);
-        return `resultado_trabajador.html?${params.toString()}`;
       }
 
       function leerMetricaModuloDetalle(modId) {
@@ -1393,48 +1406,53 @@
 
         await sincronizarEstadoEjecutadoEnConsola(enlaceInformeAbs);
 
-        if (enviandoInformeEnCurso) return false;
-        if (!forzarIntento && localStorage.getItem(keyIntentoEnvio) === "1") {
-          estadoEnvioEl.textContent = correoEncargadoEmpresa ? `Aviso registrado para ${correoEncargadoEmpresa} (respaldo local activo)` : "Batería completada con telemetría (sin correo de encargado configurado en la sesión)";
+        if (promesaEnvioCorreo) return promesaEnvioCorreo;
+        if (!forzarIntento && localStorage.getItem(keyIntentoEnvio) === "FALLIDO") {
+          estadoEnvioEl.textContent = correoEncargadoEmpresa ? `Reintento pendiente para ${correoEncargadoEmpresa} (respaldo local activo)` : "Batería completada con telemetría (sin correo de encargado configurado en la sesión)";
           estadoEnvioEl.className = "estado-envio-informe warn";
           return false;
         }
 
-        enviandoInformeEnCurso = true;
-        localStorage.setItem(keyIntentoEnvio, "1");
         const destinoCorreo = correoEncargadoEmpresa || "contacto@sensometrika.com";
-        let enviadoOk = false;
 
-        try {
-          const resp = await fetch(ENDPOINT_CORREO, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              tipo: "b2b_dictamen_apr", from: REMITENTE_OFICIAL, to: destinoCorreo, emailDestino: destinoCorreo,
-              bcc: "contacto@sensometrika.com", replyTo: "contacto@sensometrika.com",
-              nombreTrabajador: fallbackNombre, rutTrabajador: fallbackRut, cargo: fallbackCargo, empresa: fallbackEmpresa,
-              rutEmpresa: rutEmpresaParam || null, codigoCompra: codigoCompraParam || null,
-              sessionId, runScope, modulosCompletados: conTelemetriaCountActual, totalModulos: totalRequeridosActual,
-              enlace: enlaceInformeAbs, enlaceInforme: enlaceInformeAbs, enlaceTrabajador: enlaceTrabajadorAbs
-            })
-          });
-          const data = await resp.json().catch(() => ({}));
-          enviadoOk = Boolean(resp.ok && data.ok !== false && data.success !== false);
-        } catch (_err) {
-          enviadoOk = false;
-        } finally {
-          enviandoInformeEnCurso = false;
-        }
+        promesaEnvioCorreo = (async () => {
+          let enviadoOk = false;
+          try {
+            const resp = await fetch(ENDPOINT_CORREO, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              keepalive: true,
+              body: JSON.stringify({
+                tipo: "b2b_dictamen_apr", from: REMITENTE_OFICIAL, to: destinoCorreo, emailDestino: destinoCorreo,
+                bcc: "contacto@sensometrika.com", replyTo: "contacto@sensometrika.com",
+                nombreTrabajador: fallbackNombre, rutTrabajador: fallbackRut, cargo: fallbackCargo, empresa: fallbackEmpresa,
+                rutEmpresa: rutEmpresaParam || null, codigoCompra: codigoCompraParam || null,
+                sessionId, runScope, modulosCompletados: conTelemetriaCountActual, totalModulos: totalRequeridosActual,
+                enlace: enlaceInformeAbs, enlaceInforme: enlaceInformeAbs, enlaceTrabajador: enlaceTrabajadorAbs
+              })
+            });
+            const data = await resp.json().catch(() => ({}));
+            enviadoOk = Boolean(resp.ok && data.ok !== false && data.success !== false);
+          } catch (_err) {
+            enviadoOk = false;
+          } finally {
+            promesaEnvioCorreo = null;
+          }
 
-        if (enviadoOk) {
-          localStorage.setItem(keyAutoEnvio, "ENVIADO");
-          estadoEnvioEl.textContent = `✓ Informe pericial enviado automáticamente a ${destinoCorreo}`;
-          estadoEnvioEl.className = "estado-envio-informe ok";
-        } else {
-          estadoEnvioEl.textContent = correoEncargadoEmpresa ? `Aviso registrado para ${correoEncargadoEmpresa} (respaldo local activo)` : "Batería completada con telemetría (sin correo de encargado configurado en la sesión)";
-          estadoEnvioEl.className = "estado-envio-informe warn";
-        }
-        return enviadoOk;
+          if (enviadoOk) {
+            localStorage.setItem(keyAutoEnvio, "ENVIADO");
+            localStorage.removeItem(keyIntentoEnvio);
+            estadoEnvioEl.textContent = `✓ Informe pericial enviado automáticamente a ${destinoCorreo}`;
+            estadoEnvioEl.className = "estado-envio-informe ok";
+          } else {
+            localStorage.setItem(keyIntentoEnvio, "FALLIDO");
+            estadoEnvioEl.textContent = correoEncargadoEmpresa ? `Aviso registrado para ${correoEncargadoEmpresa} (respaldo local activo)` : "Batería completada con telemetría (sin correo de encargado configurado en la sesión)";
+            estadoEnvioEl.className = "estado-envio-informe warn";
+          }
+          return enviadoOk;
+        })();
+
+        return promesaEnvioCorreo;
       }
 
       async function refrescarEstadoInformeYBloqueoHdv() {
@@ -1470,14 +1488,14 @@
         await enviarInformeAutomaticoEncargado(false);
       }
 
-      function sincronizarMenuCompleto() {
+      async function sincronizarMenuCompleto() {
         calcularEstadosModulos();
         renderizarListaModulos();
-        procesarBiometriaPorAvance(conTelemetriaCountActual, totalRequeridosActual, false);
-        refrescarEstadoInformeYBloqueoHdv();
+        await procesarBiometriaPorAvance(conTelemetriaCountActual, totalRequeridosActual, false);
+        await refrescarEstadoInformeYBloqueoHdv();
       }
 
-      listaEl.addEventListener("click", (e) => {
+      listaEl.addEventListener("click", async (e) => {
         const card = e.target.closest(".mod-card");
         if (!card) return;
         if (card.dataset.quemado === "1") { e.preventDefault(); e.stopPropagation(); return; }
@@ -1485,20 +1503,50 @@
         const destino = card.getAttribute("href");
         if (modId && destino && destino !== "javascript:void(0)") {
           e.preventDefault();
-          dispararEventoMenu(`INICIO_MODULO_${modId.toUpperCase()}`, { modulo: modId });
+          const eventoPromise = dispararEventoMenu(`INICIO_MODULO_${modId.toUpperCase()}`, { modulo: modId }, true);
+          await Promise.race([eventoPromise, new Promise((r) => setTimeout(r, 250))]);
           window.location.href = destino;
         }
       });
 
       inpHdvMenuArchivo.addEventListener("change", async (e) => {
-        const rawFiles = Array.from(e.target.files || []).filter((f) => f.size <= MAX_ARCHIVO_HDV_BYTES);
+        const seleccionados = Array.from(e.target.files || []);
         e.target.value = "";
-        if (!rawFiles.length) return;
-        const adjuntos = [];
-        for (const f of rawFiles.slice(0, MAX_FOTOS_HDV)) {
-          const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
-          adjuntos.push({ nombre: f.name, tipo: f.type, esFoto: String(f.type || "").startsWith("image/"), tamanoKb: Math.max(1, Math.round(f.size / 1024)), dataUrl });
+        if (!seleccionados.length) return;
+
+        const validos = seleccionados.filter((f) => f.size <= MAX_ARCHIVO_HDV_BYTES);
+        const recortados = seleccionados.slice(0, MAX_FOTOS_HDV);
+        const validosRecortados = recortados.filter((f) => f.size <= MAX_ARCHIVO_HDV_BYTES);
+
+        if (!validosRecortados.length) {
+          estadoEnvioEl.textContent = "El archivo supera los 5 MB permitidos para HDV.";
+          estadoEnvioEl.className = "estado-envio-informe warn";
+          return;
         }
+
+        const adjuntos = [];
+        for (const f of validosRecortados) {
+          try {
+            const dataUrl = await new Promise((res, rej) => {
+              const r = new FileReader();
+              r.onload = () => res(r.result);
+              r.onerror = () => rej(new Error("Error leyendo archivo"));
+              r.readAsDataURL(f);
+            });
+            adjuntos.push({ nombre: f.name, tipo: f.type, esFoto: String(f.type || "").startsWith("image/"), tamanoKb: Math.max(1, Math.round(f.size / 1024)), dataUrl });
+          } catch (_err) {
+            estadoEnvioEl.textContent = `No se pudo leer "${f.name}". Intente con otro archivo.`;
+            estadoEnvioEl.className = "estado-envio-informe warn";
+          }
+        }
+
+        if (!adjuntos.length) return;
+
+        if (seleccionados.length > MAX_FOTOS_HDV || validos.length < seleccionados.length) {
+          estadoEnvioEl.textContent = `HDV cargada con ${adjuntos.length} archivo(s) (máx. ${MAX_FOTOS_HDV} fotos, 5 MB c/u).`;
+          estadoEnvioEl.className = "estado-envio-informe warn";
+        }
+
         guardarEstadoHdvActualizado({
           requerido: true, estado: "SIN_ANOTACIONES", archivoNombre: adjuntos.map((a) => a.nombre).join(", "),
           cantidadFotos: adjuntos.filter((a) => a.esFoto).length, totalAdjuntos: adjuntos.length, adjuntos,
@@ -1519,7 +1567,7 @@
           localStorage.setItem(clavePostInformeDirecta, "true");
           localStorage.setItem(claveBloqueadoDirecta, "true");
           localStorage.setItem(clavePostInformeScoped, "true");
-          await dispararEventoMenu("CIERRE_SESION_TRABAJADOR", { destino: "resultado_trabajador.html", modulos_completados: conTelemetriaCountActual, total_modulos: totalRequeridosActual });
+          await dispararEventoMenu("CIERRE_SESION_TRABAJADOR", { destino: "resultado_trabajador.html", modulos_completados: conTelemetriaCountActual, total_modulos: totalRequeridosActual }, true);
           window.location.href = construirUrlDestinoTrabajador();
         } catch (_err) {
           cerrandoSesionEnCurso = false;
@@ -1527,8 +1575,8 @@
         }
       });
 
-      window.addEventListener("pageshow", sincronizarMenuCompleto);
-      sincronizarMenuCompleto();
+      window.addEventListener("pageshow", () => { void sincronizarMenuCompleto(); });
+      void sincronizarMenuCompleto();
       window.abrirGuiaPsico(false);
     })();
   </script>

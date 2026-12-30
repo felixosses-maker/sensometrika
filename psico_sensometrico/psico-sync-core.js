@@ -133,6 +133,17 @@
     return Array.from(set);
   }
 
+  function sanitizarScopeModulo(runScope, cRut, sId) {
+    let sc = sanitizarParteClave(runScope || "");
+    if (!sc) return "";
+    if (cRut && sc.startsWith(`${cRut}_`)) sc = sc.slice(cRut.length + 1);
+    if (sId) {
+      const sSan = sanitizarParteClave(sId);
+      if (sc.endsWith(`_${sSan}`)) sc = sc.slice(0, -(sSan.length + 1));
+    }
+    return sc;
+  }
+
   function claveEstadoTrabajador(rut, sessionId, runScope = "") {
     const cRut = limpiarRut(rut) || "SINRUT";
     const sId = normalizarSessionId(sessionId, cRut);
@@ -397,7 +408,7 @@
   function guardarModuloSesion(rut, sessionId, modId, data, runScope = "") {
     const cRut = limpiarRut(rut) || "SINRUT";
     const sId = normalizarSessionId(sessionId, cRut);
-    const scope = sanitizarParteClave(runScope);
+    const scope = sanitizarScopeModulo(runScope, cRut, sId);
 
     const payloadModulo = {
       ...(data && typeof data === "object" ? data : { valor: data }),
@@ -433,10 +444,35 @@
     return { ...payloadModulo };
   }
 
+  function leerModuloSesion(rut, sessionId, modId, runScope = "") {
+    const cRut = limpiarRut(rut) || "SINRUT";
+    const sId = normalizarSessionId(sessionId, cRut);
+    const scope = sanitizarScopeModulo(runScope, cRut, sId);
+
+    const candidatos = [];
+    if (scope) candidatos.push(`smk_psicosensometrico_${cRut}_${scope}_modulo_${modId}`);
+    for (const vSid of variantesSessionId(sId, cRut)) {
+      candidatos.push(`smk_psicosensometrico_${cRut}_${vSid}_modulo_${modId}`);
+      candidatos.push(`sensometrika_last_${modId}_${cRut}_${vSid}`);
+      candidatos.push(`sensometrika_psico_${modId}_${cRut}_${vSid}`);
+    }
+
+    for (const k of candidatos) {
+      const parsed = parseJsonSafe(localStorage.getItem(k), null);
+      if (parsed && typeof parsed === "object") return { ...parsed };
+    }
+
+    const sesionObj = parseJsonSafe(localStorage.getItem("sensometrika_psico_sesion"), null);
+    if (sesionObj && sesionObj.modulos && typeof sesionObj.modulos === "object" && sesionObj.modulos[modId]) {
+      return { ...sesionObj.modulos[modId] };
+    }
+    return null;
+  }
+
   function guardarCheckpointSesion(rut, sessionId, hitoNum, data, runScope = "") {
     const cRut = limpiarRut(rut) || "SINRUT";
     const sId = normalizarSessionId(sessionId, cRut);
-    const scope = sanitizarParteClave(runScope);
+    const scope = sanitizarScopeModulo(runScope, cRut, sId);
     const num = Number(hitoNum);
     const hito = `cp${num}`;
     const payloadCp = {
@@ -1038,6 +1074,7 @@
     guardarHdvConsolidado,
     leerHdvConsolidado,
     guardarModuloSesion,
+    leerModuloSesion,
     guardarCheckpointSesion,
     guardarInformeCanonico,
     leerInformeCanonico,
