@@ -363,10 +363,26 @@
       gap: 10px;
       min-width: 0;
     }
-    .smk-mod-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .smk-mod-title { font-size: 0.88rem; font-weight: 800; color: var(--text-main); margin: 0; }
+    .smk-mod-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .smk-mod-head > div { flex: 1 1 160px; min-width: 0; }
+    .smk-mod-title { font-size: 0.88rem; font-weight: 800; color: var(--text-main); margin: 0; overflow-wrap: anywhere; }
     .smk-mod-cat { font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
-    .smk-pill { font-size: 0.66rem; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+    .smk-pill {
+      font-size: 0.64rem;
+      font-weight: 800;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .smk-pill--verde { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4); }
     .smk-pill--amarillo { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }
     .smk-pill--neutro { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
@@ -462,7 +478,7 @@
           <ul class="brechas-lista" id="listaBrechasDictamen"></ul>
         </div>
         <div class="escala-nota-corta">
-          Escala interna 0–100 pts (criterio SENSOMETRIKA, no norma legal): <70 pts no habilita conducción. Detalle de tramos en sección 5.
+          Escala interna 0–100 pts (criterio SENSOMETRIKA, no norma legal): &lt;70 pts no habilita conducción. Detalle de tramos en sección 5.
         </div>
         <div class="kpi-strip">
           <div class="kpi-box destacado" id="kpiBoxAptitud"><span>Puntaje Final (Aptitud)</span><strong id="kpiIndiceAptitud">-- pts</strong><small>Sobre 100 pts</small></div>
@@ -542,7 +558,7 @@
       </section>
 
       <section class="section-card">
-        <div class="section-title">4B. Lectura Comercial Modular (Esquema v2) y Derivación Clínica</div>
+        <div class="section-title">4B. Lectura Comercial Modular (Esquema v2) y Tamizajes Periciales</div>
         <div class="smk-report-grid" id="smkInformeModulos"></div>
       </section>
 
@@ -561,7 +577,7 @@
                 <li><strong>85–100 pts:</strong> Aprobado / Apto (12 meses, batería completa y sin gates críticos).</li>
                 <li><strong>70–84 pts:</strong> Aprobado con Observaciones (6 meses, control preventivo o retroalimentación).</li>
                 <li><strong>50–69 pts:</strong> No Apto / Revisión (sin vigencia; reevaluación o revisión especializada).</li>
-                <li><strong><50 pts o gate crítico HDV:</strong> Rechazado / No Apto (sin vigencia; bloqueo preventivo).</li>
+                <li><strong>&lt;50 pts o gate crítico HDV:</strong> Rechazado / No Apto (sin vigencia; bloqueo preventivo).</li>
               </ul>
             </div>
           </div>
@@ -595,6 +611,8 @@
         vigilancia: 25,
         cargadual: 20,
         anticipacion: 15,
+        vision_tamizaje: 10,
+        audiometria_tamizaje: 10,
         test_factores: 15
       };
       const DEFAULT_SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
@@ -615,7 +633,7 @@
       };
 
       const BATERIAS_PERFIL_MODULOS = {
-        conductor: ["reactimetro", "vigilancia", "anticipacion"],
+        conductor: ["reactimetro", "vigilancia", "cargadual", "anticipacion"],
         conductor_bus_interurbano: ["reactimetro", "vigilancia", "cargadual", "anticipacion"],
         conductor_brigada_forestal: ["reactimetro", "vigilancia", "cargadual", "anticipacion"],
         conductor_vehiculo_liviano: ["reactimetro", "vigilancia", "cargadual", "anticipacion"],
@@ -625,10 +643,21 @@
         operador_planta: ["cargadual", "vigilancia", "reactimetro"],
         tecnico_precision: ["punteo", "reactimetro", "palancas"],
         supervisor: ["vigilancia", "cargadual", "reactimetro"],
+        supervisor_faena: ["vigilancia", "cargadual", "reactimetro"],
         jefatura_prevencion_despacho: ["vigilancia", "cargadual", "reactimetro"],
-        brigadista: ["vigilancia", "reactimetro", "cargadual"],
+        brigadista: ["vigilancia", "reactimetro", "punteo", "cargadual"],
+        brigadista_forestal: ["vigilancia", "reactimetro", "punteo", "cargadual"],
         general: ["reactimetro", "palancas", "punteo", "vigilancia", "cargadual", "anticipacion"]
       };
+
+      function escapeHtml(val) {
+        return String(val ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
 
       function establecerEstadoSyncSeguro(texto, linkUrl = "") {
         const syncEl = document.getElementById("txtSyncBd");
@@ -647,6 +676,12 @@
         }
       }
 
+      function etiquetaEstadoPill(estadoRaw) {
+        const e = String(estadoRaw || "").toUpperCase();
+        if (e === "NO_APLICA_PERFIL") return "NO APLICA";
+        return estadoRaw || "OK";
+      }
+
       function renderizarTarjetasV2(reporteV2) {
         const cont = document.getElementById("smkInformeModulos");
         if (!cont || !reporteV2 || !Array.isArray(reporteV2.modulos)) return;
@@ -655,28 +690,29 @@
           const sem = String(mod.semaforo || "NEUTRO").toUpperCase();
           const pillClass = sem === "VERDE" ? "smk-pill--verde" : (sem === "AMARILLO" ? "smk-pill--amarillo" : "smk-pill--neutro");
           const scoreVal = typeof mod.score === "number" && Number.isFinite(mod.score) ? Math.max(0, Math.min(100, mod.score)) : null;
-          const badgeTxt = scoreVal !== null ? `${mod.estado || "OK"} · ${scoreVal}/100` : String(mod.estado || "NO APLICA");
+          const estadoCorto = etiquetaEstadoPill(mod.estado);
+          const badgeTxt = scoreVal !== null ? `${estadoCorto} · ${scoreVal}/100` : estadoCorto;
 
           const subHtml = Array.isArray(mod.subescalas) && mod.subescalas.length
-            ? `<div class="smk-subscales">${mod.subescalas.map((s) => `<div class="smk-sub-item"><span>${s.nombre || s.label || s.codigo}</span><strong>${s.score ?? s.valor ?? "--"}</strong></div>`).join("")}</div>`
+            ? `<div class="smk-subscales">${mod.subescalas.map((s) => `<div class="smk-sub-item"><span>${escapeHtml(s.nombre || s.label || s.codigo)}</span><strong>${escapeHtml(s.score ?? s.valor ?? "--")}</strong></div>`).join("")}</div>`
             : "";
 
           const barHtml = scoreVal !== null
-            ? `<div class="smk-score-row"><span>Umbral: <strong>${mod.umbral_minimo ?? "--"}</strong></span><span>Semáforo: <strong>${sem}</strong></span></div><div class="smk-bar"><div class="smk-bar-fill" style="width:${scoreVal}%;"></div></div>`
+            ? `<div class="smk-score-row"><span>Umbral: <strong>${escapeHtml(mod.umbral_minimo ?? "--")}</strong></span><span>Semáforo: <strong>${escapeHtml(sem)}</strong></span></div><div class="smk-bar"><div class="smk-bar-fill" style="width:${scoreVal}%;"></div></div>`
             : "";
 
           return `
             <article class="smk-mod-card">
               <div class="smk-mod-head">
                 <div>
-                  <div class="smk-mod-cat">${mod.categoria || "modulo"}</div>
-                  <h3 class="smk-mod-title">${mod.titulo || mod.id}</h3>
+                  <div class="smk-mod-cat">${escapeHtml(mod.categoria || "modulo")}</div>
+                  <h3 class="smk-mod-title">${escapeHtml(mod.titulo || mod.id)}</h3>
                 </div>
-                <span class="smk-pill ${pillClass}">${badgeTxt}</span>
+                <span class="smk-pill ${pillClass}" title="${escapeHtml(mod.estado || "")}">${escapeHtml(badgeTxt)}</span>
               </div>
               ${barHtml}
               ${subHtml}
-              <div class="smk-mod-obs">${mod.observacion || "Sin observación adicional."}</div>
+              <div class="smk-mod-obs">${escapeHtml(mod.observacion || "Sin observación adicional.")}</div>
             </article>
           `;
         }).join("");
@@ -734,11 +770,22 @@
         ];
 
         for (const t of tamizajesConfig) {
-          if (t.data && (t.data.completado || t.data.estado === "completado")) {
-            const eff = Number(t.data.efectividad_pct ?? t.data.precision ?? 0);
+          const d = t.data;
+          const registrado = Boolean(
+            d && (
+              d.completado ||
+              d.estado === "completado" ||
+              d.efectividad_pct !== undefined ||
+              d.precision !== undefined ||
+              d.rt_promedio_ms !== undefined
+            )
+          );
+
+          if (registrado) {
+            const eff = Number(d.efectividad_pct ?? d.precision ?? 0);
             const score = Number.isFinite(eff) ? Math.max(0, Math.min(100, eff)) : null;
-            const calibOk = t.data.calibracion_optica_ok !== false;
-            const obsBase = t.data.observacion_pericial === "DERIVACION_PREVENTIVA_CENTRO_ACREDITADO"
+            const calibOk = d.calibracion_optica_ok !== false;
+            const obsBase = d.observacion_pericial === "DERIVACION_PREVENTIVA_CENTRO_ACREDITADO"
               ? "Tamizaje pericial con observación; se sugiere derivación preventiva a centro acreditado."
               : "Tamizaje pericial registrado (no clínico; no reemplaza examen médico).";
             const obsCalib = calibOk ? "" : " · Calibración óptica: NO CALIBRADO";
@@ -747,31 +794,31 @@
               id: t.key,
               titulo: t.titulo,
               categoria: "tamizaje_pericial",
-              estado: t.data.observacion_pericial === "DERIVACION_PREVENTIVA_CENTRO_ACREDITADO" ? "OBSERVACION" : "REGISTRADO",
+              estado: d.observacion_pericial === "DERIVACION_PREVENTIVA_CENTRO_ACREDITADO" ? "OBSERVACION" : "REGISTRADO",
               score,
               umbral_minimo: 80,
               semaforo: score !== null && score >= 80 && calibOk ? "VERDE" : "AMARILLO",
               metricas: {
                 encuadre: "tamizaje_pericial_no_clinico",
                 calibracion_optica_ok: calibOk,
-                distancia_cm: t.data.distancia_cm ?? null,
-                rt_promedio_ms: t.data.rt_promedio_ms ?? null
+                distancia_cm: d.distancia_cm ?? null,
+                rt_promedio_ms: d.rt_promedio_ms ?? null
               },
               subescalas: [],
               observacion: `${obsBase}${obsCalib}`
             });
           } else {
             modulosV2.push({
-              id: `pendiente_${t.key}`,
-              titulo: `${t.titulo} (Clínico Externo)`,
-              categoria: "derivacion_externa",
-              estado: "NO_APLICABLE_SIMULADOR",
+              id: t.key,
+              titulo: t.titulo,
+              categoria: "tamizaje_pericial",
+              estado: "PENDIENTE",
               score: null,
-              umbral_minimo: null,
+              umbral_minimo: 80,
               semaforo: "NEUTRO",
-              metricas: {},
+              metricas: { encuadre: "tamizaje_pericial_no_clinico" },
               subescalas: [],
-              observacion: "Sin tamizaje en sesión; requiere evaluación presencial en centro acreditado."
+              observacion: "Módulo disponible en batería; pendiente de ejecución en la sesión."
             });
           }
         }
@@ -975,7 +1022,7 @@
         rut: "No Informado",
         nombre: "Evaluado No Especificado",
         cargo: "Operador",
-        perfilCargoDetectado: "conductor",
+        perfilCargoDetectado: "conductor_vehiculo_liviano",
         empresa: "Particular / No Informada",
         rutEmpresa: "",
         codigoCompra: "",
@@ -1470,10 +1517,11 @@
 
       function badgeCruce(clasificacion) {
         const c = String(clasificacion || "").toUpperCase();
-        if (c === "COHERENTE" || c === "AUDITADO" || c === "SIN ALERTA") return `<span class="badge ok">${c}</span>`;
-        if (c === "DISCREPANCIA" || c === "OBSERVADO") return `<span class="badge warn">${c}</span>`;
-        if (c === "CRÍTICO" || c === "ALERTA" || c === "BLOQUEO_HDV") return `<span class="badge crit">${c}</span>`;
-        return `<span class="badge pend">${c || "SIN_DESGLOSE_TEST"}</span>`;
+        const safeC = escapeHtml(c || "SIN_DESGLOSE_TEST");
+        if (c === "COHERENTE" || c === "AUDITADO" || c === "SIN ALERTA") return `<span class="badge ok">${safeC}</span>`;
+        if (c === "DISCREPANCIA" || c === "OBSERVADO") return `<span class="badge warn">${safeC}</span>`;
+        if (c === "CRÍTICO" || c === "ALERTA" || c === "BLOQUEO_HDV") return `<span class="badge crit">${safeC}</span>`;
+        return `<span class="badge pend">${safeC}</span>`;
       }
 
       async function renderizarInforme(forzarRemoto = false) {
@@ -1844,39 +1892,43 @@
         }
 
         function normalizarPerfilCargo(raw) {
-          const p = String(raw || "").toLowerCase();
+          if (SyncCore && typeof SyncCore.resolverClaveCargo === "function") {
+            const claveCore = SyncCore.resolverClaveCargo("", raw);
+            if (BATERIAS_PERFIL_MODULOS[claveCore]) return claveCore;
+          }
+          const p = String(raw || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
           if (p.includes("interurb") || p.includes("bus")) return "conductor_bus_interurbano";
           if (p.includes("brigada") && p.includes("cond")) return "conductor_brigada_forestal";
           if (p.includes("liviano")) return "conductor_vehiculo_liviano";
-          if (p.includes("camion") || p.includes("minero") || p.includes("forestal") && p.includes("cond")) return "conductor_camion_forestal_minero";
+          if (p.includes("camion") || p.includes("minero") || (p.includes("forestal") && p.includes("cond"))) return "conductor_camion_forestal_minero";
           if (p.includes("transporte") && p.includes("personal")) return "conductor_transporte_personal";
-          if (p.includes("cond")) return "conductor";
+          if (p.includes("brigadista")) return "brigadista_forestal";
           if (p.includes("planta")) return "operador_planta";
-          if (p.includes("tecnico") || p.includes("técnico") || p.includes("precision") || p.includes("precisión")) return "tecnico_precision";
-          if (p.includes("jefatura") || p.includes("prevencion") || p.includes("prevención") || p.includes("despacho")) return "jefatura_prevencion_despacho";
+          if (p.includes("tecnico") || p.includes("precision")) return "tecnico_precision";
+          if (p.includes("jefatura") || p.includes("prevencion") || p.includes("despacho")) return "jefatura_prevencion_despacho";
+          if (p.includes("supervisor") || (p.includes("jefe") && p.includes("faena"))) return "supervisor_faena";
           if (p.includes("oper") || p.includes("maquin") || p.includes("skidder") || p.includes("harvester")) return "operador";
-          if (p.includes("super") || p.includes("jefe")) return "supervisor";
-          if (p.includes("brigad") || p.includes("motosierr")) return "brigadista";
+          if (p.includes("cond")) return "conductor";
           return "general";
         }
 
-        const etiquetaPerfilCargo = (codigo) => ({
-          conductor_bus_interurbano: "Conductor Bus Interurbano",
-          conductor_brigada_forestal: "Conductor Brigada Forestal",
-          conductor_vehiculo_liviano: "Conductor Vehículo Liviano",
-          conductor_camion_forestal_minero: "Conductor Camión Forestal / Minero",
-          conductor_transporte_personal: "Conductor Transporte de Personal",
-          conductor: "Conductor",
-          operador_planta: "Operador de Planta",
-          tecnico_precision: "Técnico / Precisión",
-          jefatura_prevencion_despacho: "Jefatura / Prevención / Despacho",
-          operador: "Operador",
-          supervisor: "Supervisor",
-          brigadista: "Brigadista",
-          general: "General"
-        }[codigo] || codigo);
+        const etiquetaPerfilCargo = (codigo) => (
+          SyncCore?.CATALOGO_CARGOS_PSICO?.[codigo]?.etiqueta || {
+            conductor: "Conductor",
+            operador: "Operador",
+            supervisor: "Supervisor",
+            brigadista: "Brigadista",
+            general: "General"
+          }[codigo] || codigo
+        );
 
-        const perfilCargoDetectado = normalizarPerfilCargo(obtenerParamSeguro("perfilCargo") || informeCanonico?.perfilCargo || metaRemota?.perfilCargo || usuarioSesion?.perfilCargo || cargo);
+        const perfilCargoDetectado = normalizarPerfilCargo(
+          obtenerParamSeguro("perfilCargo")
+          || informeCanonico?.perfilCargo
+          || metaRemota?.perfilCargo
+          || usuarioSesion?.perfilCargo
+          || cargo
+        );
         document.getElementById("metaPerfilCargo").textContent = etiquetaPerfilCargo(perfilCargoDetectado);
         const correspondeModuloAlPerfil = (modId, perfilCodigo) => (BATERIAS_PERFIL_MODULOS[perfilCodigo] || BATERIAS_PERFIL_MODULOS.general).includes(modId);
 
@@ -1929,14 +1981,14 @@
         document.getElementById("gridFirmaValidacion").innerHTML = `
           <div class="firma-card">
             <span class="firma-card-tag">Firma Digital del Evaluado</span>
-            <div class="firma-box ${firmaImg ? "has-img" : ""}">${firmaImg ? `<img src="${firmaImg}" alt="Firma">` : `<span>${biometriaIntegra ? "Respaldo de sesión sin imagen en este PC" : "Sin firma"}</span>`}</div>
+            <div class="firma-box ${firmaImg ? "has-img" : ""}">${firmaImg ? `<img src="${escapeHtml(firmaImg)}" alt="Firma">` : `<span>${biometriaIntegra ? "Respaldo de sesión sin imagen en este PC" : "Sin firma"}</span>`}</div>
             <span class="firma-ts">${firmaImg ? "Firmado ✓" : "Verificación de sesión"}</span>
           </div>
           <div class="validacion-sesion-panel">
             <div class="val-item"><span>Estado de Sesión</span><strong>${sesionValidada ? "✓ Validada" : "Pendiente"}</strong></div>
             <div class="val-item"><span>Registro Biométrico</span><strong>${biometriaIntegra ? "✓ Cumplido" : "Pendiente"}</strong></div>
-            <div class="val-item"><span>ID Sesión</span><strong>${sessionId}</strong></div>
-            <div class="val-item"><span>RUT Empresa / Código</span><strong>${rutEmpresa || "--"} · ${codigoCompra || "--"}</strong></div>
+            <div class="val-item"><span>ID Sesión</span><strong>${escapeHtml(sessionId)}</strong></div>
+            <div class="val-item"><span>RUT Empresa / Código</span><strong>${escapeHtml(rutEmpresa || "--")} · ${escapeHtml(codigoCompra || "--")}</strong></div>
           </div>
         `;
 
@@ -2036,10 +2088,10 @@
 
         document.getElementById("tbodyModulos").innerHTML = listaModulos.map((m) => `
           <tr>
-            <td><strong>${m.nombre}</strong></td>
-            <td>${m.principal}</td>
-            <td>${m.estabilidad}</td>
-            <td>${m.errores}</td>
+            <td><strong>${escapeHtml(m.nombre)}</strong></td>
+            <td>${escapeHtml(m.principal)}</td>
+            <td>${escapeHtml(m.estabilidad)}</td>
+            <td>${escapeHtml(m.errores)}</td>
             <td class="ded-nowrap"><strong>${m.noAplicaPerfil ? "No se pide" : (m.deduccionPct > 0 ? "-" + m.deduccionPct + "%" : "0%")}</strong> <small style="color:var(--text-muted)">(máx ${m.tope}%)</small></td>
             <td>${m.estadoBadge}</td>
           </tr>
@@ -2247,7 +2299,7 @@
           const esCrit = estadoResumenCorto.includes("NO APTO") || estadoResumenCorto.includes("RECHAZADO") || estadoResumenCorto.includes("HDV");
           if (esCrit) boxBrechas.classList.add("critica");
           lblBrechas.textContent = `Brechas / Motivos de Observación (${brechasObservacion.length})`;
-          listaBrechas.innerHTML = brechasObservacion.map((b) => `<li>${b}</li>`).join("");
+          listaBrechas.innerHTML = brechasObservacion.map((b) => `<li>${escapeHtml(b)}</li>`).join("");
         } else {
           boxBrechas.classList.add("sin-brechas");
           lblBrechas.textContent = "Brechas / Motivos de Observación";
@@ -2269,21 +2321,21 @@
         document.getElementById("boxFormulaAuditoria").textContent = `[${MODELO_CALCULO}] Perfil: ${completadosCount}/${requeridos.length} módulos${extraTexto} · Test: ${testMarcado ? "OK" : "Pend."}${bancoPerfilTest ? ` (${bancoPerfilTest})` : ""} · Módulos -${sumaModulos}% + HDV -${hdvAnalisis.deduccionPct}% + Latencia -${deduccionLatencia}% = Deducción -${pctRiesgoEvaluacion ?? "--"}% → Puntaje Final 100 − ${pctRiesgoEvaluacion ?? "--"} = ${indiceAptitudEvaluacion ?? "--"} pts`;
 
         document.getElementById("gridDimensiones").innerHTML = tieneDesgloseReal
-          ? subescalasTest.map((s) => `<div class="meta-item"><span>${s.label}</span><strong>${s.valor}</strong><small>${s.origen}</small></div>`).join("")
+          ? subescalasTest.map((s) => `<div class="meta-item"><span>${escapeHtml(s.label)}</span><strong>${escapeHtml(s.valor)}</strong><small>${escapeHtml(s.origen)}</small></div>`).join("")
           : `
-            <div class="meta-item"><span>Puntaje Global Test</span><strong>${modMap.test_factores?.principal || (testMarcado ? "Registrado" : "Pendiente")}</strong><small>${testMarcado ? "Sin subescalas en BD" : "No ejecutado"}</small></div>
-            <div class="meta-item"><span>Control Impulsos (Est.)</span><strong>${modMap.reactimetro?.estabilidad ?? "--"}</strong><small>Reactímetro · ${modMap.reactimetro?.errores ?? "--"} err</small></div>
-            <div class="meta-item"><span>Precisión Motora (Est.)</span><strong>${modMap.punteo?.estabilidad ?? "--"}</strong><small>Punteo · ${modMap.punteo?.errores ?? "--"} err</small></div>
-            <div class="meta-item"><span>Vigilancia / Fatiga</span><strong>${modMap.vigilancia?.principal ?? "--"}</strong><small>${cruceFatiga.clasif}</small></div>
+            <div class="meta-item"><span>Puntaje Global Test</span><strong>${escapeHtml(modMap.test_factores?.principal || (testMarcado ? "Registrado" : "Pendiente"))}</strong><small>${testMarcado ? "Sin subescalas en BD" : "No ejecutado"}</small></div>
+            <div class="meta-item"><span>Control Impulsos (Est.)</span><strong>${escapeHtml(modMap.reactimetro?.estabilidad ?? "--")}</strong><small>Reactímetro · ${escapeHtml(modMap.reactimetro?.errores ?? "--")} err</small></div>
+            <div class="meta-item"><span>Precisión Motora (Est.)</span><strong>${escapeHtml(modMap.punteo?.estabilidad ?? "--")}</strong><small>Punteo · ${escapeHtml(modMap.punteo?.errores ?? "--")} err</small></div>
+            <div class="meta-item"><span>Vigilancia / Fatiga</span><strong>${escapeHtml(modMap.vigilancia?.principal ?? "--")}</strong><small>${escapeHtml(cruceFatiga.clasif)}</small></div>
             <div class="meta-item"><span>Deducción Total</span><strong>${esNumeroFinito(pctRiesgoEvaluacion) ? "-" + pctRiesgoEvaluacion + "%" : "--"}</strong><small>Módulos -${sumaModulos}% · HDV -${hdvAnalisis.deduccionPct}% · Lat -${deduccionLatencia}%</small></div>
             <div class="meta-item"><span>Puntaje Final</span><strong>${esNumeroFinito(indiceAptitudEvaluacion) ? indiceAptitudEvaluacion + " / 100 pts" : "--"}</strong><small>100 − ${pctRiesgoEvaluacion ?? "--"} pts</small></div>
           `;
 
         document.getElementById("tbodyMatrizCruce").innerHTML = `
-          <tr><td><strong>Control de impulsos / reacción</strong></td><td>Reactímetro (${modMap.reactimetro?.errores ?? "--"} err · ${modMap.reactimetro?.estabilidad ?? "--"}) · Punteo (${modMap.punteo?.errores ?? "--"} err)</td><td>${badgeCruce(cruceImpulso.clasif)}</td><td>${cruceImpulso.dictamen}</td></tr>
-          <tr><td><strong>Fatiga y vigilancia sostenida</strong></td><td>Vigilancia (${modMap.vigilancia?.principal ?? "--"} · ${modMap.vigilancia?.estabilidad ?? "--"}) · Carga Dual (${modMap.cargadual?.principal ?? "--"}) · Anticipación (${modMap.anticipacion?.principal ?? "--"})</td><td>${badgeCruce(cruceFatiga.clasif)}</td><td>${cruceFatiga.dictamen}</td></tr>
-          <tr><td><strong>Síntesis global de cruce</strong></td><td>${completadosCount}/${requeridos.length} módulos · Test ${modMap.test_factores?.principal || (testMarcado ? "OK" : "Pend.")}</td><td>${badgeCruce(cruceGlobal.clasif)}</td><td>${cruceGlobal.dictamen}</td></tr>
-          <tr><td><strong>Antecedentes HDV</strong></td><td>${hdvAnalisis.resumenCorto} (-${hdvAnalisis.deduccionPct}%)</td><td>${badgeCruce(hdvAnalisis.alertaCritica ? "BLOQUEO_HDV" : (hdvAnalisis.observacion ? "OBSERVADO" : "SIN ALERTA"))}</td><td>${hdvAnalisis.detalle}</td></tr>
+          <tr><td><strong>Control de impulsos / reacción</strong></td><td>Reactímetro (${escapeHtml(modMap.reactimetro?.errores ?? "--")} err · ${escapeHtml(modMap.reactimetro?.estabilidad ?? "--")}) · Punteo (${escapeHtml(modMap.punteo?.errores ?? "--")} err)</td><td>${badgeCruce(cruceImpulso.clasif)}</td><td>${escapeHtml(cruceImpulso.dictamen)}</td></tr>
+          <tr><td><strong>Fatiga y vigilancia sostenida</strong></td><td>Vigilancia (${escapeHtml(modMap.vigilancia?.principal ?? "--")} · ${escapeHtml(modMap.vigilancia?.estabilidad ?? "--")}) · Carga Dual (${escapeHtml(modMap.cargadual?.principal ?? "--")}) · Anticipación (${escapeHtml(modMap.anticipacion?.principal ?? "--")})</td><td>${badgeCruce(cruceFatiga.clasif)}</td><td>${escapeHtml(cruceFatiga.dictamen)}</td></tr>
+          <tr><td><strong>Síntesis global de cruce</strong></td><td>${completadosCount}/${requeridos.length} módulos · Test ${escapeHtml(modMap.test_factores?.principal || (testMarcado ? "OK" : "Pend."))}</td><td>${badgeCruce(cruceGlobal.clasif)}</td><td>${escapeHtml(cruceGlobal.dictamen)}</td></tr>
+          <tr><td><strong>Antecedentes HDV</strong></td><td>${escapeHtml(hdvAnalisis.resumenCorto)} (-${hdvAnalisis.deduccionPct}%)</td><td>${badgeCruce(hdvAnalisis.alertaCritica ? "BLOQUEO_HDV" : (hdvAnalisis.observacion ? "OBSERVADO" : "SIN ALERTA"))}</td><td>${escapeHtml(hdvAnalisis.detalle)}</td></tr>
         `;
 
         const prescripciones = [
@@ -2302,7 +2354,7 @@
         if (audiometriaTamizajeData?.observacion_pericial === "DERIVACION_PREVENTIVA_CENTRO_ACREDITADO") {
           prescripciones.push("Tamizaje auditivo pericial con observación: derivación preventiva a centro audiométrico acreditado.");
         }
-        document.getElementById("listaPrescripcion").innerHTML = prescripciones.map((p) => `<li>${p}</li>`).join("");
+        document.getElementById("listaPrescripcion").innerHTML = prescripciones.map((p) => `<li>${escapeHtml(p)}</li>`).join("");
 
         const reporteV2 = construirYRenderizarV2({
           listaModulos,

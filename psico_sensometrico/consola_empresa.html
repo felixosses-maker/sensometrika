@@ -1195,7 +1195,10 @@
           });
         }
 
-        const remoto = telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)] || telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm)] || null;
+        const remoto = telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)]
+          || telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm)]
+          || (cRut ? telemetriaRemotaPorClave[`RUT:${cRut}`] : null)
+          || null;
         const folioReferencia = remoto?.folio || item.ultimoFolio;
         const infLocalRaw = buscarInformeLocalPorSesion(sId, folioReferencia, cRut);
         const infLocalCoincide = (infLocalRaw && ((folioReferencia && infLocalRaw.folio === folioReferencia) || (sId && sesionCoincide(infLocalRaw.sessionId || infLocalRaw.session, sId, cRut)))) ? infLocalRaw : null;
@@ -1379,6 +1382,53 @@
         return { data: filasAcumuladas, error: null };
       }
 
+      function construirPayloadRemotoDesdeFilas(coinciden, itemFallback) {
+        const modulosDetectados = new Set(), modulosDetalle = [];
+        let dictamen = null, folio = null, indicePct = null, riesgoPct = null, coberturaPct = null, resumenEjecutivo = "";
+        let verificadoRemoto = false, alertaConsistencia = false, sesionCerrada = false, consolidadoEncontrado = false, metricsConsolidado = {};
+
+        coinciden.forEach((f) => {
+          const modCode = String(f.module_code || "").toUpperCase(), m = f.metrics || {};
+          if (f.is_valid_test === false || m.alerta_consistencia === true || m.inconsistenciaAlerta === true) alertaConsistencia = true;
+          if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true || m.informe_generado === true) sesionCerrada = true;
+          if (/VERIFIC|BIOMETR/.test(modCode)) verificadoRemoto = true;
+          if (Array.isArray(m.modulos_completados)) m.modulos_completados.forEach((idMod) => modulosDetectados.add(String(idMod)));
+          if (modCode.includes("REACT")) modulosDetectados.add("reactimetro");
+          if (/FACTORES|TEST|CARGO/.test(modCode)) modulosDetectados.add("test_factores");
+          if (modCode.includes("PALANCA")) modulosDetectados.add("palancas");
+          if (modCode.includes("PUNTEO")) modulosDetectados.add("punteo");
+          if (/VIGILANCIA|FATIGA/.test(modCode)) modulosDetectados.add("vigilancia");
+          if (/DUAL|COGNIT/.test(modCode)) modulosDetectados.add("carga_dual");
+          modulosDetalle.push({ module_code: modCode, created_at: f.created_at, metrics: m });
+
+          if (/INFORME_PERICIAL_CONSOLIDADO|INFORME_PSICO|ENCARGADO|INFORME_PERICIAL/.test(modCode)) {
+            modulosDetectados.add("informe"); sesionCerrada = true;
+            const triadaFila = resolverTriadaIndicadores([m]);
+            if (!consolidadoEncontrado || (triadaFila.coberturaPct !== null && coberturaPct === null)) {
+              dictamen = triadaFila.dictamen || dictamen; folio = triadaFila.folio || folio;
+              resumenEjecutivo = m.resumen_ejecutivo || resumenEjecutivo;
+              indicePct = triadaFila.aptitudPct ?? indicePct; riesgoPct = triadaFila.riesgoPct ?? riesgoPct; coberturaPct = triadaFila.coberturaPct ?? coberturaPct;
+              metricsConsolidado = Object.assign({}, metricsConsolidado, m);
+              consolidadoEncontrado = true;
+            } else {
+              metricsConsolidado = Object.assign({}, m, metricsConsolidado);
+            }
+          } else {
+            metricsConsolidado = Object.assign({}, metricsConsolidado, m);
+          }
+        });
+
+        const triadaFinal = resolverTriadaIndicadores([{ aptitudPct: indicePct, riesgoPct, coberturaPct, dictamen, folio }, metricsConsolidado]);
+        const payloadRemoto = {
+          modulosCount: modulosDetectados.size, modulosSet: modulosDetectados, modulosDetalle,
+          dictamen: triadaFinal.dictamen, folio: triadaFinal.folio, indicePct: triadaFinal.aptitudPct,
+          riesgoPct: triadaFinal.riesgoPct, coberturaPct: triadaFinal.coberturaPct, resumenEjecutivo,
+          verificadoRemoto, eventosCount: coinciden.length, alertaConsistencia, sesionCerrada, consolidadoEncontrado, metricsConsolidado
+        };
+        if (itemFallback && (consolidadoEncontrado || sesionCerrada)) espejarInformeRemotoEnLocal(itemFallback, payloadRemoto, metricsConsolidado);
+        return payloadRemoto;
+      }
+
       async function hidratarResultadosTiempoRealDesdeSupabasePsico() {
         const sb = await esperarClienteSupabase(6);
         if (!sb) { actualizarIndicadorLive("local", "● En Vivo · Modo Local"); return; }
@@ -1398,67 +1448,47 @@
           fusionarNominaRemotaConLocal(filas);
 
           const mapa = {};
+          const filasEventos = filas.filter((f) => !["PSICO_ENLACE_TRABAJADOR_EMITIDO", "PSICO_CONSOLA_EMPRESA_ABIERTA"].includes(String(f?.module_code || "").toUpperCase()));
+
           obtenerNominaEmpresaPsico().forEach((item) => {
             const cRut = limpiarRut(item.rut), sId = String(item.sessionId || "").trim(), tok = String(item.token || "").trim();
             if (!cRut && !sId) return;
-            const coinciden = filas.filter((f) => {
-              const modCode = String(f.module_code || "").toUpperCase();
-              if (["PSICO_ENLACE_TRABAJADOR_EMITIDO", "PSICO_CONSOLA_EMPRESA_ABIERTA"].includes(modCode)) return false;
+
+            const coinciden = filasEventos.filter((f) => {
               const m = f.metrics || {};
               const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
               const rTok = String(m.token_trabajador || m.token || "").trim();
-              if (sId && rSes) return sesionCoincide(rSes, sId, cRut);
-              if (tok && rTok) return rTok === tok;
-              return !sId && !tok && !rSes && !rTok && cRut && limpiarRut(f.evaluated_rut) === cRut;
-            });
-            if (!coinciden.length) return;
+              const rRut = limpiarRut(f.evaluated_rut || m.trabajador_rut || m.rut || "");
 
-            const modulosDetectados = new Set(), modulosDetalle = [];
-            let dictamen = null, folio = null, indicePct = null, riesgoPct = null, coberturaPct = null, resumenEjecutivo = "";
-            let verificadoRemoto = false, alertaConsistencia = false, sesionCerrada = false, consolidadoEncontrado = false, metricsConsolidado = {};
-
-            coinciden.forEach((f) => {
-              const modCode = String(f.module_code || "").toUpperCase(), m = f.metrics || {};
-              if (f.is_valid_test === false || m.alerta_consistencia === true || m.inconsistenciaAlerta === true) alertaConsistencia = true;
-              if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true || m.informe_generado === true) sesionCerrada = true;
-              if (/VERIFIC|BIOMETR/.test(modCode)) verificadoRemoto = true;
-              if (Array.isArray(m.modulos_completados)) m.modulos_completados.forEach((idMod) => modulosDetectados.add(String(idMod)));
-              if (modCode.includes("REACT")) modulosDetectados.add("reactimetro");
-              if (/FACTORES|TEST|CARGO/.test(modCode)) modulosDetectados.add("test_factores");
-              if (modCode.includes("PALANCA")) modulosDetectados.add("palancas");
-              if (modCode.includes("PUNTEO")) modulosDetectados.add("punteo");
-              if (/VIGILANCIA|FATIGA/.test(modCode)) modulosDetectados.add("vigilancia");
-              if (/DUAL|COGNIT/.test(modCode)) modulosDetectados.add("carga_dual");
-              modulosDetalle.push({ module_code: modCode, created_at: f.created_at, metrics: m });
-
-              if (/INFORME_PERICIAL_CONSOLIDADO|INFORME_PSICO|ENCARGADO|INFORME_PERICIAL/.test(modCode)) {
-                modulosDetectados.add("informe"); sesionCerrada = true;
-                const triadaFila = resolverTriadaIndicadores([m]);
-                if (!consolidadoEncontrado || (triadaFila.coberturaPct !== null && coberturaPct === null)) {
-                  dictamen = triadaFila.dictamen || dictamen; folio = triadaFila.folio || folio;
-                  resumenEjecutivo = m.resumen_ejecutivo || resumenEjecutivo;
-                  indicePct = triadaFila.aptitudPct ?? indicePct; riesgoPct = triadaFila.riesgoPct ?? riesgoPct; coberturaPct = triadaFila.coberturaPct ?? coberturaPct;
-                  metricsConsolidado = Object.assign({}, metricsConsolidado, m);
-                  consolidadoEncontrado = true;
-                } else {
-                  metricsConsolidado = Object.assign({}, m, metricsConsolidado);
-                }
-              } else {
-                metricsConsolidado = Object.assign({}, metricsConsolidado, m);
+              if (sId && rSes && sesionCoincide(rSes, sId, cRut)) return true;
+              if (tok && rTok && rTok === tok) return true;
+              if (cRut && rRut && rRut === cRut) {
+                const rEmp = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
+                if (!rutEmpresaLimpio || !rEmp || rEmp === rutEmpresaLimpio) return true;
               }
+              return false;
             });
 
-            const triadaFinal = resolverTriadaIndicadores([{ aptitudPct: indicePct, riesgoPct, coberturaPct, dictamen, folio }, metricsConsolidado]);
-            const payloadRemoto = {
-              modulosCount: modulosDetectados.size, modulosSet: modulosDetectados, modulosDetalle,
-              dictamen: triadaFinal.dictamen, folio: triadaFinal.folio, indicePct: triadaFinal.aptitudPct,
-              riesgoPct: triadaFinal.riesgoPct, coberturaPct: triadaFinal.coberturaPct, resumenEjecutivo,
-              verificadoRemoto, eventosCount: coinciden.length, alertaConsistencia, sesionCerrada, consolidadoEncontrado, metricsConsolidado
-            };
-            if (consolidadoEncontrado || sesionCerrada) espejarInformeRemotoEnLocal(item, payloadRemoto, metricsConsolidado);
+            if (!coinciden.length) return;
+            const payloadRemoto = construirPayloadRemotoDesdeFilas(coinciden, item);
             mapa[claveTrabajadorPsico(item.rut, sId)] = payloadRemoto;
             if (sId) mapa[claveTrabajadorPsico(item.rut, normalizarClaveSesion(sId, cRut))] = payloadRemoto;
           });
+
+          const porRut = new Map();
+          filasEventos.forEach((f) => {
+            const m = f.metrics || {};
+            const rRut = limpiarRut(f.evaluated_rut || m.trabajador_rut || m.rut || "");
+            if (!rRut) return;
+            const rEmp = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
+            if (rutEmpresaLimpio && rEmp && rEmp !== rutEmpresaLimpio) return;
+            if (!porRut.has(rRut)) porRut.set(rRut, []);
+            porRut.get(rRut).push(f);
+          });
+          porRut.forEach((arr, rRut) => {
+            mapa[`RUT:${rRut}`] = construirPayloadRemotoDesdeFilas(arr, null);
+          });
+
           telemetriaRemotaPorClave = mapa;
         } catch (_err) {
           actualizarIndicadorLive("local", "● En Vivo · Modo Local");

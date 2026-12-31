@@ -13,6 +13,64 @@
   const PREFIX_CANON_SESION = "smk_psico_canon_sesion_";
   const PREFIX_CANON_FOLIO = "smk_psico_canon_folio_";
 
+  const CATALOGO_CARGOS_PSICO = {
+    conductor_bus_interurbano: {
+      etiqueta: "Conductor Bus Interurbano",
+      enfoque: "conducción en carretera, control de fatiga, distancia segura, anticipación y tamizaje visual",
+      modulos: ["reactimetro", "vigilancia", "test_factores", "carga_dual", "anticipacion", "tamizaje_visual"]
+    },
+    conductor_brigada_forestal: {
+      etiqueta: "Conductor Brigada Forestal",
+      enfoque: "respuesta bajo presión, despacho en emergencia, anticipación y tamizajes visual/auditivo",
+      modulos: ["reactimetro", "carga_dual", "vigilancia", "test_factores", "anticipacion", "tamizaje_visual", "tamizaje_auditivo"]
+    },
+    conductor_vehiculo_liviano: {
+      etiqueta: "Conductor Vehículo Liviano",
+      enfoque: "ruta, caminos ripiados, visibilidad, control de fatiga y tamizaje visual",
+      modulos: ["reactimetro", "vigilancia", "test_factores", "carga_dual", "tamizaje_visual"]
+    },
+    conductor_camion_forestal_minero: {
+      etiqueta: "Conductor Camión Forestal / Minero",
+      enfoque: "carga pesada, frenado, puntos ciegos, anticipación y tamizajes visual/auditivo",
+      modulos: ["palancas", "reactimetro", "vigilancia", "carga_dual", "anticipacion", "tamizaje_visual", "tamizaje_auditivo"]
+    },
+    conductor_transporte_personal: {
+      etiqueta: "Conductor Transporte de Personal",
+      enfoque: "conducción defensiva, control de velocidad, estabilidad en ruta y tamizaje visual",
+      modulos: ["reactimetro", "vigilancia", "test_factores", "carga_dual", "tamizaje_visual"]
+    },
+    operador_maquinaria: {
+      etiqueta: "Operador de Maquinaria",
+      enfoque: "coordinación bimanual, radios de giro, precisión operativa y tamizajes visual/auditivo",
+      modulos: ["palancas", "reactimetro", "vigilancia", "test_factores", "carga_dual", "tamizaje_visual", "tamizaje_auditivo"]
+    },
+    supervisor_faena: {
+      etiqueta: "Supervisor / Jefe de Faena",
+      enfoque: "criterio de detención, control de fatiga de equipo y protocolos de seguridad",
+      modulos: ["test_factores", "carga_dual", "vigilancia", "reactimetro"]
+    },
+    brigadista_forestal: {
+      etiqueta: "Brigadista Forestal",
+      enfoque: "operación en línea/frente, exigencia térmica/física, señales auditivas y apego a normas",
+      modulos: ["vigilancia", "reactimetro", "punteo", "test_factores", "carga_dual", "tamizaje_auditivo"]
+    },
+    operador_planta: {
+      etiqueta: "Operador de Planta",
+      enfoque: "monitoreo de paneles, respuesta a alarmas, multitarea cognitiva y tamizajes auditivo/visual",
+      modulos: ["carga_dual", "vigilancia", "test_factores", "reactimetro", "tamizaje_auditivo", "tamizaje_visual"]
+    },
+    tecnico_precision: {
+      etiqueta: "Técnico / Precisión",
+      enfoque: "armado, calibración, control de calidad con exigencia de pulso fino y tamizaje visual",
+      modulos: ["punteo", "test_factores", "reactimetro", "palancas", "tamizaje_visual"]
+    },
+    jefatura_prevencion_despacho: {
+      etiqueta: "Jefatura / Prevención / Despacho",
+      enfoque: "toma de decisiones bajo presión, coordinación de equipos/flotas y apego a protocolos",
+      modulos: ["test_factores", "carga_dual", "vigilancia", "reactimetro"]
+    }
+  };
+
   const DEFAULT_SUPABASE_URL = "https://kytuewhkhshrjddzoknv.supabase.co";
   const DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt5dHVld2hraHNocmpkZHpva252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMzc4MzcsImV4cCI6MjEwNDcxMzgzN30.gNWbr8E7oF-56yKnNIDVvGIaGXfHkCCcKonWVDthp2k";
 
@@ -102,6 +160,34 @@
 
   function sanitizarParteClave(valor) {
     return String(valor || "").replace(/[^A-Za-z0-9_-]/g, "_");
+  }
+
+  function resolverClaveCargo(perfilRaw, cargoRaw) {
+    const texto = `${String(perfilRaw || "")} ${String(cargoRaw || "")}`
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim();
+
+    if (CATALOGO_CARGOS_PSICO[texto]) return texto;
+    if (texto.includes("bus") || texto.includes("interurbano")) return "conductor_bus_interurbano";
+    if (texto.includes("brigada") && texto.includes("conductor")) return "conductor_brigada_forestal";
+    if (texto.includes("camion") || texto.includes("minero")) return "conductor_camion_forestal_minero";
+    if (texto.includes("transporte") && texto.includes("personal")) return "conductor_transporte_personal";
+    if (texto.includes("liviano")) return "conductor_vehiculo_liviano";
+    if (texto.includes("maquinaria")) return "operador_maquinaria";
+    if (texto.includes("supervisor") || (texto.includes("jefe") && texto.includes("faena"))) return "supervisor_faena";
+    if (texto.includes("brigadista")) return "brigadista_forestal";
+    if (texto.includes("planta")) return "operador_planta";
+    if (texto.includes("tecnico") || texto.includes("precision")) return "tecnico_precision";
+    if (texto.includes("jefatura") || texto.includes("prevencion") || texto.includes("despacho")) return "jefatura_prevencion_despacho";
+    return "conductor_vehiculo_liviano";
+  }
+
+  function resolverBateriaCargo(perfilRaw, cargoRaw) {
+    const clave = resolverClaveCargo(perfilRaw, cargoRaw);
+    const config = CATALOGO_CARGOS_PSICO[clave] || CATALOGO_CARGOS_PSICO.conductor_vehiculo_liviano;
+    return { clave, ...config };
   }
 
   function normalizarSessionId(rawSession, rut) {
@@ -1059,10 +1145,13 @@
 
   window.SmkPsicoSync = {
     STORAGE_KEYS,
+    CATALOGO_CARGOS_PSICO,
     parseJsonSafe,
     limpiarRut,
     normalizarFolio,
     formatearRutChileno,
+    resolverClaveCargo,
+    resolverBateriaCargo,
     normalizarSessionId,
     variantesSessionId,
     claveEstadoTrabajador,
