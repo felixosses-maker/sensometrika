@@ -165,15 +165,6 @@
       color: var(--text-secondary);
     }
 
-    .hdv-adjunto-preview {
-      width: 34px;
-      height: 34px;
-      object-fit: cover;
-      border-radius: 6px;
-      border: 1px solid #293952;
-      flex-shrink: 0;
-    }
-
     .btn-quitar-adj {
       background: rgba(239, 68, 68, 0.14);
       border: 1px solid rgba(239, 68, 68, 0.45);
@@ -202,7 +193,6 @@
     video, canvas.preview-img { width: 100%; height: 100%; object-fit: cover; }
 
     .estado-biometria { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); }
-    .estado-biometria.reingreso { color: #7dd3fc; }
     .estado-biometria.ok { color: #34d399; }
 
     .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -222,8 +212,6 @@
 
     .btn-sec:hover:not(:disabled) { border-color: var(--border-active); color: var(--text-primary); }
     .btn-sec:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn-sec.en-curso { border-color: var(--accent-amber); color: #fde68a; background: rgba(245, 158, 11, 0.14); }
-    .btn-sec.toca-aqui { border-color: var(--accent-green); background: var(--accent-green); color: #02130c; font-weight: 900; box-shadow: 0 0 16px rgba(16, 185, 129, 0.45); }
 
     .latencia-box {
       background: #040914;
@@ -276,6 +264,8 @@
       text-transform: uppercase;
       cursor: pointer;
     }
+
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
     .footer-contact { text-align: center; font-size: 0.72rem; color: var(--text-muted); line-height: 1.4; }
     .footer-contact a { color: var(--accent-sky); text-decoration: none; font-weight: 700; }
@@ -437,7 +427,7 @@
   <script src="smk_env.js" onerror="window.__smkEnvMissing = true;"></script>
   <script>
     (function () {
-      const MODO_PRUEBA_RUT_QA = true;
+      const MODO_PRUEBA_RUT_QA = false;
       const SyncCore = window.SmkPsicoSync || null;
       const MAX_FOTOS_HDV = 3;
       const MAX_ARCHIVO_HDV_BYTES = 5 * 1024 * 1024;
@@ -507,12 +497,132 @@
 
       const sesionBaseEfectiva = sessionUrlParam || (usrGlobalCoincide ? usrGlobalPrevio.session : "") || `SESION_PSICO_${cleanRutUrl || "EVAL"}_${Date.now()}`;
 
-      function estaSesionCerradaPorInforme(rClean) {
-        const candidatosRut = [rClean, cleanRutUrl, usrGlobalCoincide ? limpiarRut(usrGlobalPrevio?.rut) : ""].filter(Boolean);
-        return candidatosRut.some((r) =>
-          localStorage.getItem(`smk_psicosensometrico_${r}_${sesionBaseEfectiva}_post_informe`) === "true" ||
-          localStorage.getItem(`smk_psicosensometrico_${r}_${sesionBaseEfectiva}_bloqueado`) === "true"
-        );
+      const logoImg = document.getElementById("logoSensometrikaImg");
+      const candidatosLogo = ["sensometrika.jpg", "../sensometrika.jpg", "modulos/sensometrika.jpg", "../../sensometrika.jpg"];
+      let idxLogo = 0;
+      logoImg.addEventListener("error", () => { idxLogo++; if (idxLogo < candidatosLogo.length) logoImg.src = candidatosLogo[idxLogo]; else logoImg.style.display = "none"; });
+
+      const videoEl = document.getElementById("videoCam");
+      let streamCam = null;
+      const detenerCamara = () => { streamCam?.getTracks?.().forEach((t) => { try { t.stop(); } catch (_e) {} }); streamCam = null; };
+
+      function leerEstadoCierreLocal(rClean, sid) {
+        const ruts = Array.from(new Set([rClean, cleanRutUrl, limpiarRut(usrGlobalPrevio?.rut)].filter(Boolean)));
+        const sids = Array.from(new Set([sid, sessionUrlParam, sesionBaseEfectiva].filter(Boolean)));
+        for (const r of ruts) {
+          for (const s of sids) {
+            const claves = [
+              `smk_psico_${s}_cerrada`,
+              `smk_psico_${r}_${s}_cerrada`,
+              `smk_psicosensometrico_${r}_${s}_cerrada`,
+              `smk_psicosensometrico_${r}_${s}_post_informe`,
+              `smk_psicosensometrico_${r}_${s}_sesion_cerrada`,
+              `smk_psicosensometrico_${r}_${s}_bloqueado`
+            ];
+            if (claves.some((k) => localStorage.getItem(k) === "true")) return true;
+          }
+        }
+        return false;
+      }
+
+      async function esperarClienteSupabase(maxIntentos = 8) {
+        for (let i = 0; i < maxIntentos; i++) {
+          if (window.SmkSupabaseTelemetry?.client) return window.SmkSupabaseTelemetry.client;
+          if (window.supabaseClient) return window.supabaseClient;
+          if (window.supabase?.createClient) {
+            return window.supabase.createClient(
+              window.SUPABASE_URL || "https://kytuewhkhshrjddzoknv.supabase.co",
+              window.SUPABASE_ANON_KEY || "sb_publishable_ou-yRIieMQOGoWJ4YZIYtg_-Lusc711"
+            );
+          }
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        return null;
+      }
+
+      async function consultarCierreRemotoSupabase(rClean, sid, tok) {
+        try {
+          const sb = await esperarClienteSupabase(5);
+          if (!sb || (!sid && !tok && !rClean)) return false;
+
+          const { data, error } = await sb
+            .from("evaluaciones_pro_b2b")
+            .select("module_code,metrics,evaluated_rut")
+            .order("id", { ascending: false })
+            .limit(100);
+
+          if (error || !Array.isArray(data)) return false;
+
+          return data.some((f) => {
+            const mod = String(f.module_code || "").toUpperCase();
+            const m = f.metrics || {};
+            const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
+            const rTok = String(m.token_trabajador || m.token || "").trim();
+            const rRut = limpiarRut(f.evaluated_rut || m.trabajador_rut || "");
+
+            const coincide =
+              (sid && rSes && rSes === sid) ||
+              (tok && rTok && rTok === tok) ||
+              (rClean && rRut === rClean && m.sesion_cerrada === true);
+            if (!coincide) return false;
+
+            return (
+              m.sesion_cerrada === true ||
+              m.informe_generado === true ||
+              mod === "PSICO_SESION_CERRADA" ||
+              /INFORME_PERICIAL_CONSOLIDADO|INFORME_PSICO|ENCARGADO|INFORME_PERICIAL/.test(mod)
+            );
+          });
+        } catch (_e) {
+          return false;
+        }
+      }
+
+      let pantallaBloqueada = false;
+      function bloquearPantallaPorSesionCerrada(rClean, sid, tok) {
+        if (pantallaBloqueada) return;
+        pantallaBloqueada = true;
+        detenerCamara();
+
+        const qsInforme = new URLSearchParams({
+          env: "psicosensometrico",
+          mode: "b2b",
+          rama: "psico_sensometrico",
+          session: sid || "",
+          token: tok || "",
+          rut: formatearRutChileno(rClean) || "",
+          empresa: obtenerParamSeguro("empresa") || usrGlobalPrevio?.empresa || "",
+          rutEmpresa: rutEmpresaParam || "",
+          codigoCompra: codigoCompraParam || "",
+          cerrada: "1",
+          postInforme: "1"
+        });
+        const qsValidar = new URLSearchParams({
+          session: sid || "",
+          rut: formatearRutChileno(rClean) || ""
+        });
+
+        document.querySelector(".app-shell").innerHTML = `
+          <header class="brand-header">
+            <img src="sensometrika.jpg" alt="SENSOMETRIKA" class="brand-logo-img">
+            <span class="brand-sub">Evaluación Cerrada · Bloqueo de Re-ejecución</span>
+          </header>
+          <section class="card" style="border-color:#10b981;gap:14px;">
+            <div class="section-title" style="color:#34d399;">🔒 Sesión Ya Ejecutada y Cerrada</div>
+            <p style="font-size:0.84rem;color:#cbd5e1;line-height:1.5;">
+              Esta evaluación ya cuenta con cierre o informe registrado. Por integridad pericial, no es posible volver a rendirla ni sobrescribirla.
+            </p>
+            <div class="btn-row">
+              <a href="informe.html?${qsInforme.toString()}" class="btn-primary" style="text-decoration:none;display:flex;align-items:center;justify-content:center;">📄 Ver Informe</a>
+              <a href="validar_psico.html?${qsValidar.toString()}" class="btn-sec" style="text-decoration:none;display:flex;align-items:center;justify-content:center;">✓ Validar Folio</a>
+            </div>
+          </section>
+        `;
+      }
+
+      if (leerEstadoCierreLocal(cleanRutUrl, sesionBaseEfectiva)) {
+        bloquearPantallaPorSesionCerrada(cleanRutUrl, sesionBaseEfectiva, tokenParam);
+        return;
       }
 
       const identidadSesionActual = (() => {
@@ -524,8 +634,7 @@
         return (usrGlobalCoincide && usrGlobalPrevio.session === sesionBaseEfectiva) ? usrGlobalPrevio : null;
       })();
 
-      const sesionBloqueada = estaSesionCerradaPorInforme(cleanRutUrl);
-      const esReingresoEnCurso = Boolean(identidadSesionActual && !sesionBloqueada);
+      const esReingresoEnCurso = Boolean(identidadSesionActual);
       const rutReferenciaSesion = cleanRutUrl || limpiarRut(identidadSesionActual?.rut) || "SINRUT";
       const planScopeActual = sanitizarParteClave([obtenerParamSeguro("mode"), obtenerParamSeguro("plan"), obtenerParamSeguro("orden"), obtenerParamSeguro("blocks"), obtenerParamSeguro("max_mod")].filter(Boolean).join("_") || "DEFAULT");
       const runScopeActual = `${rutReferenciaSesion}_${planScopeActual}_${sanitizarParteClave(sesionBaseEfectiva)}`;
@@ -558,7 +667,7 @@
           perfilCargo: perfilReg, empresa: empresaReg, session: sesionReg, latenciaMs: String(latReg),
           hdv_req: requiereHdv ? "1" : "0", hdv_pendiente: hdvPendienteFlag ? "1" : "0"
         });
-        if (estaSesionCerradaPorInforme(cleanRegRut)) qs.set("postInforme", "1");
+        if (leerEstadoCierreLocal(cleanRegRut, sesionReg)) qs.set("postInforme", "1");
         if (requiereHdv) {
           qs.set("hdv_estado", hdvPendienteFlag ? "PENDIENTE_CARGA" : (hdvActual?.estado || "SIN_ANOTACIONES"));
           if (hdvActual?.archivoNombre || hdvArchivoUrl) qs.set("hdv_archivo", hdvActual?.archivoNombre || hdvArchivoUrl);
@@ -571,16 +680,6 @@
         if (cuposParam) qs.set("cupos", cuposParam);
         return `menu_b2b.html?${qs.toString()}`;
       }
-
-      if (sesionBloqueada) {
-        window.location.replace(construirUrlMenuDesdeRegistro(identidadSesionActual || (usrGlobalCoincide ? usrGlobalPrevio : null)));
-        return;
-      }
-
-      const logoImg = document.getElementById("logoSensometrikaImg");
-      const candidatosLogo = ["sensometrika.jpg", "../sensometrika.jpg", "modulos/sensometrika.jpg", "../../sensometrika.jpg"];
-      let idxLogo = 0;
-      logoImg.addEventListener("error", () => { idxLogo++; if (idxLogo < candidatosLogo.length) logoImg.src = candidatosLogo[idxLogo]; else logoImg.style.display = "none"; });
 
       const inpNombre = document.getElementById("inpNombre");
       const inpRut = document.getElementById("inpRut");
@@ -695,21 +794,20 @@
         if (latPrevia > 0) { latenciaEquipoMs = latPrevia; lblLatenciaValor.textContent = `Latencia medida: ${latPrevia} ms`; boxLatencia.classList.add("bloqueado"); }
       }
 
-      const videoEl = document.getElementById("videoCam");
       const canvasFoto = document.getElementById("canvasFoto");
       const lblEstadoBiometria = document.getElementById("lblEstadoBiometria");
-      let streamCam = null, fotoCapturadaEnPaso = null;
+      let fotoCapturadaEnPaso = null;
       if (esReingresoEnCurso) { document.getElementById("bannerReingreso").style.display = "block"; document.getElementById("secBiometria").classList.add("destacada-bio"); }
 
       (async () => {
         try {
-          if (navigator.mediaDevices?.getUserMedia) {
+          if (!pantallaBloqueada && navigator.mediaDevices?.getUserMedia) {
             streamCam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+            if (pantallaBloqueada) { detenerCamara(); return; }
             videoEl.srcObject = streamCam;
           }
         } catch (_e) {}
       })();
-      const detenerCamara = () => { streamCam?.getTracks?.().forEach((t) => { try { t.stop(); } catch (_e) {} }); streamCam = null; };
 
       document.getElementById("btnCapturarFoto").addEventListener("click", () => {
         if (!videoEl.videoWidth) return mostrarAvisoSimulador("Cámara no disponible.", "Cámara");
@@ -737,19 +835,29 @@
       window.addEventListener("touchend", () => { dibujando = false; });
       document.getElementById("btnLimpiarFirma").addEventListener("click", () => { ctxFirma.clearRect(0, 0, canvasFirma.width, canvasFirma.height); tieneFirma = false; });
 
-      document.getElementById("btnValidarContinuar").addEventListener("click", async () => {
+      const btnValidar = document.getElementById("btnValidarContinuar");
+      btnValidar.addEventListener("click", async () => {
         const nombre = inpNombre.value.trim();
         const rut = formatearRutChileno(inpRut.value) || inpRut.value.trim();
         const cargo = inpCargo.value.trim() || "Conductor Forestal";
         const empresa = inpEmpresa.value.trim() || "Empresa Mandante";
+        const cleanNuevoRut = limpiarRut(rut);
+        const sesionId = sesionBaseEfectiva;
+
+        if (leerEstadoCierreLocal(cleanNuevoRut, sesionId) || await consultarCierreRemotoSupabase(cleanNuevoRut, sesionId, tokenParam)) {
+          guardarStorageSeguro(`smk_psico_${sesionId}_cerrada`, "true");
+          guardarStorageSeguro(`smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionId}_sesion_cerrada`, "true");
+          bloquearPantallaPorSesionCerrada(cleanNuevoRut, sesionId, tokenParam);
+          return;
+        }
+
         if (!nombre || !rut) return mostrarAvisoSimulador("Ingresa Nombre y RUT.", "Datos Incompletos");
         if (!esRutValido(rut)) return mostrarAvisoSimulador("RUT inválido.", "RUT Inválido");
         if (!fotoCapturadaEnPaso) return mostrarAvisoSimulador("Captura biométrica requerida.", "Biometría");
         if (!chkConsentimiento.checked) return mostrarAvisoSimulador("Acepta los términos.", "Consentimiento");
         if (!latenciaEquipoMs) return mostrarAvisoSimulador("Mide la latencia del equipo (5 toques).", "Latencia");
 
-        const cleanNuevoRut = limpiarRut(rut);
-        const sesionId = sesionBaseEfectiva;
+        btnValidar.disabled = true;
         const baseClaveSesion = `smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionId}`;
         const runScopeFinal = `${cleanNuevoRut || "SINRUT"}_${planScopeActual}_${sanitizarParteClave(sesionId)}`;
         const firmaUrl = tieneFirma ? canvasFirma.toDataURL("image/png") : (localStorage.getItem(`sensometrika_firma_${cleanNuevoRut}_${sesionId}`) || "");
@@ -819,21 +927,12 @@
                 module_code: esReingresoEnCurso ? "REINGRESO_BIOMETRICO_PSICO" : "VERIFICACION_IDENTIDAD_PSICO",
                 modality_code: `PERFIL_${String(perfilCargoParam || "CONDUCTOR").toUpperCase()}`,
                 metrics: {
-                  cargo,
-                  perfil_cargo: perfilCargoParam,
-                  rut_empresa: rutEmpresaParam || null,
-                  codigo_compra: codigoCompraParam || null,
-                  token_trabajador: tokenParam || null,
-                  session_trabajador: sesionId,
-                  session_id: sesionId,
-                  run_scope: runScopeFinal,
-                  es_reingreso: esReingresoEnCurso,
-                  latencia_equipo_ms: latenciaEquipoMs,
-                  requiere_hdv: requiereHdv,
-                  hdv_pendiente: hdvPendiente,
-                  tiene_foto: true,
-                  tiene_firma: Boolean(firmaUrl),
-                  consentimiento: true
+                  cargo, perfil_cargo: perfilCargoParam, rut_empresa: rutEmpresaParam || null,
+                  codigo_compra: codigoCompraParam || null, token_trabajador: tokenParam || null,
+                  session_trabajador: sesionId, session_id: sesionId, run_scope: runScopeFinal,
+                  es_reingreso: esReingresoEnCurso, latencia_equipo_ms: latenciaEquipoMs,
+                  requiere_hdv: requiereHdv, hdv_pendiente: hdvPendiente,
+                  tiene_foto: true, tiene_firma: Boolean(firmaUrl), consentimiento: true
                 },
                 integrity_hash: "SHA256_VERIF_IDENTIDAD_PSICO_OK",
                 is_valid_test: true
@@ -844,6 +943,15 @@
         } finally {
           detenerCamara();
           window.location.href = construirUrlMenuDesdeRegistro(payloadIdentidad);
+        }
+      });
+
+      // Comprobación remota asíncrona al entrar (sin bloquear el render inicial)
+      consultarCierreRemotoSupabase(cleanRutUrl, sesionBaseEfectiva, tokenParam).then((cerradaRemota) => {
+        if (cerradaRemota) {
+          guardarStorageSeguro(`smk_psico_${sesionBaseEfectiva}_cerrada`, "true");
+          guardarStorageSeguro(`smk_psicosensometrico_${cleanRutUrl || "SINRUT"}_${sesionBaseEfectiva}_sesion_cerrada`, "true");
+          bloquearPantallaPorSesionCerrada(cleanRutUrl, sesionBaseEfectiva, tokenParam);
         }
       });
     })();
