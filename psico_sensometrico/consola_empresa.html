@@ -274,7 +274,6 @@
     .btn-mini:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-mini.informe { background: rgba(16, 185, 129, 0.18); border-color: var(--accent-green); color: #6ee7b7; font-weight: 800; }
     .btn-mini.qr { background: rgba(56, 189, 248, 0.14); border-color: var(--accent-sky); color: var(--accent-sky); font-weight: 800; }
-    .btn-mini.cerrada { opacity: 0.55; cursor: not-allowed; border-color: #334155; color: #94a3b8; }
 
     .actions-cell { display: flex; gap: 4px; flex-wrap: wrap; }
 
@@ -447,24 +446,9 @@
       const REMITENTE_OFICIAL = "Sensometrika <notificaciones@sensometrika.com>";
       const STORAGE_EMPRESA_PSICO = "smk_psico_consola_empresa";
       const STORAGE_NOMINA_PSICO = "smk_psico_nomina_enlaces_v1";
-      const STORAGE_KEY_CUPOS = "smk_psico_cupos_seleccionados";
       const TIMEOUT_CORREO_MS = 10000;
       const MAX_CUPOS_LOTE_SEGURO = 1000000;
       const SyncCore = window.SmkPsicoSync || null;
-
-      const CATALOGO_CARGOS_PSICO = {
-        conductor_bus_interurbano: "Conductor Bus Interurbano",
-        conductor_brigada_forestal: "Conductor Brigada Forestal",
-        conductor_vehiculo_liviano: "Conductor Vehículo Liviano",
-        conductor_camion_forestal_minero: "Conductor Camión Forestal / Minero",
-        conductor_transporte_personal: "Conductor Transporte de Personal",
-        operador_maquinaria: "Operador de Maquinaria",
-        supervisor_faena: "Supervisor / Jefe de Faena",
-        brigadista_forestal: "Brigadista Forestal",
-        operador_planta: "Operador de Planta",
-        tecnico_precision: "Técnico / Precisión",
-        jefatura_prevencion_despacho: "Jefatura / Prevención / Despacho"
-      };
 
       const CLAVES_APTITUD = ["pctAptitudFinal", "aptitudPct", "aptitud_pct", "pct_aptitud", "pctAptitud", "indice_aptitud_evaluacion", "indiceAptitudEvaluacion", "indice_aptitud", "indiceAptitud", "indice_integrado", "indiceIntegrado", "aptitud_final", "aptitudFinal", "score_aptitud", "aptitud"];
       const CLAVES_RIESGO = ["pct_riesgo_evaluacion", "riesgoPct", "riesgo_pct", "pctRiesgoEvaluacion", "pct_riesgo", "pctRiesgo", "riesgo_total", "riesgoTotal", "riesgo_global", "riesgoGlobal", "score_riesgo", "riesgo"];
@@ -557,13 +541,6 @@
         return normalizarCodigoCompra(fallback, "");
       }
 
-      function normalizarClaveLotePsico(codigoRaw, rutEmpRaw) {
-        const cod = normalizarCodigoCompra(codigoRaw, "");
-        if (cod && !["COMPRA_PSICO", "COMPRA_PSICO_ACTIVA"].includes(cod)) return `COD:${cod}`;
-        const rut = limpiarRut(rutEmpRaw);
-        return rut ? `RUT_DEFAULT:${rut}` : (cod ? `COD:${cod}` : "");
-      }
-
       function normalizarClaveSesion(sId, cRut) {
         const raw = String(sId || "").trim();
         if (!raw) return "";
@@ -590,20 +567,6 @@
         return !n || ["perfil psicosensométrico", "perfil psicosensometrico", "perfil_psicosensometrico"].includes(n);
       }
 
-      function leerCuposSeleccionadosLocales() {
-        const guardado = parseSafe(localStorage.getItem(STORAGE_KEY_CUPOS), null);
-        const mapa = guardado && typeof guardado.cantidades === "object" ? guardado.cantidades : guardado;
-        if (!mapa || typeof mapa !== "object" || Array.isArray(mapa)) return [];
-        return Object.entries(mapa)
-          .map(([id, cant]) => {
-            const n = sanearCuposLote(cant);
-            if (!n) return null;
-            const cargo = CATALOGO_CARGOS_PSICO[id] || String(id || "").replace(/_/g, " ");
-            return { id, cargo, comprados: n };
-          })
-          .filter(Boolean);
-      }
-
       function parsearCargosDesdeTexto(rawStr) {
         const s = String(rawStr || "").trim();
         if (!s) return [];
@@ -623,14 +586,13 @@
         if (Array.isArray(rawCargos)) arr = rawCargos;
         else if (typeof rawCargos === "string") return parsearCargosDesdeTexto(rawCargos);
         else if (rawCargos && typeof rawCargos === "object") {
-          arr = Object.entries(rawCargos).map(([k, v]) => (v && typeof v === "object") ? Object.assign({ cargo: v.cargo || v.nombre || v.id || CATALOGO_CARGOS_PSICO[k] || k }, v) : { id: k, cargo: CATALOGO_CARGOS_PSICO[k] || k, comprados: v });
+          arr = Object.entries(rawCargos).map(([k, v]) => (v && typeof v === "object") ? Object.assign({ cargo: v.cargo || v.nombre || k }, v) : { cargo: k, comprados: v });
         }
         const limpios = arr.map((c) => {
           if (!c || typeof c !== "object") return null;
           const cant = sanearCuposLote(c.comprados ?? c.cantidad ?? c.asignados ?? c.cupos ?? c.cupo ?? c.total ?? 0);
-          const idKey = String(c.id || "").trim();
-          const nombreCargo = String(c.cargo || c.nombre || c.perfil || c.titulo || CATALOGO_CARGOS_PSICO[idKey] || idKey || "").trim();
-          return (!cant || !nombreCargo) ? null : { id: idKey || nombreCargo.toLowerCase().replace(/[^a-z0-9]+/g, "_"), cargo: nombreCargo, comprados: cant };
+          const nombreCargo = String(c.cargo || c.nombre || c.perfil || c.titulo || c.id || "").trim();
+          return (!cant || !nombreCargo) ? null : { id: c.id || nombreCargo.toLowerCase().replace(/[^a-z0-9]+/g, "_"), cargo: nombreCargo, comprados: cant };
         }).filter(Boolean);
         if (limpios.length > 0) return limpios;
         const total = sanearCuposLote(cuposFallback);
@@ -639,7 +601,7 @@
 
       function extraerCargosDeObjeto(obj, cuposFallback) {
         if (!obj || typeof obj !== "object") return [];
-        for (const c of [obj.cargos, obj.comprados, obj.cargos_comprados, obj.cargosComprados, obj.cargosConsola, obj.distribucionCargos, obj.distribucion, obj.detalleCargos, obj.seleccionCargos, obj.perfilCargos, obj.items, obj.cantidades]) {
+        for (const c of [obj.cargos, obj.comprados, obj.cargos_comprados, obj.cargosComprados, obj.cargosConsola, obj.distribucionCargos, obj.distribucion, obj.detalleCargos, obj.seleccionCargos, obj.perfilCargos, obj.items]) {
           const parsed = normalizarCargosLista(c, 0);
           if (parsed.length > 0) return parsed;
         }
@@ -803,38 +765,24 @@
         const sidUrl = obtenerParamSeguro("session");
         const guardada = (sidUrl ? parseSafe(localStorage.getItem(`${STORAGE_EMPRESA_PSICO}_${sidUrl}`), null) : null) || parseSafe(localStorage.getItem(STORAGE_EMPRESA_PSICO), null);
         const ordenPend = parseSafe(localStorage.getItem("smk_psico_orden_pendiente"), null);
-        const bolsaCargos = parseSafe(localStorage.getItem("smk_psico_bolsa_cargos"), null);
         const ultimaCompra = parseSafe(localStorage.getItem("smk_psico_ultima_compra"), null);
         const distStorage = parseSafe(localStorage.getItem("smk_psico_distribucion_cargos"), null);
-        const cuposSeleccionados = leerCuposSeleccionadosLocales();
         const empBase = parseSafe(localStorage.getItem("sensometrika_datos_empresa"), {});
         const sesionApr = parseSafe(sessionStorage.getItem("smk_apr_sesion_verificada"), {});
         const comprasSesion = Array.isArray(sesionApr?.compras) ? sesionApr.compras : [];
 
-        const fuentePrincipal = guardada || ordenPend || bolsaCargos || ultimaCompra || empBase || {};
+        const fuentePrincipal = guardada || ordenPend || ultimaCompra || empBase || {};
         const empresa = obtenerParamSeguro("empresa") || fuentePrincipal.empresa || fuentePrincipal.razonSocial || sesionApr?.actor?.empresa || empBase?.tributacion?.razonSocial || "SENSOMETRIKA";
         const rutEmpresa = obtenerParamSeguro("rutEmpresa") || obtenerParamSeguro("rut") || sesionApr?.rutNorm || fuentePrincipal.rutEmpresa || empBase?.tributacion?.rut || "";
         const correoApr = obtenerParamSeguro("correo_apr") || obtenerParamSeguro("correo") || sesionApr?.actor?.email || fuentePrincipal.correoApr || fuentePrincipal.correoDte || fuentePrincipal.correo || "contacto@sensometrika.com";
 
         const cargosUrl = parsearCargosDesdeTexto(obtenerParamSeguro("cargos") || obtenerParamSeguro("distribucion"));
-        const cargosCandidatosLocales = [
-          cargosUrl,
-          extraerCargosDeObjeto(ordenPend, 0),
-          extraerCargosDeObjeto(bolsaCargos, 0),
-          extraerCargosDeObjeto(ultimaCompra, 0),
-          normalizarCargosLista(distStorage, 0),
-          extraerCargosDeObjeto(guardada, 0),
-          cuposSeleccionados
-        ].find((arr) => Array.isArray(arr) && arr.length > 0 && !arr.every((c) => esCargoGenericoPlaceholder(c.cargo))) || extraerCargosDeObjeto(guardada, 0);
+        const cargosCandidatosLocales = [cargosUrl, extraerCargosDeObjeto(ordenPend, 0), extraerCargosDeObjeto(ultimaCompra, 0), normalizarCargosLista(distStorage, 0), extraerCargosDeObjeto(guardada, 0)]
+          .find((arr) => Array.isArray(arr) && arr.length > 0 && !arr.every((c) => esCargoGenericoPlaceholder(c.cargo))) || extraerCargosDeObjeto(guardada, 0);
 
         const lotesMap = new Map();
         function registrarLote(l, rutDef, empDef) {
           if (!l || typeof l !== "object") return;
-          const rutEmp = limpiarRut(l.rutEmpresa || rutDef);
-          const cod = extraerCodigoCompra(l, "COMPRA_PSICO_ACTIVA");
-          const clave = normalizarClaveLotePsico(cod, rutEmp);
-          if (!clave) return;
-
           const cuposLote = sanearCuposLote(l.cupos ?? l.cuposTotal ?? l.cantidad ?? 0);
           let cargosLote = extraerCargosDeObjeto(l, cuposLote);
           const esGenerico = cargosLote.every((c) => esCargoGenericoPlaceholder(c.cargo));
@@ -843,11 +791,11 @@
             if (!cuposLote || sumaCand === cuposLote) cargosLote = cargosCandidatosLocales.slice();
           }
           const totalFinal = Math.max(cuposLote, cargosLote.reduce((acc, c) => acc + sanearCuposLote(c.comprados), 0));
-          if (totalFinal <= 0) return;
-
-          const prev = lotesMap.get(clave);
+          const cod = extraerCodigoCompra(l, "COMPRA_PSICO");
+          if (totalFinal <= 0 || !cod) return;
+          const prev = lotesMap.get(cod);
           if (!prev) {
-            lotesMap.set(clave, { codigoCompra: cod, rutEmpresa: rutEmp, razonSocial: l.razonSocial || l.empresa || empDef, cupos: totalFinal, cargos: cargosLote, fecha: l.fecha || new Date().toISOString() });
+            lotesMap.set(cod, { codigoCompra: cod, rutEmpresa: limpiarRut(l.rutEmpresa || rutDef), razonSocial: l.razonSocial || l.empresa || empDef, cupos: totalFinal, cargos: cargosLote, fecha: l.fecha || new Date().toISOString() });
           } else {
             prev.cupos = Math.max(prev.cupos, totalFinal);
             if (prev.cargos.every((c) => esCargoGenericoPlaceholder(c.cargo)) && !esGenerico && cargosLote.length > 0) prev.cargos = cargosLote;
@@ -862,7 +810,7 @@
         const cuposUrl = sanearCuposLote(obtenerParamSeguro("cupos") || obtenerParamSeguro("totalEvaluaciones") || obtenerParamSeguro("cantidad") || obtenerParamSeguro("bolsa"));
         const codigoCompraUrl = normalizarCodigoCompra(obtenerParamSeguro("codigoCompra") || obtenerParamSeguro("compraId") || obtenerParamSeguro("ordenId") || obtenerParamSeguro("orden") || obtenerParamSeguro("token"));
 
-        if (cuposUrl > 0 && comprasSesion.length === 0) {
+        if (cuposUrl > 0) {
           const codUrl = codigoCompraUrl || extraerCodigoCompra(fuentePrincipal, `COMPRA_PSICO_${cuposUrl}`);
           const cargoUrl = obtenerParamSeguro("cargo");
           const cargosUrlFinal = cargoUrl ? [{ id: cargoUrl.toLowerCase().replace(/[^a-z0-9]+/g, "_"), cargo: cargoUrl, comprados: cuposUrl }] : (cargosUrl.length > 0 ? cargosUrl : cargosCandidatosLocales);
@@ -879,7 +827,7 @@
         const cargosConsolidados = [];
         lotes.forEach((l) => (l.cargos || []).forEach((c) => {
           const ex = cargosConsolidados.find((x) => x.cargo.toLowerCase() === c.cargo.toLowerCase());
-          if (ex) ex.comprados = Math.max(ex.comprados, sanearCuposLote(c.comprados));
+          if (ex) ex.comprados += sanearCuposLote(c.comprados);
           else cargosConsolidados.push({ id: c.id || c.cargo.toLowerCase().replace(/[^a-z0-9]+/g, "_"), cargo: c.cargo, comprados: sanearCuposLote(c.comprados) });
         }));
         if (cargosConsolidados.length === 1 && esCargoGenericoPlaceholder(cargosConsolidados[0].cargo) && cuposTotal > 0) cargosConsolidados[0].comprados = cuposTotal;
@@ -949,112 +897,59 @@
       function hidratarBolsaRemotaPsico(filas) {
         if (!Array.isArray(filas) || filas.length === 0) return;
         const lotesMap = new Map();
+        (empresaDataPsico.comprasLotes || []).forEach((l) => {
+          const codNorm = normalizarCodigoCompra(l?.codigoCompra);
+          const cuposSaneados = sanearCuposLote(l?.cupos);
+          if (codNorm && cuposSaneados > 0) lotesMap.set(codNorm, { codigoCompra: codNorm, rutEmpresa: limpiarRut(l.rutEmpresa || rutEmpresaLimpio), razonSocial: l.razonSocial || empresaDataPsico.empresa, cupos: cuposSaneados, cargos: Array.isArray(l.cargos) ? l.cargos.slice() : [], fecha: l.fecha || new Date().toISOString() });
+        });
 
-        function upsertLote(candidato, esRemoto) {
-          if (!candidato || typeof candidato !== "object") return;
-          const rutEmp = limpiarRut(candidato.rutEmpresa || candidato.rut_empresa || rutEmpresaLimpio);
-          if (rutEmpresaLimpio && rutEmp && rutEmp !== rutEmpresaLimpio) return;
-
-          const codActual = normalizarCodigoCompra(candidato.codigoCompra || candidato.codigo_compra || candidato.codigo, "");
-          const clave = normalizarClaveLotePsico(codActual, rutEmp);
-          if (!clave) return;
-
-          const cuposCand = sanearCuposLote(candidato.cupos ?? candidato.cupos_totales ?? candidato.cuposTotal ?? 0);
-          const cargosCand = extraerCargosDeObjeto(candidato, cuposCand);
-          const sumaCargos = cargosCand.reduce((acc, c) => acc + sanearCuposLote(c.comprados), 0);
-          const totalCand = cuposCand > 0 ? cuposCand : sumaCargos;
-          if (totalCand <= 0) return;
-
-          const esGenerico = cargosCand.length === 0 || cargosCand.every((c) => esCargoGenericoPlaceholder(c.cargo));
-          const tsCand = Date.parse(candidato.fecha || candidato.created_at || "") || 0;
-
-          const prev = lotesMap.get(clave);
-          if (!prev) {
-            lotesMap.set(clave, {
-              codigoCompra: codActual || "COMPRA_PSICO_ACTIVA",
-              rutEmpresa: rutEmp,
-              razonSocial: candidato.razonSocial || candidato.empresa || empresaDataPsico.empresa,
-              cupos: totalCand,
-              cargos: cargosCand,
-              fecha: candidato.fecha || candidato.created_at || new Date().toISOString(),
-              _ts: tsCand, _remoto: esRemoto, _generico: esGenerico
-            });
-            return;
-          }
-          const deberiaReemplazar = (esRemoto && !prev._remoto) || (esRemoto === prev._remoto && tsCand >= prev._ts);
-          if (deberiaReemplazar) {
-            prev.cupos = totalCand;
-            prev.fecha = candidato.fecha || candidato.created_at || prev.fecha;
-            prev._ts = tsCand;
-            prev._remoto = esRemoto;
-          }
-          if (prev._generico && !esGenerico && cargosCand.length > 0) {
-            prev.cargos = cargosCand;
-            prev._generico = false;
-          }
-        }
-
-        const eventosConsola = filas
-          .filter((f) => f && filaPerteneceAEmpresaActualPsico(f) && String(f.module_code || "").toUpperCase() === "PSICO_CONSOLA_EMPRESA_ABIERTA")
-          .sort((a, b) => (Date.parse(a.created_at || 0) || 0) - (Date.parse(b.created_at || 0) || 0));
-
-        eventosConsola.forEach((f) => {
+        let huboCambio = false;
+        filas.forEach((f) => {
+          if (!f || !filaPerteneceAEmpresaActualPsico(f) || String(f.module_code || "").toUpperCase() !== "PSICO_CONSOLA_EMPRESA_ABIERTA") return;
           const m = f.metrics || {};
           if (!rutEmpresaLimpio && (m.rut_empresa || m.rutEmpresa)) {
             rutEmpresaLimpio = limpiarRut(m.rut_empresa || m.rutEmpresa);
             empresaDataPsico.rutEmpresa = formatearRutChileno(rutEmpresaLimpio) || rutEmpresaLimpio;
+            huboCambio = true;
           }
           if (f.company_id && String(empresaDataPsico.empresa || "").toUpperCase() === "SENSOMETRIKA" && String(f.company_id).toUpperCase() !== "SENSOMETRIKA") {
             empresaDataPsico.empresa = String(f.company_id).trim();
             empresaDataPsico.razonSocial = empresaDataPsico.empresa;
+            huboCambio = true;
           }
-          const lotesMetrics = Array.isArray(m.compras_lotes) ? m.compras_lotes : [];
-          if (lotesMetrics.length > 0) {
-            lotesMetrics.forEach((l) => upsertLote(Object.assign({}, l, { created_at: f.created_at, rutEmpresa: m.rut_empresa || l.rutEmpresa }), true));
-          } else {
-            upsertLote({
-              codigoCompra: extraerCodigoCompra(m, empresaDataPsico.codigo || "COMPRA_PSICO_ACTIVA"),
-              rutEmpresa: m.rut_empresa || m.rutEmpresa || rutEmpresaLimpio,
-              empresa: f.company_id || m.empresa || empresaDataPsico.empresa,
-              cupos: m.cupos_totales ?? m.cuposTotal ?? m.cupos ?? 0,
-              cargos: m.cargos_comprados || m.cargos || [],
-              created_at: f.created_at
-            }, true);
+          const cuposRemotos = sanearCuposLote(m.cupos_totales ?? m.cuposTotal ?? m.cupos ?? 0);
+          const cargosRemotos = extraerCargosDeObjeto(m, cuposRemotos);
+          const codRemoto = extraerCodigoCompra(m, empresaDataPsico.codigo || "COMPRA_PSICO_ACTIVA");
+          if (codRemoto && (cuposRemotos > 0 || cargosRemotos.length > 0)) {
+            const totalLote = Math.max(cuposRemotos, cargosRemotos.reduce((acc, c) => acc + sanearCuposLote(c.comprados), 0));
+            if (totalLote <= 0) return;
+            const prev = lotesMap.get(codRemoto);
+            if (!prev) {
+              lotesMap.set(codRemoto, { codigoCompra: codRemoto, rutEmpresa: rutEmpresaLimpio, razonSocial: empresaDataPsico.empresa, cupos: totalLote, cargos: cargosRemotos, fecha: f.created_at || new Date().toISOString() });
+              huboCambio = true;
+            } else {
+              const prevGen = !prev.cargos.length || prev.cargos.every((c) => esCargoGenericoPlaceholder(c.cargo));
+              const nuevoEsp = cargosRemotos.length > 0 && !cargosRemotos.every((c) => esCargoGenericoPlaceholder(c.cargo));
+              if (prevGen && nuevoEsp) { prev.cargos = cargosRemotos; huboCambio = true; }
+            }
           }
         });
 
-        (empresaDataPsico.comprasLotes || []).forEach((l) => upsertLote(l, false));
-
-        const rutsConCodigoReal = new Set(Array.from(lotesMap.entries()).filter(([k, v]) => k.startsWith("COD:") && v.rutEmpresa).map(([, v]) => v.rutEmpresa));
-        Array.from(lotesMap.entries()).forEach(([k, v]) => {
-          if (k.startsWith("RUT_DEFAULT:") && rutsConCodigoReal.has(v.rutEmpresa)) lotesMap.delete(k);
-        });
-
-        const lotesActualizados = Array.from(lotesMap.values()).map(({ _ts, _remoto, _generico, ...limpio }) => limpio);
-        if (lotesActualizados.length === 0) return;
-
-        empresaDataPsico.comprasLotes = lotesActualizados;
-        empresaDataPsico.cuposTotal = lotesActualizados.reduce((acc, l) => acc + sanearCuposLote(l.cupos), 0);
-
-        const cargosMap = new Map();
-        lotesActualizados.forEach((l) => (l.cargos || []).forEach((c) => {
-          const key = String(c.cargo || "").trim().toLowerCase();
-          if (!key) return;
-          const cant = sanearCuposLote(c.comprados);
-          const prev = cargosMap.get(key);
-          if (!prev) cargosMap.set(key, { id: c.id || key.replace(/[^a-z0-9]+/g, "_"), cargo: c.cargo, comprados: cant });
-          else prev.comprados = Math.max(prev.comprados, cant);
-        }));
-        if (cargosMap.size > 0) {
-          const consolidados = Array.from(cargosMap.values());
-          empresaDataPsico.comprados = consolidados;
-          empresaDataPsico.cargos = consolidados;
+        const lotesActualizados = Array.from(lotesMap.values());
+        if (lotesActualizados.length > 0) {
+          const totalLotes = lotesActualizados.reduce((acc, l) => acc + sanearCuposLote(l.cupos), 0);
+          if (totalLotes > 0 && (sanearCuposLote(empresaDataPsico.cuposTotal) === 0 || totalLotes !== sanearCuposLote(empresaDataPsico.cuposTotal))) {
+            empresaDataPsico.cuposTotal = totalLotes;
+            huboCambio = true;
+          }
+          empresaDataPsico.comprasLotes = lotesActualizados;
         }
-
-        try {
-          localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(empresaDataPsico));
-          if (empresaDataPsico.sessionId) localStorage.setItem(`${STORAGE_EMPRESA_PSICO}_${empresaDataPsico.sessionId}`, JSON.stringify(empresaDataPsico));
-        } catch (_e) {}
+        if (huboCambio) {
+          try {
+            localStorage.setItem(STORAGE_EMPRESA_PSICO, JSON.stringify(empresaDataPsico));
+            if (empresaDataPsico.sessionId) localStorage.setItem(`${STORAGE_EMPRESA_PSICO}_${empresaDataPsico.sessionId}`, JSON.stringify(empresaDataPsico));
+          } catch (_e) {}
+        }
       }
 
       function obtenerNominaEmpresaPsico() {
@@ -1246,10 +1141,7 @@
           });
         }
 
-        const remoto = telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)]
-          || telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm)]
-          || (cRut ? telemetriaRemotaPorClave[`RUT:${cRut}`] : null)
-          || null;
+        const remoto = telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)] || telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm)] || null;
         const folioReferencia = remoto?.folio || item.ultimoFolio;
         const infLocalRaw = buscarInformeLocalPorSesion(sId, folioReferencia, cRut);
         const infLocalCoincide = (infLocalRaw && ((folioReferencia && infLocalRaw.folio === folioReferencia) || (sId && sesionCoincide(infLocalRaw.sessionId || infLocalRaw.session, sId, cRut)))) ? infLocalRaw : null;
@@ -1312,7 +1204,6 @@
       function fusionarNominaRemotaConLocal(filasRemotas) {
         const compraDefault = empresaDataPsico.comprasLotes?.[0]?.codigoCompra || "";
         const mapaPorClave = new Map();
-        const rutsEmitidosRemotos = new Set();
         const baseLocal = Array.isArray(parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico)) ? parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico) : [];
 
         baseLocal.forEach((item) => {
@@ -1327,8 +1218,6 @@
           const m = f.metrics || {};
           const rutRaw = m.trabajador_rut || f.evaluated_rut || "";
           const cRut = limpiarRut(rutRaw);
-          if (cRut) rutsEmitidosRemotos.add(cRut);
-
           const token = String(m.token_trabajador || m.token || "").trim() || (cRut ? `SMK-PS-${cRut.slice(0, 6)}-${f.id || "REM"}` : `REM-${f.id}`);
           const sessionId = String(m.session_trabajador || m.sessionId || m.session_id || "").trim() || `SESION_PSICO_${cRut || "REM"}_${f.id || Date.now()}`;
           const key = claveDeduplicacionItem({ rut: rutRaw, sessionId, token });
@@ -1370,7 +1259,6 @@
           if (!sessionId && !cRut) return;
           const sesNorm = normalizarClaveSesion(sessionId || `RUT_${cRut}`, cRut);
           if (sesionesCubiertas.has(sesNorm)) return;
-          if (!sessionId && cRut && rutsEmitidosRemotos.has(cRut)) return;
           const esConsolidado = /INFORME_PERICIAL_CONSOLIDADO|INFORME_PSICO|ENCARGADO|INFORME_PERICIAL|PSICO_SESION_CERRADA/.test(modCode);
           if (!esConsolidado && !m.folio && !m.veredicto) return;
           sesionesCubiertas.add(sesNorm);
@@ -1399,103 +1287,20 @@
         guardarNominaPsico();
       }
 
-      async function consultarEventosEmpresaPsico(sb, { empresaFiltro, rutEmp }) {
-        const PAGE_SIZE = 1000;
-        const MAX_PAGES = 10;
-        const filasAcumuladas = [];
-        let ultimoId = null;
-
-        for (let pagina = 0; pagina < MAX_PAGES; pagina++) {
-          let query = sb
-            .from("evaluaciones_pro_b2b")
-            .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
-            .order("id", { ascending: false })
-            .limit(PAGE_SIZE);
-
-          if (rutEmp) {
-            query = query.eq("metrics->>rut_empresa", rutEmp);
-          } else if (empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA") {
-            query = query.eq("company_id", empresaFiltro);
-          }
-
-          if (ultimoId !== null) {
-            query = query.lt("id", ultimoId);
-          }
-
-          const { data, error } = await query;
-          if (error) {
-            return { data: filasAcumuladas.length ? filasAcumuladas : null, error };
-          }
-
-          const lote = Array.isArray(data) ? data : [];
-          filasAcumuladas.push(...lote);
-
-          if (lote.length < PAGE_SIZE) break;
-          ultimoId = lote[lote.length - 1].id;
-        }
-
-        return { data: filasAcumuladas, error: null };
-      }
-
-      function construirPayloadRemotoDesdeFilas(coinciden, itemFallback) {
-        const modulosDetectados = new Set(), modulosDetalle = [];
-        let dictamen = null, folio = null, indicePct = null, riesgoPct = null, coberturaPct = null, resumenEjecutivo = "";
-        let verificadoRemoto = false, alertaConsistencia = false, sesionCerrada = false, consolidadoEncontrado = false, metricsConsolidado = {};
-
-        coinciden.forEach((f) => {
-          const modCode = String(f.module_code || "").toUpperCase(), m = f.metrics || {};
-          if (f.is_valid_test === false || m.alerta_consistencia === true || m.inconsistenciaAlerta === true) alertaConsistencia = true;
-          if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true || m.informe_generado === true) sesionCerrada = true;
-          if (/VERIFIC|BIOMETR/.test(modCode)) verificadoRemoto = true;
-          if (Array.isArray(m.modulos_completados)) m.modulos_completados.forEach((idMod) => modulosDetectados.add(String(idMod)));
-          if (modCode.includes("REACT")) modulosDetectados.add("reactimetro");
-          if (/FACTORES|TEST|CARGO/.test(modCode)) modulosDetectados.add("test_factores");
-          if (modCode.includes("PALANCA")) modulosDetectados.add("palancas");
-          if (modCode.includes("PUNTEO")) modulosDetectados.add("punteo");
-          if (/VIGILANCIA|FATIGA/.test(modCode)) modulosDetectados.add("vigilancia");
-          if (/DUAL|COGNIT/.test(modCode)) modulosDetectados.add("carga_dual");
-          modulosDetalle.push({ module_code: modCode, created_at: f.created_at, metrics: m });
-
-          if (/INFORME_PERICIAL_CONSOLIDADO|INFORME_PSICO|ENCARGADO|INFORME_PERICIAL/.test(modCode)) {
-            modulosDetectados.add("informe"); sesionCerrada = true;
-            const triadaFila = resolverTriadaIndicadores([m]);
-            if (!consolidadoEncontrado || (triadaFila.coberturaPct !== null && coberturaPct === null)) {
-              dictamen = triadaFila.dictamen || dictamen; folio = triadaFila.folio || folio;
-              resumenEjecutivo = m.resumen_ejecutivo || resumenEjecutivo;
-              indicePct = triadaFila.aptitudPct ?? indicePct; riesgoPct = triadaFila.riesgoPct ?? riesgoPct; coberturaPct = triadaFila.coberturaPct ?? coberturaPct;
-              metricsConsolidado = Object.assign({}, metricsConsolidado, m);
-              consolidadoEncontrado = true;
-            } else {
-              metricsConsolidado = Object.assign({}, m, metricsConsolidado);
-            }
-          } else {
-            metricsConsolidado = Object.assign({}, metricsConsolidado, m);
-          }
-        });
-
-        const triadaFinal = resolverTriadaIndicadores([{ aptitudPct: indicePct, riesgoPct, coberturaPct, dictamen, folio }, metricsConsolidado]);
-        const payloadRemoto = {
-          modulosCount: modulosDetectados.size, modulosSet: modulosDetectados, modulosDetalle,
-          dictamen: triadaFinal.dictamen, folio: triadaFinal.folio, indicePct: triadaFinal.aptitudPct,
-          riesgoPct: triadaFinal.riesgoPct, coberturaPct: triadaFinal.coberturaPct, resumenEjecutivo,
-          verificadoRemoto, eventosCount: coinciden.length, alertaConsistencia, sesionCerrada, consolidadoEncontrado, metricsConsolidado
-        };
-        if (itemFallback && (consolidadoEncontrado || sesionCerrada)) espejarInformeRemotoEnLocal(itemFallback, payloadRemoto, metricsConsolidado);
-        return payloadRemoto;
-      }
-
       async function hidratarResultadosTiempoRealDesdeSupabasePsico() {
         const sb = await esperarClienteSupabase(6);
         if (!sb) { actualizarIndicadorLive("local", "● En Vivo · Modo Local"); return; }
         try {
           const empresaFiltro = String(empresaDataPsico.empresa || "").trim();
-          let resp = await consultarEventosEmpresaPsico(sb, { empresaFiltro, rutEmp: rutEmpresaLimpio });
-
-          if ((resp?.error || !Array.isArray(resp?.data) || resp.data.length === 0) && rutEmpresaLimpio && empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA") {
-            resp = await consultarEventosEmpresaPsico(sb, { empresaFiltro, rutEmp: "" });
+          const usarFiltroEmpresa = Boolean(empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA" && !rutEmpresaLimpio);
+          let query = sb.from("evaluaciones_pro_b2b").select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test").order("id", { ascending: false }).limit(1200);
+          if (usarFiltroEmpresa) query = query.eq("company_id", empresaFiltro);
+          let resp = await query;
+          let filas = resp?.data;
+          if (resp?.error && usarFiltroEmpresa) {
+            resp = await sb.from("evaluaciones_pro_b2b").select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test").order("id", { ascending: false }).limit(1200);
+            filas = resp?.data;
           }
-
-          const filas = resp?.data;
           if (resp?.error || !Array.isArray(filas)) { actualizarIndicadorLive("local", "● En Vivo · Modo Local"); return; }
           if (!canalRealtime) actualizarIndicadorLive("live", "● En Vivo · Multi-Terminal Conectado");
 
@@ -1503,47 +1308,67 @@
           fusionarNominaRemotaConLocal(filas);
 
           const mapa = {};
-          const filasEventos = filas.filter((f) => !["PSICO_ENLACE_TRABAJADOR_EMITIDO", "PSICO_CONSOLA_EMPRESA_ABIERTA"].includes(String(f?.module_code || "").toUpperCase()));
-
           obtenerNominaEmpresaPsico().forEach((item) => {
             const cRut = limpiarRut(item.rut), sId = String(item.sessionId || "").trim(), tok = String(item.token || "").trim();
             if (!cRut && !sId) return;
-
-            const coinciden = filasEventos.filter((f) => {
+            const coinciden = filas.filter((f) => {
+              const modCode = String(f.module_code || "").toUpperCase();
+              if (["PSICO_ENLACE_TRABAJADOR_EMITIDO", "PSICO_CONSOLA_EMPRESA_ABIERTA"].includes(modCode)) return false;
               const m = f.metrics || {};
               const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
               const rTok = String(m.token_trabajador || m.token || "").trim();
-              const rRut = limpiarRut(f.evaluated_rut || m.trabajador_rut || m.rut || "");
+              if (sId && rSes) return sesionCoincide(rSes, sId, cRut);
+              if (tok && rTok) return rTok === tok;
+              return !sId && !tok && !rSes && !rTok && cRut && limpiarRut(f.evaluated_rut) === cRut;
+            });
+            if (!coinciden.length) return;
 
-              if (sId && rSes && sesionCoincide(rSes, sId, cRut)) return true;
-              if (tok && rTok && rTok === tok) return true;
-              if (cRut && rRut && rRut === cRut) {
-                const rEmp = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
-                if (!rutEmpresaLimpio || !rEmp || rEmp === rutEmpresaLimpio) return true;
+            const modulosDetectados = new Set(), modulosDetalle = [];
+            let dictamen = null, folio = null, indicePct = null, riesgoPct = null, coberturaPct = null, resumenEjecutivo = "";
+            let verificadoRemoto = false, alertaConsistencia = false, sesionCerrada = false, consolidadoEncontrado = false, metricsConsolidado = {};
+
+            coinciden.forEach((f) => {
+              const modCode = String(f.module_code || "").toUpperCase(), m = f.metrics || {};
+              if (f.is_valid_test === false || m.alerta_consistencia === true || m.inconsistenciaAlerta === true) alertaConsistencia = true;
+              if (modCode === "PSICO_SESION_CERRADA" || m.sesion_cerrada === true || m.informe_generado === true) sesionCerrada = true;
+              if (/VERIFIC|BIOMETR/.test(modCode)) verificadoRemoto = true;
+              if (Array.isArray(m.modulos_completados)) m.modulos_completados.forEach((idMod) => modulosDetectados.add(String(idMod)));
+              if (modCode.includes("REACT")) modulosDetectados.add("reactimetro");
+              if (/FACTORES|TEST|CARGO/.test(modCode)) modulosDetectados.add("test_factores");
+              if (modCode.includes("PALANCA")) modulosDetectados.add("palancas");
+              if (modCode.includes("PUNTEO")) modulosDetectados.add("punteo");
+              if (/VIGILANCIA|FATIGA/.test(modCode)) modulosDetectados.add("vigilancia");
+              if (/DUAL|COGNIT/.test(modCode)) modulosDetectados.add("carga_dual");
+              modulosDetalle.push({ module_code: modCode, created_at: f.created_at, metrics: m });
+
+              if (/INFORME_PERICIAL_CONSOLIDADO|INFORME_PSICO|ENCARGADO|INFORME_PERICIAL/.test(modCode)) {
+                modulosDetectados.add("informe"); sesionCerrada = true;
+                const triadaFila = resolverTriadaIndicadores([m]);
+                if (!consolidadoEncontrado || (triadaFila.coberturaPct !== null && coberturaPct === null)) {
+                  dictamen = triadaFila.dictamen || dictamen; folio = triadaFila.folio || folio;
+                  resumenEjecutivo = m.resumen_ejecutivo || resumenEjecutivo;
+                  indicePct = triadaFila.aptitudPct ?? indicePct; riesgoPct = triadaFila.riesgoPct ?? riesgoPct; coberturaPct = triadaFila.coberturaPct ?? coberturaPct;
+                  metricsConsolidado = Object.assign({}, metricsConsolidado, m);
+                  consolidadoEncontrado = true;
+                } else {
+                  metricsConsolidado = Object.assign({}, m, metricsConsolidado);
+                }
+              } else {
+                metricsConsolidado = Object.assign({}, metricsConsolidado, m);
               }
-              return false;
             });
 
-            if (!coinciden.length) return;
-            const payloadRemoto = construirPayloadRemotoDesdeFilas(coinciden, item);
+            const triadaFinal = resolverTriadaIndicadores([{ aptitudPct: indicePct, riesgoPct, coberturaPct, dictamen, folio }, metricsConsolidado]);
+            const payloadRemoto = {
+              modulosCount: modulosDetectados.size, modulosSet: modulosDetectados, modulosDetalle,
+              dictamen: triadaFinal.dictamen, folio: triadaFinal.folio, indicePct: triadaFinal.aptitudPct,
+              riesgoPct: triadaFinal.riesgoPct, coberturaPct: triadaFinal.coberturaPct, resumenEjecutivo,
+              verificadoRemoto, eventosCount: coinciden.length, alertaConsistencia, sesionCerrada, consolidadoEncontrado, metricsConsolidado
+            };
+            if (consolidadoEncontrado || sesionCerrada) espejarInformeRemotoEnLocal(item, payloadRemoto, metricsConsolidado);
             mapa[claveTrabajadorPsico(item.rut, sId)] = payloadRemoto;
             if (sId) mapa[claveTrabajadorPsico(item.rut, normalizarClaveSesion(sId, cRut))] = payloadRemoto;
           });
-
-          const porRut = new Map();
-          filasEventos.forEach((f) => {
-            const m = f.metrics || {};
-            const rRut = limpiarRut(f.evaluated_rut || m.trabajador_rut || m.rut || "");
-            if (!rRut) return;
-            const rEmp = limpiarRut(m.rut_empresa || m.rutEmpresa || "");
-            if (rutEmpresaLimpio && rEmp && rEmp !== rutEmpresaLimpio) return;
-            if (!porRut.has(rRut)) porRut.set(rRut, []);
-            porRut.get(rRut).push(f);
-          });
-          porRut.forEach((arr, rRut) => {
-            mapa[`RUT:${rRut}`] = construirPayloadRemotoDesdeFilas(arr, null);
-          });
-
           telemetriaRemotaPorClave = mapa;
         } catch (_err) {
           actualizarIndicadorLive("local", "● En Vivo · Modo Local");
@@ -1662,7 +1487,6 @@
 
         const snapshotActual = JSON.stringify({
           filtroActualPsico, codigoCompraSeleccionadoPsico, cuposTotal: sanearCuposLote(empresaDataPsico.cuposTotal),
-          cargosKey: (empresaDataPsico.comprados || []).map((c) => `${c.cargo}:${c.comprados}`).join("|"),
           nomina: nominaEmp.map((r) => { const d = detallesPorToken[r.token] || {}; return { token: r.token, codigoCompra: r.codigoCompra, estado: r.estado, informeListo: r.informeListo, correoEstado: r.correoEstado, folio: d.folio, dictamen: d.dictamen, indicePct: d.indicePct, riesgoPct: d.riesgoPct, coberturaPct: d.coberturaPct }; })
         });
         if (!forzar && snapshotActual === ultimoSnapshotRender) return;
@@ -1703,9 +1527,6 @@
           const urlAcceso = construirLinkTrabajadorPsico(item), urlInforme = construirLinkInformePsico(item, det), urlValidar = construirLinkValidacionPsico(item, det);
           const badgeClass = item.estado === "EN_EJECUCION" ? "badge-estado ejecucion" : (item.estado === "EJECUTADO" ? "badge-estado ejecutado" : "badge-estado");
           const etiquetaEstado = item.estado === "EN_EJECUCION" ? "EN EJECUCIÓN" : (item.estado === "EJECUTADO" ? (det.sesionCerrada ? "EJECUTADO · CERRADO" : "EJECUTADO") : item.estado);
-          const accionEjecucionHtml = (det.informeListo || det.sesionCerrada)
-            ? `<span class="btn-mini cerrada" title="Evaluación cerrada con informe">🔒 Cerrada</span>`
-            : `<a href="${escaparHtml(urlAcceso)}" target="_blank" rel="noopener noreferrer" class="btn-mini">▶ Abrir</a>`;
 
           const tr = document.createElement("tr");
           tr.innerHTML = `
@@ -1714,7 +1535,7 @@
             <td><div class="resumen-progreso"><span>Módulos: <strong>${det.modulosCount}</strong>${det.informeListo ? ` · Aptitud: <strong>${esNumeroFinito(det.indicePct) ? det.indicePct + "%" : "--"}</strong>` : ""}</span>${det.informeListo ? `<span>Riesgo: <strong>${esNumeroFinito(det.riesgoPct) ? det.riesgoPct + "%" : "--"}</strong> · Cobertura: <strong>${esNumeroFinito(det.coberturaPct) ? det.coberturaPct + "%" : "--"}</strong></span>${det.folio ? `<span>Folio: <strong>${escaparHtml(det.folio)}</strong></span>` : ""}${det.dictamen ? `<span>Dictamen: <strong>${escaparHtml(limpiarDictamenTexto(det.dictamen))}</strong></span>` : ""}` : `<span>${det.modulosCount > 0 ? "En curso" : "Sin evaluación iniciada"}</span>`}${det.alertaConsistencia ? `<span class="resumen-alerta">⚠ Revisar consistencia</span>` : ""}</div></td>
             <td><div class="${item.correoEstado === "ENVIADO" ? "mail-status-ok" : "mail-status-pend"}">${item.correoEstado === "ENVIADO" ? "✓ Enviado" : "⚠ Pendiente"}</div><div style="font-size:0.60rem;color:#64748b;">${escaparHtml(item.fechaEnvio)}</div></td>
             <td><span class="${badgeClass}">${escaparHtml(etiquetaEstado)}</span></td>
-            <td><div class="actions-cell"><button type="button" class="btn-mini" data-reenviar>✉ Correo</button><button type="button" class="btn-mini" data-copy>📋 Copiar</button><a href="${escaparHtml(armarUrlWhatsappPsico(item))}" target="_blank" rel="noopener noreferrer" class="btn-mini">💬 WA</a><a href="${escaparHtml(armarUrlSmsPsico(item))}" target="_blank" rel="noopener noreferrer" class="btn-mini">📱 SMS</a><a href="${escaparHtml(armarMailtoTrabajadorPsico(item))}" target="_blank" rel="noopener noreferrer" class="btn-mini">📤 Mailto</a>${accionEjecucionHtml}</div></td>
+            <td><div class="actions-cell"><button type="button" class="btn-mini" data-reenviar>✉ Correo</button><button type="button" class="btn-mini" data-copy>📋 Copiar</button><a href="${escaparHtml(armarUrlWhatsappPsico(item))}" target="_blank" rel="noopener noreferrer" class="btn-mini">💬 WA</a><a href="${escaparHtml(armarUrlSmsPsico(item))}" target="_blank" rel="noopener noreferrer" class="btn-mini">📱 SMS</a><a href="${escaparHtml(armarMailtoTrabajadorPsico(item))}" target="_blank" rel="noopener noreferrer" class="btn-mini">📤 Mailto</a><a href="${escaparHtml(urlAcceso)}" target="_blank" rel="noopener noreferrer" class="btn-mini">▶ Abrir</a></div></td>
             <td>${det.informeListo ? `<div class="actions-cell"><a href="${escaparHtml(urlInforme)}" target="_blank" rel="noopener noreferrer" class="btn-mini informe">📄 Ver Informe</a><a href="${escaparHtml(urlValidar)}" target="_blank" rel="noopener noreferrer" class="btn-mini qr">✓ Validar</a></div>` : `<span style="color:#64748b;font-size:0.66rem;">Pendiente</span>`}</td>
           `;
           tr.querySelector("[data-copy]").addEventListener("click", () => copiarTextoPsico(urlAcceso, "Enlace Único Copiado 📋", "Enlace copiado al portapapeles."));
@@ -1834,20 +1655,15 @@
           actualizarIndicadorLive("local", "● En Vivo · Modo Local");
         }
 
-        if (!timerPolling) timerPolling = setInterval(() => { if (window.__SMK_APR_ACTOR__) sincronizarTiempoRealPsico(false); }, 12000);
+        if (!timerPolling) timerPolling = setInterval(() => { if (window.__SMK_APR_ACTOR__) sincronizarTiempoRealPsico(false); }, 6000);
 
-        const flagAperturaKey = `smk_psico_consola_abierta_${rutEmpresaLimpio || "EMP"}_${empresaDataPsico.sessionId || "LIVE"}`;
         try {
-          if (!sessionStorage.getItem(flagAperturaKey)) {
-            sessionStorage.setItem(flagAperturaKey, "1");
-            await enviarTelemetriaSupabase("PSICO_CONSOLA_EMPRESA_ABIERTA", {
-              cupos_totales: sanearCuposLote(empresaDataPsico.cuposTotal),
-              cupos_emitidos: obtenerNominaEmpresaPsico().length,
-              cupos_disponibles: Math.max(0, sanearCuposLote(empresaDataPsico.cuposTotal) - obtenerNominaEmpresaPsico().length),
-              cargos_comprados: empresaDataPsico.comprados || [],
-              compras_lotes: empresaDataPsico.comprasLotes || []
-            }, true);
-          }
+          await enviarTelemetriaSupabase("PSICO_CONSOLA_EMPRESA_ABIERTA", {
+            cupos_totales: sanearCuposLote(empresaDataPsico.cuposTotal),
+            cupos_emitidos: obtenerNominaEmpresaPsico().length,
+            cupos_disponibles: Math.max(0, sanearCuposLote(empresaDataPsico.cuposTotal) - obtenerNominaEmpresaPsico().length),
+            cargos_comprados: empresaDataPsico.comprados || []
+          }, true);
         } catch (_e) {}
       }
 
