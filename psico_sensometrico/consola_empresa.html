@@ -527,7 +527,7 @@
     .btn-mini:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-mini.informe { background: rgba(16, 185, 129, 0.18); border-color: var(--accent-green); color: #6ee7b7; font-weight: 800; }
     .btn-mini.qr { background: rgba(56, 189, 248, 0.14); border-color: var(--accent-sky); color: var(--accent-sky); font-weight: 800; }
-    .btn-mini.cerrada { opacity: 0.55; cursor: not-allowed; border-color: #334155; color: #94a3b8; }
+    .btn-mini.cerrada { opacity: 0.55; cursor: not-allowed; border-color: #334155; color: #94a3b8; pointer-events: none; }
 
     .actions-cell { display: flex; gap: 4px; flex-wrap: wrap; }
 
@@ -919,12 +919,11 @@
       function buscarInformeLocalPorSesion(sId, folioCand, cRut) {
         CacheStoragePsico.refrescarSiCambio();
         const sidLimpio = String(sId || "").trim();
+        if (!sidLimpio && !folioCand) return null;
         if (SyncCore?.leerInformeCanonico) {
           const canon = SyncCore.leerInformeCanonico({ sessionId: sidLimpio, folio: folioCand, rut: cRut });
-          if (canon && (!sidLimpio || sesionCoincide(canon.sessionId || canon.session, sidLimpio, cRut))) return canon;
+          if (canon && sidLimpio && sesionCoincide(canon.sessionId || canon.session, sidLimpio, cRut)) return canon;
         }
-        const ultimoInf = CacheStoragePsico.ultimoInforme;
-        if (ultimoInf && ((sidLimpio && sesionCoincide(ultimoInf.sessionId || ultimoInf.session, sidLimpio, cRut)) || (!sidLimpio && folioCand && ultimoInf.folio === folioCand))) return ultimoInf;
         if (folioCand && CacheStoragePsico.porFolio.has(folioCand)) {
           const pf = CacheStoragePsico.porFolio.get(folioCand);
           if (!sidLimpio || sesionCoincide(pf.sessionId || pf.session, sidLimpio, cRut)) return pf;
@@ -938,22 +937,12 @@
 
       const ConsolaPsicoTokenEngine = {
         prepararTokenNuevo(rutLimpio) {
-          if (!rutLimpio) throw new Error("Se requiere RUT del trabajador para emitir el token.");
-          const sesionPrevia = localStorage.getItem(`sensometrika_psico_active_session_${rutLimpio}`) || localStorage.getItem(`sensometrika_active_session_${rutLimpio}`) || "";
-          const candidatosRut = Array.from(new Set([rutLimpio, "SINRUT", "SRUT"].filter(Boolean)));
-          const prefijos = candidatosRut.flatMap((rKey) => [
-            `smk_psico_${rKey}_`, `smk_psicosensometrico_${rKey}_`, `sensometrika_psico_cp_${rKey}_`,
-            `sensometrika_psico_firma_${rKey}_`, `sensometrika_psico_foto_${rKey}_`, `sensometrika_psico_folio_${rKey}_`,
-            `sensometrika_psico_active_session_${rKey}`, `sensometrika_active_session_${rKey}`
-          ]);
-          if (sesionPrevia) prefijos.push(`smk_psico_${sesionPrevia}_`, `smk_psico_sesion_${sesionPrevia}`, `smk_psico_enviado_${sesionPrevia}`, `smk_psico_resultados_${sesionPrevia}`, `smk_psico_dashboard_resumen_${sesionPrevia}`, `smk_psico_informe_${sesionPrevia}`);
-          Object.keys(localStorage).forEach((clave) => { if (prefijos.some((p) => clave.startsWith(p))) localStorage.removeItem(clave); });
           const rand = Math.random().toString(36).substring(2, 7).toUpperCase();
-          const token = `SMK-PS-${rutLimpio.slice(0, 6)}-${rand}`;
-          const sessionId = `SESION_PSICO_${rutLimpio}_${Date.now()}_${rand}`;
-          localStorage.setItem(`smk_psico_ultimo_eval_${rutLimpio}`, token);
-          localStorage.setItem(`sensometrika_psico_active_session_${rutLimpio}`, sessionId);
-          localStorage.setItem(`sensometrika_active_session_${rutLimpio}`, sessionId);
+          const stamp = Date.now();
+          const prefRut = rutLimpio ? rutLimpio.slice(0, 6) : "TOK";
+          const token = `SMK-PS-${prefRut}-${rand}`;
+          const sessionId = `SESION_PSICO_${rutLimpio || "TOK"}_${stamp}_${rand}`;
+          localStorage.setItem(`smk_psico_token_sesion_${token}`, sessionId);
           CacheStoragePsico.stamp = "";
           return { token, sessionId };
         }
@@ -1272,6 +1261,7 @@
         const params = new URLSearchParams();
         if (folio) params.set("folio", folio);
         if (item.sessionId) params.set("session", String(item.sessionId).trim());
+        if (item.token) params.set("token", String(item.token).trim());
         if (cRut) params.set("rut", formatearRutChileno(cRut));
         return `${obtenerBaseUrlCarpeta()}validar_psico.html?${params.toString()}`;
       }
@@ -1302,18 +1292,27 @@
         document.getElementById("boxEnlaceGeneradoPsico").style.display = "flex";
       }
 
-      function claveTrabajadorPsico(rut, sessionId) {
+      function claveTrabajadorPsico(rut, sessionId, token = "") {
+        const tok = String(token || "").trim().toUpperCase();
         const cRut = limpiarRut(rut);
-        return sessionId ? `${cRut}|${normalizarClaveSesion(sessionId, cRut)}` : cRut;
+        const sNorm = normalizarClaveSesion(sessionId, cRut);
+        if (tok && sNorm) return `TOK:${tok}|SES:${sNorm}`;
+        if (sNorm) return `SES:${sNorm}`;
+        if (tok) return `TOK:${tok}`;
+        return "";
       }
 
       function obtenerDetalleProgresoTrabajadorPsico(item) {
         CacheStoragePsico.refrescarSiCambio();
-        const cRut = limpiarRut(item.rut), sId = String(item.sessionId || "").trim(), sNorm = normalizarClaveSesion(sId, cRut);
+        const cRut = limpiarRut(item.rut);
+        const sId = String(item.sessionId || "").trim();
+        const sNorm = normalizarClaveSesion(sId, cRut);
+        const tok = String(item.token || "").trim();
         const modulosDetectadosSet = new Set();
         const variantesSesion = Array.from(new Set([sId, sNorm, sId.replace(/^SESION_PSICO_/, "SESION_B2B_")].filter(Boolean)));
+
         if (variantesSesion.length > 0) {
-          const prefijosSes = variantesSesion.flatMap((sk) => [`smk_psico_${sk}_modulo_`, cRut ? `smk_psico_${cRut}_${sk}_modulo_` : null, cRut ? `smk_psicosensometrico_${cRut}_${sk}_modulo_` : null].filter(Boolean));
+          const prefijosSes = variantesSesion.flatMap((sk) => [`smk_psico_${sk}_modulo_`]);
           for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
             if (!k) continue;
@@ -1329,7 +1328,14 @@
             if (cuestSes && (cuestSes.completado === true || ["completado", "EJECUTADO"].includes(cuestSes.estado))) modulosDetectadosSet.add("test_cargo");
           });
         }
-        const remoto = telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId)] || telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm)] || null;
+
+        const remoto =
+          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId, tok)] ||
+          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sNorm, tok)] ||
+          telemetriaRemotaPorClave[claveTrabajadorPsico(item.rut, sId, "")] ||
+          telemetriaRemotaPorClave[claveTrabajadorPsico("", "", tok)] ||
+          null;
+
         const infLocalRaw = buscarInformeLocalPorSesion(sId, remoto?.folio || item.ultimoFolio, cRut);
         const infLocalCoincide = (infLocalRaw && (((remoto?.folio || item.ultimoFolio) && infLocalRaw.folio === (remoto?.folio || item.ultimoFolio)) || (sId && sesionCoincide(infLocalRaw.sessionId || infLocalRaw.session, sId, cRut)))) ? infLocalRaw : null;
         const infRegLista = (variantesSesion.length > 0 && Array.isArray(CacheStoragePsico.informesEmpresa)) ? CacheStoragePsico.informesEmpresa.find((x) => { const sidX = String(x?.sessionId || x?.session || "").trim(); return Boolean(sidX && variantesSesion.some((sk) => sesionCoincide(sidX, sk, cRut))); }) : null;
@@ -1339,9 +1345,15 @@
         const modulosCount = Math.max(modulosDetectadosSet.size, Array.isArray(infReg?.modulosCompletados) ? infReg.modulosCompletados.length : (Array.isArray(resumenSes?.modulosCompletados) ? resumenSes.modulosCompletados.length : 0), remoto ? remoto.modulosCount : 0, Array.isArray(infLocalCoincide?.modulos) ? infLocalCoincide.modulos.filter((m) => m && !["PENDIENTE", "NO_SE_PIDE_CARGO"].includes(m.estado)).length : 0);
         const totalEsperado = Math.max(1, parseInt(infReg?.totalModulos || resumenSes?.totalModulos || 0, 10) || 0);
         const bateriaCompleta = Boolean(modulosCount > 0 && (infReg?.bateriaCompleta === true || resumenSes?.bateriaCompleta === true || modulosCount >= totalEsperado));
-        const sesionCerrada = Boolean(variantesSesion.some((sk) => CacheStoragePsico.cerradas.has(`smk_psico_${sk}_cerrada`) || (cRut && (CacheStoragePsico.cerradas.has(`smk_psico_${cRut}_${sk}_cerrada`) || CacheStoragePsico.cerradas.has(`smk_psicosensometrico_${cRut}_${sk}_post_informe`) || CacheStoragePsico.cerradas.has(`smk_psicosensometrico_${cRut}_${sk}_sesion_cerrada`)))) || remoto?.sesionCerrada);
+        const sesionCerrada = Boolean(
+          variantesSesion.some((sk) =>
+            CacheStoragePsico.cerradas.has(`smk_psico_${sk}_cerrada`) ||
+            (tok && CacheStoragePsico.cerradas.has(`smk_psico_cerrada_tok_${tok}_${sk}`))
+          ) || remoto?.sesionCerrada
+        );
         const informeListo = Boolean(infLocalCoincide?.informeListo === true || (modulosCount > 0 && (bateriaCompleta || sesionCerrada || infReg?.informeDisponible || infReg?.enviadoEncargado || infReg?.informeListo || sesionGuardada?.estado === "EJECUTADO" || sesionGuardada?.informeEmitido || remoto?.dictamen || remoto?.folio || remoto?.sesionCerrada || remoto?.consolidadoEncontrado)));
-        const verificado = Boolean(variantesSesion.some((sk) => cRut && (CacheStoragePsico.verificadas.has(`smk_psico_${cRut}_${sk}_verificado`) || CacheStoragePsico.verificadas.has(`sensometrika_psico_foto_${cRut}_${sk}`) || CacheStoragePsico.verificadas.has(`sensometrika_psico_firma_${cRut}_${sk}`) || CacheStoragePsico.verificadas.has(`sensometrika_firma_${cRut}_${sk}`) || CacheStoragePsico.verificadas.has(`sensometrika_biometria_ok_${cRut}_${sk}`))) || remoto?.verificadoRemoto);
+        const sesionCerradaEfectiva = Boolean(sesionCerrada || informeListo);
+        const verificado = Boolean(variantesSesion.some((sk) => tok && CacheStoragePsico.verificadas.has(`smk_psico_verificado_tok_${tok}_${sk}`)) || remoto?.verificadoRemoto);
         const estado = informeListo ? "EJECUTADO" : ((verificado || modulosCount > 0) ? "EN_EJECUCION" : "RECIBIDO");
         const metricsCompletas = Object.assign({}, infLocalCoincide?.metrics || {}, remoto?.metricsConsolidado || {});
         const triada = resolverTriadaIndicadores([remoto?.metricsConsolidado, remoto, infLocalCoincide, infReg, resumenSes, sesionGuardada, metricsCompletas]);
@@ -1352,7 +1364,7 @@
           indicePct: informeListo ? triada.aptitudPct : null,
           riesgoPct: informeListo ? triada.riesgoPct : null,
           coberturaPct: informeListo ? triada.coberturaPct : null,
-          informeListo, sesionCerrada,
+          informeListo, sesionCerrada: sesionCerradaEfectiva,
           alertaConsistencia: Boolean(modulosCount > 0 && (remoto?.alertaConsistencia || resumenSes?.alertaConsistencia))
         };
       }
@@ -1376,8 +1388,9 @@
 
       function claveDeduplicacionItem(item) {
         const sesNorm = normalizarClaveSesion(item?.sessionId, limpiarRut(item?.rut));
+        const tok = String(item?.token || "").trim().toUpperCase();
+        if (tok && sesNorm) return `TOK:${tok}|SES:${sesNorm}`;
         if (sesNorm) return `SES:${sesNorm}`;
-        const tok = String(item?.token || "").trim();
         return tok ? `TOK:${tok}` : `ID:${item?.id || ""}`;
       }
 
@@ -1438,14 +1451,19 @@
           const mapa = {};
           obtenerNominaEmpresaPsico().forEach((item) => {
             const cRut = limpiarRut(item.rut), sId = String(item.sessionId || "").trim(), tok = String(item.token || "").trim();
-            if (!cRut && !sId) return;
+            if (!sId && !tok) return;
             const coinciden = filas.filter((f) => {
               const modCode = String(f.module_code || "").toUpperCase();
               if (["PSICO_ENLACE_TRABAJADOR_EMITIDO", "PSICO_CONSOLA_EMPRESA_ABIERTA"].includes(modCode)) return false;
-              const m = f.metrics || {}, rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim(), rTok = String(m.token_trabajador || m.token || "").trim();
+              const m = f.metrics || {};
+              const rSes = String(m.session_trabajador || m.session_id || m.session || m.sessionId || "").trim();
+              const rTok = String(m.token_trabajador || m.token || "").trim();
+              if (tok && rTok) {
+                const mismoToken = rTok.toUpperCase() === tok.toUpperCase();
+                return sId && rSes ? (mismoToken && sesionCoincide(rSes, sId, cRut)) : mismoToken;
+              }
               if (sId && rSes) return sesionCoincide(rSes, sId, cRut);
-              if (tok && rTok) return rTok === tok;
-              return !sId && !tok && !rSes && !rTok && cRut && limpiarRut(f.evaluated_rut) === cRut;
+              return false;
             });
             if (!coinciden.length) return;
             const modulosDetectados = new Set(), modulosDetalle = [];
@@ -1474,8 +1492,13 @@
             });
             const triadaFinal = resolverTriadaIndicadores([{ aptitudPct: indicePct, riesgoPct, coberturaPct, dictamen, folio }, metricsConsolidado]);
             const payloadRemoto = { modulosCount: modulosDetectados.size, modulosSet: modulosDetectados, modulosDetalle, dictamen: triadaFinal.dictamen, folio: triadaFinal.folio, indicePct: triadaFinal.aptitudPct, riesgoPct: triadaFinal.riesgoPct, coberturaPct: triadaFinal.coberturaPct, verificadoRemoto, alertaConsistencia, sesionCerrada, consolidadoEncontrado, metricsConsolidado };
-            mapa[claveTrabajadorPsico(item.rut, sId)] = payloadRemoto;
-            if (sId) mapa[claveTrabajadorPsico(item.rut, normalizarClaveSesion(sId, cRut))] = payloadRemoto;
+            const kFull = claveTrabajadorPsico(item.rut, sId, tok);
+            if (kFull) mapa[kFull] = payloadRemoto;
+            if (sId) {
+              const kNorm = claveTrabajadorPsico(item.rut, normalizarClaveSesion(sId, cRut), tok);
+              if (kNorm) mapa[kNorm] = payloadRemoto;
+            }
+            if (tok) mapa[claveTrabajadorPsico("", "", tok)] = payloadRemoto;
           });
           telemetriaRemotaPorClave = mapa;
         } catch (_err) { actualizarIndicadorLive("local", "● En Vivo · Modo Local"); }
@@ -1583,7 +1606,7 @@
           detallesPorToken[item.token] = det;
           if (det.estado === "EJECUTADO" && det.informeListo) ejecutadasCount++;
         });
-        const snapshotActual = JSON.stringify({ filtroActualPsico, codigoCompraSeleccionadoPsico, cuposTotal: sanearCuposLote(empresaDataPsico.cuposTotal), nomina: nominaEmp.map((r) => ({ token: r.token, codigoCompra: r.codigoCompra, estado: r.estado, informeListo: r.informeListo, correoEstado: r.correoEstado, folio: detallesPorToken[r.token]?.folio, dictamen: detallesPorToken[r.token]?.dictamen })) });
+        const snapshotActual = JSON.stringify({ filtroActualPsico, codigoCompraSeleccionadoPsico, cuposTotal: sanearCuposLote(empresaDataPsico.cuposTotal), nomina: nominaEmp.map((r) => ({ token: r.token, codigoCompra: r.codigoCompra, estado: r.estado, informeListo: r.informeListo, sesionCerrada: detallesPorToken[r.token]?.sesionCerrada, correoEstado: r.correoEstado, folio: detallesPorToken[r.token]?.folio, dictamen: detallesPorToken[r.token]?.dictamen })) });
         if (!forzar && snapshotActual === ultimoSnapshotRender) return;
         ultimoSnapshotRender = snapshotActual;
         guardarNominaPsico();
@@ -1611,11 +1634,11 @@
 
         tbody.innerHTML = "";
         lista.forEach((item) => {
-          const det = detallesPorToken[item.token] || { estado: item.estado, modulosCount: 0, informeListo: false };
+          const det = detallesPorToken[item.token] || { estado: item.estado, modulosCount: 0, informeListo: false, sesionCerrada: false };
           const urlAcceso = construirLinkTrabajadorPsico(item), urlInforme = construirLinkInformePsico(item, det), urlValidar = construirLinkValidacionPsico(item, det);
           const badgeClass = item.estado === "EN_EJECUCION" ? "badge-estado ejecucion" : (item.estado === "EJECUTADO" ? "badge-estado ejecutado" : "badge-estado");
           const etiquetaEstado = item.estado === "EN_EJECUCION" ? "EN EJECUCIÓN" : (item.estado === "EJECUTADO" ? (det.sesionCerrada ? "EJECUTADO · CERRADO" : "EJECUTADO") : item.estado);
-          const accionEjecucionHtml = (det.informeListo || det.sesionCerrada) ? `<span class="btn-mini cerrada" title="Evaluación cerrada con informe">🔒 Cerrada</span>` : `<a href="${escaparHtml(urlAcceso)}" target="_blank" rel="noopener noreferrer" class="btn-mini">▶ Abrir</a>`;
+          const accionEjecucionHtml = (det.informeListo || det.sesionCerrada) ? `<span class="btn-mini cerrada" aria-disabled="true" title="Evaluación cerrada con informe">🔒 Cerrada</span>` : `<a href="${escaparHtml(urlAcceso)}" target="_blank" rel="noopener noreferrer" class="btn-mini">▶ Abrir</a>`;
           const tr = document.createElement("tr");
           tr.innerHTML = `
             <td><div style="font-weight:800;color:#fff;">${escaparHtml(item.nombre)}</div><div style="font-size:0.64rem;color:#94a3b8;">${escaparHtml(item.rut)}</div><div style="font-size:0.62rem;color:#38bdf8;">${escaparHtml(item.correo)}</div></td>
