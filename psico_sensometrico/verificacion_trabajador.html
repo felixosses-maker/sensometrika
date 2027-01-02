@@ -440,6 +440,12 @@
       const guardarStorageSeguro = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (_e) { return false; } };
       const limpiarRut = (r) => (SyncCore?.limpiarRut ? SyncCore.limpiarRut(r) : String(r || "").replace(/[^0-9Kk]/g, "").toUpperCase());
       const sanitizarParteClave = (v) => String(v || "").replace(/[^A-Za-z0-9_-]/g, "_");
+      const normalizarSesion = (s, r) => (SyncCore?.normalizarSessionId ? SyncCore.normalizarSessionId(s, r) : String(s || "").trim().replace(/^SESION_B2B_/, "SESION_PSICO_"));
+      const sesionCoincide = (a, b, r) => {
+        const x = String(a || "").trim(), y = String(b || "").trim();
+        if (!x || !y) return false;
+        return x === y || normalizarSesion(x, r) === normalizarSesion(y, r);
+      };
 
       function formatearRutChileno(r) {
         const limpio = limpiarRut(r);
@@ -492,7 +498,10 @@
       const usrGlobalPrevio = parseJsonSafe(localStorage.getItem("smk_psicosensometrico_usuario"));
       const usrGlobalCoincide = Boolean(
         usrGlobalPrevio && !usrGlobalPrevio.bloqueado &&
-        ((sessionUrlParam && usrGlobalPrevio.session === sessionUrlParam) || (!sessionUrlParam && cleanRutUrl && limpiarRut(usrGlobalPrevio.rut) === cleanRutUrl))
+        (
+          (tokenParam && usrGlobalPrevio.token && String(usrGlobalPrevio.token).toUpperCase() === tokenParam.toUpperCase()) ||
+          (sessionUrlParam && sesionCoincide(usrGlobalPrevio.session, sessionUrlParam, cleanRutUrl))
+        )
       );
 
       const sesionBaseEfectiva = sessionUrlParam || (usrGlobalCoincide ? usrGlobalPrevio.session : "") || `SESION_PSICO_${cleanRutUrl || "EVAL"}_${Date.now()}`;
@@ -506,21 +515,22 @@
       let streamCam = null;
       const detenerCamara = () => { streamCam?.getTracks?.().forEach((t) => { try { t.stop(); } catch (_e) {} }); streamCam = null; };
 
-      function leerEstadoCierreLocal(rClean, sid) {
-        const ruts = Array.from(new Set([rClean, cleanRutUrl, limpiarRut(usrGlobalPrevio?.rut)].filter(Boolean)));
-        const sids = Array.from(new Set([sid, sessionUrlParam, sesionBaseEfectiva].filter(Boolean)));
-        for (const r of ruts) {
-          for (const s of sids) {
-            const claves = [
-              `smk_psico_${s}_cerrada`,
-              `smk_psico_${r}_${s}_cerrada`,
-              `smk_psicosensometrico_${r}_${s}_cerrada`,
-              `smk_psicosensometrico_${r}_${s}_post_informe`,
-              `smk_psicosensometrico_${r}_${s}_sesion_cerrada`,
-              `smk_psicosensometrico_${r}_${s}_bloqueado`
-            ];
-            if (claves.some((k) => localStorage.getItem(k) === "true")) return true;
-          }
+      function leerEstadoCierreLocal(rClean, sid, tok = tokenParam) {
+        const sids = Array.from(new Set([sid, sessionUrlParam, sesionBaseEfectiva, normalizarSesion(sid, rClean), normalizarSesion(sessionUrlParam, rClean)].filter(Boolean)));
+        const tokNorm = String(tok || "").trim().toUpperCase();
+        for (const s of sids) {
+          const claves = [
+            `smk_psico_${s}_cerrada`,
+            `smk_psico_${s}_post_informe`,
+            `smk_psico_${s}_sesion_cerrada`,
+            tokNorm ? `smk_psico_cerrada_tok_${tokNorm}_${s}` : "",
+            rClean ? `smk_psico_${rClean}_${s}_cerrada` : "",
+            rClean ? `smk_psicosensometrico_${rClean}_${s}_cerrada` : "",
+            rClean ? `smk_psicosensometrico_${rClean}_${s}_post_informe` : "",
+            rClean ? `smk_psicosensometrico_${rClean}_${s}_sesion_cerrada` : "",
+            rClean ? `smk_psicosensometrico_${rClean}_${s}_bloqueado` : ""
+          ].filter(Boolean);
+          if (claves.some((k) => localStorage.getItem(k) === "true")) return true;
         }
         return false;
       }
@@ -543,27 +553,28 @@
       async function consultarCierreRemotoSupabase(rClean, sid, tok) {
         try {
           const sb = await esperarClienteSupabase(5);
-          if (!sb || (!sid && !tok && !rClean)) return false;
+          if (!sb || (!sid && !tok)) return false;
 
           const { data, error } = await sb
             .from("evaluaciones_pro_b2b")
             .select("module_code,metrics,evaluated_rut")
             .order("id", { ascending: false })
-            .limit(100);
+            .limit(200);
 
           if (error || !Array.isArray(data)) return false;
+
+          const tokNorm = String(tok || "").trim().toUpperCase();
 
           return data.some((f) => {
             const mod = String(f.module_code || "").toUpperCase();
             const m = f.metrics || {};
             const rSes = String(m.session_trabajador || m.session_id || m.session || "").trim();
-            const rTok = String(m.token_trabajador || m.token || "").trim();
-            const rRut = limpiarRut(f.evaluated_rut || m.trabajador_rut || "");
+            const rTok = String(m.token_trabajador || m.token || "").trim().toUpperCase();
 
-            const coincide =
-              (sid && rSes && rSes === sid) ||
-              (tok && rTok && rTok === tok) ||
-              (rClean && rRut === rClean && m.sesion_cerrada === true);
+            // Coincidencia estricta por token y/o sesión (nunca por RUT solo)
+            const mismoToken = Boolean(tokNorm && rTok && rTok === tokNorm);
+            const mismaSesion = Boolean(sid && rSes && sesionCoincide(rSes, sid, rClean));
+            const coincide = (tokNorm && sid) ? (mismoToken && mismaSesion) : (mismoToken || mismaSesion);
             if (!coincide) return false;
 
             return (
@@ -599,6 +610,7 @@
         });
         const qsValidar = new URLSearchParams({
           session: sid || "",
+          token: tok || "",
           rut: formatearRutChileno(rClean) || ""
         });
 
@@ -620,7 +632,7 @@
         `;
       }
 
-      if (leerEstadoCierreLocal(cleanRutUrl, sesionBaseEfectiva)) {
+      if (leerEstadoCierreLocal(cleanRutUrl, sesionBaseEfectiva, tokenParam)) {
         bloquearPantallaPorSesionCerrada(cleanRutUrl, sesionBaseEfectiva, tokenParam);
         return;
       }
@@ -629,9 +641,9 @@
         const candidatosRut = [cleanRutUrl, usrGlobalCoincide ? limpiarRut(usrGlobalPrevio?.rut) : ""].filter(Boolean);
         for (const r of candidatosRut) {
           const idSes = parseJsonSafe(localStorage.getItem(`smk_psicosensometrico_${r}_${sesionBaseEfectiva}_identidad`));
-          if (idSes && idSes.session === sesionBaseEfectiva) return idSes;
+          if (idSes && sesionCoincide(idSes.session, sesionBaseEfectiva, r)) return idSes;
         }
-        return (usrGlobalCoincide && usrGlobalPrevio.session === sesionBaseEfectiva) ? usrGlobalPrevio : null;
+        return (usrGlobalCoincide && sesionCoincide(usrGlobalPrevio.session, sesionBaseEfectiva, cleanRutUrl)) ? usrGlobalPrevio : null;
       })();
 
       const esReingresoEnCurso = Boolean(identidadSesionActual);
@@ -667,7 +679,7 @@
           perfilCargo: perfilReg, empresa: empresaReg, session: sesionReg, latenciaMs: String(latReg),
           hdv_req: requiereHdv ? "1" : "0", hdv_pendiente: hdvPendienteFlag ? "1" : "0"
         });
-        if (leerEstadoCierreLocal(cleanRegRut, sesionReg)) qs.set("postInforme", "1");
+        if (leerEstadoCierreLocal(cleanRegRut, sesionReg, tokenParam)) qs.set("postInforme", "1");
         if (requiereHdv) {
           qs.set("hdv_estado", hdvPendienteFlag ? "PENDIENTE_CARGA" : (hdvActual?.estado || "SIN_ANOTACIONES"));
           if (hdvActual?.archivoNombre || hdvArchivoUrl) qs.set("hdv_archivo", hdvActual?.archivoNombre || hdvArchivoUrl);
@@ -844,8 +856,9 @@
         const cleanNuevoRut = limpiarRut(rut);
         const sesionId = sesionBaseEfectiva;
 
-        if (leerEstadoCierreLocal(cleanNuevoRut, sesionId) || await consultarCierreRemotoSupabase(cleanNuevoRut, sesionId, tokenParam)) {
+        if (leerEstadoCierreLocal(cleanNuevoRut, sesionId, tokenParam) || await consultarCierreRemotoSupabase(cleanNuevoRut, sesionId, tokenParam)) {
           guardarStorageSeguro(`smk_psico_${sesionId}_cerrada`, "true");
+          if (tokenParam) guardarStorageSeguro(`smk_psico_cerrada_tok_${String(tokenParam).toUpperCase()}_${sesionId}`, "true");
           guardarStorageSeguro(`smk_psicosensometrico_${cleanNuevoRut || "SINRUT"}_${sesionId}_sesion_cerrada`, "true");
           bloquearPantallaPorSesionCerrada(cleanNuevoRut, sesionId, tokenParam);
           return;
@@ -946,10 +959,10 @@
         }
       });
 
-      // Comprobación remota asíncrona al entrar (sin bloquear el render inicial)
       consultarCierreRemotoSupabase(cleanRutUrl, sesionBaseEfectiva, tokenParam).then((cerradaRemota) => {
         if (cerradaRemota) {
           guardarStorageSeguro(`smk_psico_${sesionBaseEfectiva}_cerrada`, "true");
+          if (tokenParam) guardarStorageSeguro(`smk_psico_cerrada_tok_${String(tokenParam).toUpperCase()}_${sesionBaseEfectiva}`, "true");
           guardarStorageSeguro(`smk_psicosensometrico_${cleanRutUrl || "SINRUT"}_${sesionBaseEfectiva}_sesion_cerrada`, "true");
           bloquearPantallaPorSesionCerrada(cleanRutUrl, sesionBaseEfectiva, tokenParam);
         }
