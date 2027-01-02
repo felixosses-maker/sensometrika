@@ -702,6 +702,17 @@
       const MAX_CUPOS_LOTE_SEGURO = 1000000;
       const SyncCore = window.SmkPsicoSync || null;
 
+      const MODULOS_CONSOLA_PSICO = [
+        "PSICO_CONSOLA_EMPRESA_ABIERTA",
+        "PSICO_ENLACE_TRABAJADOR_EMITIDO",
+        "PSICO_SESION_CERRADA",
+        "INFORME_PERICIAL_CONSOLIDADO",
+        "INFORME_PSICO",
+        "INFORME_PERICIAL",
+        "VERIFICACION_IDENTIDAD_PSICO",
+        "REINGRESO_BIOMETRICO_PSICO"
+      ];
+
       const CLAVES_APTITUD = ["pctAptitudFinal", "aptitudPct", "aptitud_pct", "pct_aptitud", "pctAptitud", "indice_aptitud_evaluacion", "indiceAptitudEvaluacion", "indice_aptitud", "indiceAptitud", "indice_integrado", "indiceIntegrado", "aptitud_final", "aptitudFinal", "score_aptitud", "aptitud"];
       const CLAVES_RIESGO = ["pct_riesgo_evaluacion", "riesgoPct", "riesgo_pct", "pctRiesgoEvaluacion", "pct_riesgo", "pctRiesgo", "riesgo_total", "riesgoTotal", "riesgo_global", "riesgoGlobal", "score_riesgo", "riesgo"];
       const CLAVES_COBERTURA = ["pct_cobertura", "coberturaPct", "cobertura_pct", "pctCobertura", "pctCoberturaEvaluacion", "cobertura_total", "coberturaTotal", "score_cobertura", "cobertura"];
@@ -1398,10 +1409,12 @@
         const compraDefault = empresaDataPsico.comprasLotes?.[0]?.codigoCompra || "";
         const mapaPorClave = new Map();
         const baseLocal = Array.isArray(parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico)) ? parseSafe(localStorage.getItem(STORAGE_NOMINA_PSICO), nominaPsico) : [];
-        baseLocal.forEach((item) => { if (item && typeof item === "object" && perteneceAEmpresaActualPsico(item)) mapaPorClave.set(claveDeduplicacionItem(item), Object.assign({}, mapaPorClave.get(claveDeduplicacionItem(item)) || {}, item)); });
-        const filasValidas = Array.isArray(filasRemotas) ? filasRemotas : [];
+        const filasValidas = (Array.isArray(filasRemotas) ? filasRemotas : []).filter(
+          (f) => f && String(f.module_code || "").toUpperCase() === "PSICO_ENLACE_TRABAJADOR_EMITIDO" && filaPerteneceAEmpresaActualPsico(f)
+        );
+
+        // 1) Base remota: garantiza misma nómina entre PC y celular
         filasValidas.forEach((f) => {
-          if (!f || String(f.module_code || "").toUpperCase() !== "PSICO_ENLACE_TRABAJADOR_EMITIDO" || !filaPerteneceAEmpresaActualPsico(f)) return;
           const m = f.metrics || {};
           const rutRaw = m.trabajador_rut || f.evaluated_rut || "", cRut = limpiarRut(rutRaw);
           const token = String(m.token_trabajador || m.token || "").trim() || (cRut ? `SMK-PS-${cRut.slice(0, 6)}-${f.id || "REM"}` : `REM-${f.id}`);
@@ -1429,6 +1442,18 @@
           if (!combinado.urlAcceso) combinado.urlAcceso = construirLinkTrabajadorPsico(combinado);
           mapaPorClave.set(key, combinado);
         });
+
+        // 2) Respaldo local: solo enriquece filas remotas o conserva emisiones locales aún no confirmadas
+        baseLocal.forEach((item) => {
+          if (!item || typeof item !== "object" || !perteneceAEmpresaActualPsico(item)) return;
+          const key = claveDeduplicacionItem(item);
+          if (mapaPorClave.has(key)) {
+            mapaPorClave.set(key, Object.assign({}, item, mapaPorClave.get(key)));
+          } else if (item.correoEstado !== "ENVIADO") {
+            mapaPorClave.set(key, item);
+          }
+        });
+
         nominaPsico = Array.from(mapaPorClave.values()).sort((a, b) => timestampItemPsico(b) - timestampItemPsico(a) || String(b.token || "").localeCompare(String(a.token || "")));
         guardarNominaPsico();
       }
@@ -1437,22 +1462,39 @@
         const sb = await esperarClienteSupabase(6);
         if (!sb) { actualizarIndicadorLive("local", "● En Vivo · Modo Local"); return; }
         try {
+          let query = sb
+            .from("evaluaciones_pro_b2b")
+            .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
+            .in("module_code", MODULOS_CONSOLA_PSICO)
+            .order("id", { ascending: false })
+            .limit(1500);
+
           const empresaFiltro = String(empresaDataPsico.empresa || "").trim();
-          const usarFiltroEmpresa = Boolean(empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA" && !rutEmpresaLimpio);
-          let query = sb.from("evaluaciones_pro_b2b").select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test").order("id", { ascending: false }).limit(1200);
-          if (usarFiltroEmpresa) query = query.eq("company_id", empresaFiltro);
+          if (!rutEmpresaLimpio && empresaFiltro && empresaFiltro.toUpperCase() !== "SENSOMETRIKA") {
+            query = query.eq("company_id", empresaFiltro);
+          }
+
           let resp = await query;
           let filas = resp?.data;
-          if (resp?.error && usarFiltroEmpresa) { resp = await sb.from("evaluaciones_pro_b2b").select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test").order("id", { ascending: false }).limit(1200); filas = resp?.data; }
+          if (resp?.error) {
+            resp = await sb
+              .from("evaluaciones_pro_b2b")
+              .select("id,created_at,company_id,evaluated_rut,evaluated_name,module_code,metrics,is_valid_test")
+              .order("id", { ascending: false })
+              .limit(1500);
+            filas = resp?.data;
+          }
           if (resp?.error || !Array.isArray(filas)) { actualizarIndicadorLive("local", "● En Vivo · Modo Local"); return; }
           if (!canalRealtime) actualizarIndicadorLive("live", "● En Vivo · Multi-Terminal Conectado");
-          hidratarBolsaRemotaPsico(filas);
-          fusionarNominaRemotaConLocal(filas);
+
+          const filasEmpresa = filas.filter(filaPerteneceAEmpresaActualPsico);
+          hidratarBolsaRemotaPsico(filasEmpresa);
+          fusionarNominaRemotaConLocal(filasEmpresa);
           const mapa = {};
           obtenerNominaEmpresaPsico().forEach((item) => {
             const cRut = limpiarRut(item.rut), sId = String(item.sessionId || "").trim(), tok = String(item.token || "").trim();
             if (!sId && !tok) return;
-            const coinciden = filas.filter((f) => {
+            const coinciden = filasEmpresa.filter((f) => {
               const modCode = String(f.module_code || "").toUpperCase();
               if (["PSICO_ENLACE_TRABAJADOR_EMITIDO", "PSICO_CONSOLA_EMPRESA_ABIERTA"].includes(modCode)) return false;
               const m = f.metrics || {};
@@ -1688,7 +1730,7 @@
             ["inTrabajadorNombre", "inTrabajadorRut", "inTrabajadorCorreo", "inTrabajadorFono"].forEach((id) => { document.getElementById(id).value = ""; });
             mostrarAlertaPsico(`Enlace generado bajo <strong>${escaparHtml(codCompraAsignado)}</strong> y enviado a <strong>${escaparHtml(correo)}</strong>.`, "ok");
           } else mostrarAlertaPsico(`Enlace generado para <strong>${escaparHtml(nombre)}</strong>, correo en reintento (${escaparHtml(motivoError)}).`, "warn");
-          await enviarTelemetriaSupabase("PSICO_ENLACE_TRABAJADOR_EMITIDO", { trabajador_nombre: nombre, trabajador_rut: rut, trabajador_correo: correo, telefono: fono, cargo, empresa: empresaDataPsico.empresa || "", codigo_compra: codCompraAsignado, token_trabajador: tokenData.token, session_trabajador: tokenData.sessionId, session_id: tokenData.sessionId, correo_enviado: correoEnviado, correo_error: motivoError || null }, true);
+          await enviarTelemetriaSupabase("PSICO_ENLACE_TRABAJADOR_EMITIDO", { trabajador_nombre: nombre, trabajador_rut: rut, trabajador_correo: correo, telefono: fono, cargo, empresa: empresaDataPsico.empresa || "", rut_empresa: rutEmpresaLimpio || empresaDataPsico.rutEmpresa || "", codigo_compra: codCompraAsignado, token_trabajador: tokenData.token, session_trabajador: tokenData.sessionId, session_id: tokenData.sessionId, correo_enviado: correoEnviado, correo_error: motivoError || null }, true);
         } catch (err) { mostrarAlertaPsico(`Error al emitir: <strong>${escaparHtml(err?.message || "Error inesperado")}</strong>.`, "err"); }
         finally { btn.textContent = BTN_EMITIR_TEXTO; actualizarHintCargoSeleccionado(); }
       }
